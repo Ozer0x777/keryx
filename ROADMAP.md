@@ -3,7 +3,7 @@
 *In English: planned work for the next twelve months, in priority order. No date is promised; security fixes always
 come first (`SECURITY.md`).*
 
-État au 28/11/2026, version 0.12.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une
+État au 28/11/2026, version 0.13.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une
 préproduction Wazuh réelle (188 alertes reçues sur 188, 63 tickets). Une idée nouvelle se propose en issue ; un
 choix technique passe par un ADR (`GOVERNANCE.md`).
 
@@ -42,15 +42,14 @@ le manager de la préproduction (Wazuh 4.14.10), corrigé dans la 0.12.0.
 Fait le 28/11/2026 : déconnexion demandée par Keycloak (ADR-0017), exports IODEF validés contre le schéma de la
 RFC 8727, PDF des rapports produits par le serveur (ADR-0036). Restent les essais réels de la section 1.
 
-## 5. Portail par client, pare-feu applicatif, disponibilité (mis de côté le 27/11/2026)
+## 5. Portail par client
 
-Seuls écarts PDIS du logiciel restants. Ordre recommandé : d'abord le pare-feu applicatif (Coraza et l'OWASP CRS
-dans le Caddy du kit, en profil optionnel puis par défaut, après passage de toute la suite e2e), utile à tous ; la
-disponibilité par une sonde extérieure sur `/healthz` (un logiciel ne mesure pas ses propres pannes), documentée
-depuis la 0.12.0 (`docs/deploiement-docker.md`, matrice des flux, ligne 21) ;
-le portail séparé par client (ADR-0027, `docs/conception/portail-par-client.md`) quand un déploiement visant la
-qualification se présente, ses étapes 1 et 5 (projection client unique, modes) pouvant être faites avant sans
-changement visible. Le mode tout-en-un reste le produit principal.
+Seul écart PDIS du logiciel restant. Faits : le pare-feu applicatif (Coraza et l'OWASP CRS dans le Caddy du kit,
+en blocage par défaut devant Keryx et devant Keycloak, ADR-0035, version 0.13.0) et la disponibilité par une sonde
+extérieure sur `/healthz` (`docs/deploiement-docker.md`, matrice des flux, ligne 21). Reste le portail séparé par
+client (ADR-0027, `docs/conception/portail-par-client.md`), quand un déploiement visant la qualification se
+présente ; ses étapes 1 et 5 (projection client unique, modes) peuvent être faites avant, sans changement visible.
+Le mode tout-en-un reste le produit principal.
 
 ## Souhaité, selon les moyens
 

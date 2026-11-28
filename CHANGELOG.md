@@ -4,6 +4,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.13.0] : 2026-11-28
+
+**À lire avant la mise à jour** : migration 0035, appliquée par l'image au démarrage. Le kit Docker construit
+désormais sa propre image de Caddy, avec le pare-feu applicatif Coraza et l'OWASP CRS, en mode blocage par défaut
+devant Keryx et devant Keycloak : reconstruire les images du kit (`install.sh`, ou `docker compose build caddy`).
+La construction télécharge des modules Go (proxy.golang.org, sum.golang.org). Une requête légitime refusée (403) se
+diagnostique en `KERYX_WAF=detection` (journal de Caddy). Avec le profil `sso`, réimporter les realms ou déclarer
+dans Keycloak l'adresse de déconnexion par le canal arrière (`docs/adr/0017-sso-oidc-keycloak.md`). Les exports IODEF
+changent de forme pour suivre le schéma de la RFC 8727 : à signaler aux destinataires qui les lisent.
+
 ### Ajouté
 - Pare-feu applicatif aussi devant le site de Keycloak (profil `sso`), même mode que celui de Keryx (ADR-0035) ;
   essayé contre un vrai Keycloak 26.8.2 : parcours SSO complet en blocage, injection dans la connexion refusée.
