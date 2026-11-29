@@ -4,6 +4,8 @@ Toutes les variables d'environnement lues par Keryx. Le kit Docker (`deploy/dock
 
 | Variable | Rôle | Défaut |
 |---|---|---|
+| `KERYX_MODE` | Mode de déploiement (ADR-0027) : `tout-en-un` (l'équipe et les clients sur la même instance), `console` (zone d'analyse : l'équipe seulement, le rôle Client ne s'y connecte pas), `portail` (zone d'échange d'un seul client : rôle Client et routes du client seulement, sans courriel, SSO ni tâche de fond) | `tout-en-un` |
+| `KERYX_PORTAIL_CLIENT` | Mode `portail` seulement, et alors obligatoire : clé du client servi (`ACME`) | aucun |
 | `KERYX_DATABASE_URL` | SQLite (tests) ou PostgreSQL, ex. `postgresql+psycopg://u:p@hôte/base` (production) | `sqlite:///./keryx.db` |
 | `KERYX_MAX_BODY_BYTES` | Taille maximale d'une requête ordinaire, contrôlée avant lecture, voir `docs/exploitation.md` | `2097152` |
 | `KERYX_OIDC_PROVIDERS`, `KERYX_OIDC_ENFORCE`, `KERYX_OIDC_REQUIRED_ACR`, `KERYX_OIDC_ALLOW_HTTP` | SSO OpenID Connect (Keycloak), voir `docs/exploitation.md` et ADR-0017 | désactivé |

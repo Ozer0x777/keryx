@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, inbox
+from . import audit, inbox, projection
 from .ids import as_utc, rfc3339, utcnow
 from .models import TERMINAL_STATUSES, ActionClient, MesureEndiguement, Ticket, TicketEvent, User, WazuhAgent
 
@@ -91,7 +91,7 @@ def register(app, ctx) -> None:
         chiffres = {"attente": len(attente), "en_cours": len(ouverts),
                     "critiques": sum(1 for t in ouverts if (t.gravite or t.criticite_initiale) == "Critique"),
                     "resolus_mois": len(resolus), "delai_moyen_h": round(sum(delais) / len(delais), 1) if delais else None}
-        evs = db.scalars(select(TicketEvent).where(TicketEvent.ticket_id.in_(list(tickets)), TicketEvent.visible_client.is_(True),
+        evs = db.scalars(select(TicketEvent).where(TicketEvent.ticket_id.in_(list(tickets)), projection.visible(TicketEvent),
                                                    TicketEvent.action != "creation").order_by(TicketEvent.ts.desc()).limit(8)).all()
         nouvelles = [{"ts": rfc3339(e.ts), "ref": tickets[e.ticket_id].ref, "titre": tickets[e.ticket_id].titre_client or tickets[e.ticket_id].title,
                       "action": e.action, "details": {k: v for k, v in (e.details or {}).items() if k in ("to", "libelle", "etat")}}

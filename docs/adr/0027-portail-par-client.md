@@ -36,5 +36,10 @@
 - **Exigences** : référentiel PDIS v2.0 lu en entier ; IV.3.8.b à g, IV.3.9.c et d, IV.3.10, IV.3.12, IV.3.13.a à h,
   IV.2.3.g à l, IV.5.1.e et g, III.3 (voir le tableau de la conception, section 1). Reste à lire : le chapitre
   « Système d'échange » de la note technique [NT_ADMIN], avant l'étape 4.
+- **Avancement** : étapes 2, 3 et 4 du découpage faites en tout-en-un (27/11/2026) ; étapes 1 et 5 faites le
+  29/11/2026 : fonction unique de projection client (`keryx/projection.py`), qui filtre l'API du rôle Client et
+  définit la copie vers le portail, avec la preuve qu'une base réduite à cette projection rend au client les mêmes
+  réponses (`tests/test_projection.py`) ; modes `console` et `portail` (`keryx/modes.py`, `KERYX_MODE`,
+  `KERYX_PORTAIL_CLIENT`, `tests/test_modes.py`).
 - **Conséquences** : une VM, une base et un certificat par client à exploiter ; un délai (quelques secondes) entre
   une réponse du SOC et son affichage sur le portail ; le mode tout-en-un reste disponible et inchangé.

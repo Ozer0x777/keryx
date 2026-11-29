@@ -6,6 +6,7 @@ Erreurs au format Problem Details [RFC 9457]. Sessions par cookie HttpOnly/Secur
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import hmac
 import ipaddress
@@ -33,7 +34,7 @@ from starlette.background import BackgroundTask
 
 from . import attachments as att
 from . import astreinte, audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
-from . import recherche, wazuh_context
+from . import modes, projection, recherche, wazuh_context
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
 from .config import Settings
@@ -244,6 +245,13 @@ LIFECYCLE_NEXT = {"conserve": ("restitue", "detruit"), "restitue": ("detruit",)}
 # ---------------------------------------------------------------- application
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
+    modes.valider(settings.mode, settings.portail_client)
+    if settings.mode == modes.PORTAIL:
+        # Zone d'échange (ADR-0027) : les notifications partent de la console par la zone de notification (PDIS
+        # IV.3.12), jamais du portail ; aucune lecture de Wazuh, aucun service externe, aucun SSO (comptes du client
+        # dans l'annuaire du portail, IV.3.13.c) ; aucune tâche de fond hors synchronisation.
+        settings = dataclasses.replace(settings, smtp_host=None, astreinte_tick_s=0, wazuh_agents_poll_s=0,
+                                       virustotal_enabled=False, oidc_providers=None, oidc_enforce=False)
     box = security.SecretBox(settings.secret_key)
     audit.configure(settings.secret_key)
     engine = make_engine(settings.database_url)
@@ -281,6 +289,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _any_exc(_req: Request, exc: Exception):
         log.exception("Erreur interne")
         return problem(500, "Erreur interne", "Une erreur inattendue est survenue.")
+
+    # -- portail : seules les routes du rôle Client répondent (avant les en-têtes de sécurité, qui s'appliquent aussi
+    # à ses refus)
+    if settings.mode == modes.PORTAIL:
+        app.add_middleware(modes.FiltrePortail)
 
     # -- en-têtes de sécurité
     @app.middleware("http")
@@ -356,7 +369,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not x_csrf_token or not security.hmac_equal(x_csrf_token, s.csrf_token):
                 raise HTTPException(403, "Jeton CSRF manquant ou invalide.")
         user = db.get(User, s.user_id)
-        if user is None or not user.active:
+        if user is None or not user.active or not modes.role_admis(settings.mode, user.role):
             raise HTTPException(401, "Compte inactif.")
         if user.locked_until and as_utc(user.locked_until) > utcnow():
             raise HTTPException(401, "Compte verrouillé.")
@@ -423,16 +436,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return valeur
 
     def collecteur(db, t: Ticket) -> str | None:
-        """Manager Wazuh qui a transmis l'alerte (PDIS IV.2.1.w) ; pour un ticket ancien, lu dans l'alerte brute."""
-        if t.collecteur:
-            return t.collecteur
-        raw = db.scalars(select(RawAlert.payload).where(RawAlert.ticket_id == t.id).limit(1)).first()
-        try:
-            raw = json.loads(raw) if raw else None
-        except ValueError:
-            raw = None
-        m = raw.get("manager") if isinstance(raw, dict) else None
-        return str(m.get("name"))[:200] if isinstance(m, dict) and m.get("name") else None
+        """Manager Wazuh qui a transmis l'alerte (PDIS IV.2.1.w) : même calcul que la projection client."""
+        return projection.collecteur(db, t)
 
     def event(db, t: Ticket, user: User, action: str, details: dict, visible_client: bool = False):
         if action in ACQUITTEMENT and user.role in ("analyst", "manager") and t.acquitted_at is None:
@@ -466,6 +471,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         locked = bool(user and user.locked_until and as_utc(user.locked_until) > now)
         # Toujours une vérification Argon2 (même durée que l'identifiant existe ou non).
         ok = security.verify_password(user.password_hash if user else None, body.password)
+        # Mode console ou portail (ADR-0027) : un rôle qui ne se connecte pas ici reçoit la même réponse qu'un mauvais
+        # mot de passe (l'existence du compte n'est pas révélée).
+        ok = ok and modes.role_admis(settings.mode, user.role)
         if not user or not user.active or locked or not ok:
             # Pas de verrouillage sur le mot de passe (sinon n'importe qui bloquerait un compte) :
             # la limitation par identifiant et par IP freine la force brute.
@@ -514,6 +522,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Ouvre une session complète neuve (jeton neuf, CSRF neuf) et pose les cookies.
         `sso` = (fournisseur, jeton d'identité, sid) : jeton conservé chiffré pour la déconnexion unique ; « sid » pour
         la déconnexion demandée par le fournisseur (canal arrière)."""
+        if not modes.role_admis(settings.mode, user.role):     # SSO, clé de sécurité : même contrôle qu'au mot de passe
+            audit.record(db, user.username, "auth.mode_refused", "user", user.id, None, {"ip": ip, "mode": settings.mode})
+            commit(db)
+            raise HTTPException(403, "Ce compte ne se connecte pas sur cette instance.")
         token, csrf = security.new_token(), security.new_token()
         th = security.sha256(token)
         db.add(Session(token_hash=th, user_id=user.id, stage="full", csrf_token=csrf,
@@ -775,7 +787,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Ticket ouvert dont le dernier message visible du client vient de l'équipe : le client n'a pas répondu depuis.
         Un ticket sans aucun message visible du client n'en fait pas partie (rien n'a été demandé au client)."""
         last_author = (select(Comment.author_id)
-                       .where(Comment.ticket_id == Ticket.id, Comment.visible_client.is_(True))
+                       .where(Comment.ticket_id == Ticket.id, projection.visible(Comment))
                        .order_by(Comment.created_at.desc(), Comment.id.desc()).limit(1).correlate(Ticket).scalar_subquery())
         last_role = select(User.role).where(User.id == last_author).scalar_subquery()
         return and_(Ticket.status.in_(OPEN_STATUSES), last_role != "client")
@@ -937,7 +949,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         when = Comment.created_at if model is Comment else TicketEvent.ts
         q = select(model).where(model.ticket_id == t.id)
         if is_client:
-            q = q.where(model.visible_client.is_(True))
+            q = q.where(projection.visible(model))          # projection client (ADR-0027)
         if sans_occurrences:
             q = q.where(TicketEvent.action != "occurrence")
         if before:
@@ -995,10 +1007,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             q = select(func.count(), func.min(TicketEvent.ts), func.max(TicketEvent.ts)).where(
                 TicketEvent.ticket_id == t.id, TicketEvent.action == "occurrence")
             if is_client:
-                q = q.where(TicketEvent.visible_client.is_(True))
+                q = q.where(projection.visible(TicketEvent))
             n, premiere, derniere = db.execute(q).one()
             occurrences = {"nombre": n or 0, "premiere": rfc3339(premiere), "derniere": rfc3339(derniere)}
-        atts = db.scalars(select(Attachment).where(Attachment.ticket_id == t.id).order_by(Attachment.created_at)).all()
+        aq = select(Attachment).where(Attachment.ticket_id == t.id)
+        atts = db.scalars((aq.where(projection.visible(Attachment)) if is_client else aq).order_by(Attachment.created_at)).all()
         author_ids = {t.assignee_id} if t.assignee_id else set()
         authors = {u.id: u for u in db.scalars(select(User).where(User.id.in_(author_ids)))} if author_ids else {}
         out = ticket_summary(t, {x.id: x for x in user.tenants}, authors, with_sla=not is_client)
@@ -1020,7 +1033,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "comments": comment_views(db, comments), "comments_older": comments_older,
             "events": event_views(events), "events_older": events_older,
             **({"occurrences_resume": occurrences} if complet else {}),
-            "attachments": [attachment_view(a) for a in atts if (a.visible_client or not is_client)],
+            "attachments": [attachment_view(a) for a in atts],
         })
         if not is_client:
             # Identifiant de l'assigné (le nom affiché n'est pas unique) : sert au sélecteur d'affectation de l'équipe.
