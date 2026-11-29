@@ -4,6 +4,17 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+### Ajouté
+
+- Portail séparé par client (ADR-0027), étapes 1 et 5 : une fonction unique de projection client
+  (`keryx/projection.py`) définit ce que voit le rôle Client, ligne par ligne et colonne par colonne. L'API du mode
+  tout-en-un filtre avec elle, et un test prouve qu'une base réduite à cette projection rend au client exactement les
+  mêmes réponses, sans aucune donnée interne ni rien d'un autre client (PDIS IV.3.8.g, IV.3.13.b, e).
+- Modes de déploiement `KERYX_MODE` : `tout-en-un` (défaut, inchangé), `console` (zone d'analyse : l'équipe
+  seulement) et `portail` avec `KERYX_PORTAIL_CLIENT` (zone d'échange d'un client : seules les routes du rôle Client
+  répondent, les autres reçoivent 404 avant toute authentification ; ni courriel, ni SSO, ni tâche de fond, ni compte
+  d'administration) (PDIS IV.3.8.b, c, IV.3.13.e, f ; guide ANSSI-PA-022 R56).
+
 ## [0.13.0] : 2026-11-28
 
 **À lire avant la mise à jour** : migration 0035, appliquée par l'image au démarrage. Le kit Docker construit

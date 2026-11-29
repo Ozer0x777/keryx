@@ -13,6 +13,7 @@ import re
 
 from sqlalchemy import and_, or_, select
 
+from . import projection
 from .models import Comment, Observable, RawAlert, Ticket
 from .observables import normaliser
 
@@ -59,7 +60,7 @@ def condition(q: str, equipe: bool):
     conds = [f.ilike(like, escape="\\") for f in fields]
     cq = select(Comment.ticket_id).where(Comment.body_html.ilike(like, escape="\\"))
     if not equipe:
-        cq = cq.where(Comment.visible_client.is_(True))
+        cq = cq.where(projection.visible(Comment))
     conds.append(Ticket.id.in_(cq))
     if equipe:
         conds.append(Ticket.id.in_(select(RawAlert.ticket_id).where(RawAlert.payload.ilike(like, escape="\\"))))
@@ -130,7 +131,7 @@ def ou_trouve(db, t: Ticket, q: str, equipe: bool) -> list[dict]:
     if len(out) < 4:
         cq = select(Comment.body_html).where(Comment.ticket_id == t.id, Comment.body_html.ilike(_like(v), escape="\\"))
         if not equipe:
-            cq = cq.where(Comment.visible_client.is_(True))
+            cq = cq.where(projection.visible(Comment))
         c = db.scalar(cq.limit(1))
         if c:
             out.append({"ou": "commentaire", "champ": None, "extrait": _extrait(c, v)})

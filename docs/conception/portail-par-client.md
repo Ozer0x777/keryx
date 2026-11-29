@@ -107,11 +107,13 @@ auraient un écran par client.
 
 ## 5. Découpage
 
-1. Fonction de projection client unique, utilisée par l'API actuelle (aucun changement visible).
-2. Liste des exigences PDIS non couvertes en mode tout-en-un (décision 4).
-3. État du ticket côté client et actions demandées au client, utilisables en tout-en-un (décision 6).
+1. Fonction de projection client unique, utilisée par l'API actuelle (aucun changement visible) : fait le
+   29/11/2026 (`keryx/projection.py`).
+2. Liste des exigences PDIS non couvertes en mode tout-en-un (décision 4) : fait (`docs/deploiement-docker.md`,
+   section 6).
+3. État du ticket côté client et actions demandées au client, utilisables en tout-en-un (décision 6) : fait.
 4. Fichiers chiffrés ou non analysables, journal de passage à l'antivirus (décision 5) : fait le 27/11/2026.
-5. Modes `console` et `portail`, routes filtrées par mode.
+5. Modes `console` et `portail`, routes filtrées par mode : fait le 29/11/2026 (`keryx/modes.py`).
 6. Synchronisation console vers portail (tickets, commentaires, événements, notifications visibles), TLS mutuel,
    notification après accusé de réception (décision 1).
 7. Rapatriement des saisies du client (commentaires, pièces, état des actions).

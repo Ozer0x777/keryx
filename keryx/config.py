@@ -29,6 +29,12 @@ class Settings:
     # Clé de chiffrement des secrets au repos (secrets TOTP) : 32 octets en base64 (ADR-0006).
     secret_key: str | None = field(default_factory=lambda: os.environ.get("KERYX_SECRET_KEY"))
 
+    # Mode de déploiement (ADR-0027, keryx/modes.py) : « tout-en-un » (défaut : équipe et clients sur la même instance),
+    # « console » (zone d'analyse : l'équipe seulement), « portail » (zone d'échange : un seul client, rôle Client
+    # seulement). KERYX_PORTAIL_CLIENT : clé du client servi par un portail (ACME).
+    mode: str = field(default_factory=lambda: os.environ.get("KERYX_MODE", "tout-en-un").strip().lower())
+    portail_client: str | None = field(default_factory=lambda: (os.environ.get("KERYX_PORTAIL_CLIENT") or "").strip().upper() or None)
+
     # Ingestion Wazuh
     min_rule_level: int = field(default_factory=lambda: _int("KERYX_MIN_RULE_LEVEL", 7))
     dedup_minutes: int = field(default_factory=lambda: _int("KERYX_DEDUP_MINUTES", 15))
