@@ -35,9 +35,11 @@ def nom_portail(cle_client: str) -> str:
     return f"{cle}.{SUFFIXE}"
 
 
-def _ecrire(path: str, data: bytes, secret: bool) -> None:
+def _ecrire(path: str, data: bytes) -> None:
+    """Fichier neuf (jamais écrasé), lisible par son seul propriétaire, certificats compris : le kit les donne ensuite
+    au compte du conteneur de Keryx (install.sh)."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if secret else 0o644)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(data)
 
@@ -69,8 +71,8 @@ def creer_autorite(dossier: str, nom: str = "Keryx synchronisation") -> tuple[st
             .add_extension(x509.SubjectKeyIdentifier.from_public_key(k.public_key()), critical=False)
             .sign(k, hashes.SHA256()))
     pem, key = os.path.join(dossier, "autorite.pem"), os.path.join(dossier, "autorite.key")
-    _ecrire(key, _pem_cle(k), True)
-    _ecrire(pem, cert.public_bytes(serialization.Encoding.PEM), False)
+    _ecrire(key, _pem_cle(k))
+    _ecrire(pem, cert.public_bytes(serialization.Encoding.PEM))
     return pem, key
 
 
@@ -99,8 +101,8 @@ def _emettre(dossier: str, nom_fichier: str, cn: str, usage, dns: str | None) ->
         b = b.add_extension(x509.SubjectAlternativeName([x509.DNSName(dns)]), critical=False)
     cert = b.sign(ca_key, hashes.SHA256())
     pem, key = os.path.join(dossier, f"{nom_fichier}.pem"), os.path.join(dossier, f"{nom_fichier}.key")
-    _ecrire(key, _pem_cle(k), True)
-    _ecrire(pem, cert.public_bytes(serialization.Encoding.PEM), False)
+    _ecrire(key, _pem_cle(k))
+    _ecrire(pem, cert.public_bytes(serialization.Encoding.PEM))
     return pem, key
 
 
