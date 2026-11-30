@@ -228,6 +228,8 @@ def register(app, ctx) -> None:
             raise HTTPException(409, f"Mesure « {m.etat} » : passage possible vers "
                                      f"{', '.join(TRANSITIONS[m.etat]) or 'aucun état'} seulement.")
         if user.role == "client":
+            ctx.saisie(db, user, "mesure", t, {"mesure_id": m.id, "etat": body.etat, "commentaire": body.commentaire})
+        if user.role == "client":
             # La décision d'activer une mesure revient au commanditaire (PRIS VI.5.4.b) : il accepte ou refuse.
             m.decision_par = user.display_name
         elif body.etat in DECISION_CLIENT:

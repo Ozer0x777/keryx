@@ -8,11 +8,12 @@ import Canaux from './admin/Canaux.jsx'
 import Clients from './admin/Clients.jsx'
 import Keys from './admin/Keys.jsx'
 import Mitre from './admin/Mitre.jsx'
+import Portails from './admin/Portails.jsx'
 import Review from './admin/Review.jsx'
 import System from './admin/System.jsx'
 import Users from './admin/Users.jsx'
 
-const TABS = [['comptes', tr('Comptes')], ['clients', tr('Clients')], ['cles', tr("Clés d'API")], ['astreinte', tr("Canaux d'astreinte")], ['mitre', tr('MITRE')],
+const TABS = [['comptes', tr('Comptes')], ['clients', tr('Clients')], ['portails', tr('Portails')], ['cles', tr("Clés d'API")], ['astreinte', tr("Canaux d'astreinte")], ['mitre', tr('MITRE')],
   ['revue', tr('Revue des comptes')], ['audit', tr("Journal d'audit")], ['systeme', tr('État du système')]]
 
 export default function Admin() {
@@ -48,6 +49,7 @@ export default function Admin() {
       <Routes>
         <Route path="comptes" element={<Users />} />
         <Route path="clients" element={<Clients />} />
+        <Route path="portails" element={<Portails />} />
         <Route path="cles" element={<Keys />} />
         <Route path="astreinte" element={<Canaux />} />
         <Route path="mitre" element={<Mitre />} />

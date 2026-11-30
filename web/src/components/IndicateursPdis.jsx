@@ -50,8 +50,12 @@ export default function IndicateursPdis({ d }) {
       </>}
       <h3>{tr('Portail des clients')}</h3>
       <p>{tr('{n} compte(s) Client actif(s).', { n: d.portail.comptes_actifs })}</p>
-      <Tableau label={tr('Comptes et authentifications du portail')} head={[tr('Mois'), tr('Comptes créés'), tr('Connexions réussies'), tr('Connexions échouées')]}
-        rows={d.portail.authentifications_par_mois.map((a) => [a.mois, d.portail.comptes_crees_par_mois[a.mois] || 0, a.reussies, a.echouees])} />
+      <Tableau label={tr('Comptes et authentifications du portail')} head={[tr('Mois'), tr('Comptes créés'), tr('Comptes désactivés'), tr('Connexions réussies'), tr('Connexions échouées')]}
+        rows={d.portail.authentifications_par_mois.map((a) => [a.mois, d.portail.comptes_crees_par_mois[a.mois] || 0, d.portail.comptes_desactives_par_mois?.[a.mois] || 0, a.reussies, a.echouees])} />
+      {d.portail.disponibilite && (
+        <Tableau label={tr('Disponibilité des portails séparés')} head={[tr('Client'), tr('Cycles de synchronisation'), tr('Réussis'), tr('Disponibilité'), tr('Heures sans réussite')]}
+          rows={Object.entries(d.portail.disponibilite).map(([k, v]) => [k, v.essais, v.reussites, v.pourcent == null ? '—' : `${v.pourcent} %`, v.heures_sans_reussite])} />
+      )}
     </section>
   )
 }

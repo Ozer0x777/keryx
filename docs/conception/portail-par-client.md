@@ -115,9 +115,9 @@ auraient un écran par client.
 4. Fichiers chiffrés ou non analysables, journal de passage à l'antivirus (décision 5) : fait le 27/11/2026.
 5. Modes `console` et `portail`, routes filtrées par mode : fait le 29/11/2026 (`keryx/modes.py`).
 6. Synchronisation console vers portail (tickets, commentaires, événements, notifications visibles), TLS mutuel,
-   notification après accusé de réception (décision 1).
-7. Rapatriement des saisies du client (commentaires, pièces, état des actions).
-8. Comptes clients activés sur le portail, audit et indicateurs du portail (décisions 2 et 8).
+   notification après accusé de réception (décision 1) : fait le 30/11/2026 (ADR-0037).
+7. Rapatriement des saisies du client (commentaires, pièces, état des actions) : fait le 30/11/2026.
+8. Comptes clients activés sur le portail, audit et indicateurs du portail (décisions 2 et 8) : fait le 30/11/2026.
 9. Kit de déploiement par VM (SQLite, Caddy avec Coraza et l'OWASP CRS), matrice des flux, documentation
    d'exploitation, mise à jour de la matrice PDIS.
 

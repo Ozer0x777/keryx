@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, notify, security
+from . import audit, notify, projection, security
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .ids import as_utc, rfc3339, utcnow
@@ -163,17 +163,30 @@ def register(app, ctx) -> None:
         ce secret (séparation administrateur / opérateur, PDIS IV.3.9.d à h)."""
         u.totp_secret, u.recovery_codes, u.last_totp_step, u.enrolled = "", [], None, False
 
-    def issue_enroll_code(u: User) -> dict:
+    def client_de_console(u: User) -> bool:
+        """Compte client d'une console (ADR-0037) : aucun secret dans la console, il s'active sur son portail."""
+        return settings.mode == "console" and u.role == "client"
+
+    def issue_enroll_code(db: DbSession, u: User) -> dict:
         """Génère le code d'activation. Envoyé directement au titulaire par courriel quand le SMTP et son adresse
-        existent (l'Admin ne le voit alors jamais) ; sinon rendu une fois à l'Admin, qui le transmet hors bande."""
+        existent (l'Admin ne le voit alors jamais) ; sinon rendu une fois à l'Admin, qui le transmet hors bande.
+        Compte client d'une console : nouvelle génération d'activation, le portail efface les secrets qu'il détient ;
+        le code sert aussi de mot de passe temporaire sur le portail."""
         code = secrets.token_urlsafe(12)
         u.enroll_code_hash = security.sha256(code)
         u.enroll_code_expires = utcnow() + timedelta(hours=72)
+        adresse = settings.public_url
+        if client_de_console(u):
+            require_enrollment(u)
+            u.password_hash = projection.INUTILISABLE
+            u.activation_gen = (u.activation_gen or 0) + 1
+            p = next((x for x in (notify.portail_du_client(db, settings, t) for t in u.tenants) if x), None)
+            adresse = p.adresse if p else adresse
         if settings.smtp_host and u.email:
             try:
                 notify._send(settings, u.email, "[Keryx] Activation de votre compte",
                              f"Votre code d'activation (valable 72 h) : {code}\n"
-                             f"Connexion : {settings.public_url}\n")
+                             f"Connexion : {adresse}\n")
                 return {"activation": "courriel"}
             except Exception:  # noqa: BLE001 - repli : remise manuelle par l'Admin
                 pass
@@ -192,7 +205,20 @@ def register(app, ctx) -> None:
     @app.get("/api/v1/admin/users", dependencies=[Depends(ctx.admin_guard)])
     def users_list(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "admin")
-        return {"items": [user_view(u) for u in db.scalars(select(User).order_by(User.role, User.username))]}
+        users = db.scalars(select(User).order_by(User.role, User.username)).all()
+        items = [user_view(u) for u in users]
+        if settings.mode == "console":
+            # Compte client d'une console (ADR-0037) : il s'active sur son portail ; l'état se lit dans la copie du
+            # journal du portail (enrôlement terminé après la dernière activation délivrée).
+            from .models import AuditPortail
+            for it, u in zip(items, users, strict=True):
+                if u.role == "client":
+                    depuis = rfc3339(as_utc(u.enroll_code_expires) - timedelta(hours=72)) if u.enroll_code_expires else ""
+                    it["enrolled"] = bool(db.scalars(select(AuditPortail.seq).where(
+                        AuditPortail.object_id == u.id, AuditPortail.action == "auth.enroll_done",
+                        AuditPortail.ts >= depuis).limit(1)).first())
+                    it["portail"] = True
+        return {"items": items}
 
     @app.post("/api/v1/admin/users", status_code=201, dependencies=[Depends(ctx.admin_guard)])
     def users_create(body: UserCreateIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
@@ -206,7 +232,7 @@ def register(app, ctx) -> None:
                  enrolled=False, tenants=tenants)
         db.add(u)
         db.flush()
-        grant = issue_enroll_code(u)
+        grant = issue_enroll_code(db, u)
         audit.record(db, user.username, "user.create", "user", u.id, None,
                      {"role": body.role, "clients": [t.key for t in tenants], "activation": grant["activation"]})
         commit(db)
@@ -264,7 +290,7 @@ def register(app, ctx) -> None:
         drop_webauthn(db, u)  # une réinitialisation de la 2FA retire aussi les clés de sécurité
         u.failed_attempts, u.locked_until = 0, None
         drop_sessions(db, u)
-        grant = issue_enroll_code(u)
+        grant = issue_enroll_code(db, u)
         audit.record(db, user.username, "user.reset_2fa", "user", u.id, None, {"activation": grant["activation"]})
         commit(db)
         return {**user_view(u), **grant}
@@ -277,7 +303,7 @@ def register(app, ctx) -> None:
         u.password_hash = security.hash_password(body.password)
         u.failed_attempts, u.locked_until = 0, None
         drop_sessions(db, u)
-        grant = issue_enroll_code(u) if not u.enrolled else {}
+        grant = issue_enroll_code(db, u) if not u.enrolled else {}
         audit.record(db, user.username, "user.reset_password", "user", u.id, None, {"activation": grant["activation"]} if grant else {})
         commit(db)
         return {**user_view(u), **grant}

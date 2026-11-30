@@ -14,6 +14,15 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
   seulement) et `portail` avec `KERYX_PORTAIL_CLIENT` (zone d'échange d'un client : seules les routes du rôle Client
   répondent, les autres reçoivent 404 avant toute authentification ; ni courriel, ni SSO, ni tâche de fond, ni compte
   d'administration) (PDIS IV.3.8.b, c, IV.3.13.e, f ; guide ANSSI-PA-022 R56).
+- Portail séparé par client, étapes 6 à 8 (ADR-0037) : la console synchronise chaque portail déclaré (Administration
+  > Portails). Liaison en TLS 1.3 mutuel avec une autorité interne dédiée (`keryx pki`) ; flux toujours ouverts par la
+  console ; versions par objet contre le rejeu. Les saisies du client (commentaires, pièces, état du ticket, des
+  actions et des mesures) sont rapatriées et rejouées dans la console par les mêmes routes qu'en tout-en-un ; un
+  fichier déposé est supprimé du portail une fois transmis (ANSSI-PA-022 R57). Les comptes des clients se gèrent dans
+  la console sans aucun secret et s'activent sur le portail avec leur code d'activation. La notification au client
+  attend l'accusé du portail (2 minutes au plus). Le journal d'audit du portail est rapatrié et son scellement
+  vérifié ; disponibilité du portail, connexions et comptes désactivés s'ajoutent aux indicateurs PDIS (IV.3.8.c, d,
+  IV.3.9.c, IV.3.13.a, b, c, IV.5.1.e, g). Migration 0036.
 
 ## [0.13.0] : 2026-11-28
 

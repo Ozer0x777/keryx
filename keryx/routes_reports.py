@@ -123,6 +123,19 @@ def indicateurs_pdis(db, tenants: dict, tickets: list[Ticket], start: datetime, 
     auth = Counter((e.action, e.ts[:7]) for e in db.scalars(select(AuditEntry).where(
         AuditEntry.action.in_(("auth.login_success", "auth.login_failed")), AuditEntry.actor.in_(noms),
         AuditEntry.ts >= rfc3339(start), AuditEntry.ts < rfc3339(end)))) if noms else Counter()
+    # Portail séparé (ADR-0037) : authentifications lues dans la copie du journal de chaque portail ; désactivations des
+    # comptes décidées dans la console ; disponibilité du portail vue par la synchronisation.
+    from . import synchro
+    from .models import AuditPortail, Portail
+    auth += Counter((e.action, e.ts[:7]) for e in db.scalars(select(AuditPortail).where(
+        AuditPortail.tenant_id.in_(ids), AuditPortail.action.in_(("auth.login_success", "auth.login_failed")),
+        AuditPortail.ts >= rfc3339(start), AuditPortail.ts < rfc3339(end))))
+    ids_clients = [u.id for u in clients]
+    desactives = Counter(e.ts[:7] for e in db.scalars(select(AuditEntry).where(
+        AuditEntry.action == "user.update", AuditEntry.object_id.in_(ids_clients), AuditEntry.ts >= rfc3339(start),
+        AuditEntry.ts < rfc3339(end))) if (e.details or {}).get("active") is False) if ids_clients else Counter()
+    disponibilite = {tenants[p.tenant_id].key: synchro.disponibilite(db, p.tenant_id, start, end)
+                     for p in db.scalars(select(Portail).where(Portail.tenant_id.in_(ids)))}
     # e, g) disponibilité du système d'envoi des notifications : part des envois réussis, par mois
     envois = Counter((as_utc(n.ts).strftime("%Y-%m"), n.status == "envoye") for n in db.scalars(select(Notification).where(
         Notification.tenant_id.in_(ids), Notification.ts >= start, Notification.ts < end,
@@ -142,9 +155,11 @@ def indicateurs_pdis(db, tenants: dict, tickets: list[Ticket], start: datetime, 
         "portail": {"comptes_actifs": sum(u.active for u in clients),
                     "comptes_crees_par_mois": dict(Counter(as_utc(u.created_at).strftime("%Y-%m") for u in clients
                                                            if start <= as_utc(u.created_at) < end)),
+                    "comptes_desactives_par_mois": dict(desactives),
                     "authentifications_par_mois": [{"mois": m, "reussies": auth.get(("auth.login_success", m), 0),
                                                     "echouees": auth.get(("auth.login_failed", m), 0)}
-                                                   for m, _, _ in _mois(start, end)]},
+                                                   for m, _, _ in _mois(start, end)],
+                    "disponibilite": disponibilite or None},
     }
 
 

@@ -34,7 +34,7 @@ from starlette.background import BackgroundTask
 
 from . import attachments as att
 from . import astreinte, audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
-from . import modes, projection, recherche, wazuh_context
+from . import modes, projection, recherche, routes_portails, synchro, synchro_portail, wazuh_context
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
 from .config import Settings
@@ -470,7 +470,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user = db.scalars(select(User).where(User.username == body.username)).first()
         locked = bool(user and user.locked_until and as_utc(user.locked_until) > now)
         # Toujours une vérification Argon2 (même durée que l'identifiant existe ou non).
-        ok = security.verify_password(user.password_hash if user else None, body.password)
+        inutilisable = bool(user and user.password_hash == projection.INUTILISABLE)
+        ok = security.verify_password(user.password_hash if user and not inutilisable else None, body.password)
+        if inutilisable and settings.mode == modes.PORTAIL and not user.enrolled:
+            # Compte client activé depuis la console (ADR-0037) : le code d'activation, remis hors bande, sert de mot de
+            # passe temporaire ; le client choisit le sien à l'enrôlement, sur le portail seulement.
+            ok = bool(user.enroll_code_hash and user.enroll_code_expires and as_utc(user.enroll_code_expires) > now
+                      and hmac.compare_digest(user.enroll_code_hash, security.sha256(body.password.strip())))
         # Mode console ou portail (ADR-0027) : un rôle qui ne se connecte pas ici reçoit la même réponse qu'un mauvais
         # mot de passe (l'existence du compte n'est pas révélée).
         ok = ok and modes.role_admis(settings.mode, user.role)
@@ -1249,6 +1255,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         clean = clean_html(body.body_html)
         if not clean.strip():
             raise HTTPException(422, "Commentaire vide.")
+        saisie(db, user, "commentaire", t, {"body_html": clean})
         db.add(Comment(ticket_id=t.id, author_id=user.id, body_html=clean, visible_client=visible))
         audit.record(db, user.username, "ticket.comment", "ticket", t.ref, t.tenant_id, {"visible_client": visible})
         if visible:  # un commentaire interne ne rend jamais visibles les images qu'il contient
@@ -1400,6 +1407,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit = min(settings.max_attachment_bytes, (tenant.max_attachment_mb or 20) * 1024 * 1024)
         if int(declared) > limit + 64 * 1024:
             raise HTTPException(413, f"Fichier trop volumineux ({limit // (1024 * 1024)} Mo maximum) : déclarer une preuve externe.")
+        saisie(db, user, "piece", t, {"description": description, "collected_at": rfc3339(collected_at), "method": method,
+                                      "sensitivity": sensitivity, "embedded": embedded})
         data = file.file.read(limit + 1)
         try:
             prepared = att.prepare(data, settings, limit)
@@ -1611,8 +1620,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     log.exception("Relevé du parc d'agents Wazuh")
         threading.Thread(target=_parc_loop, name="parc-wazuh", daemon=True).start()
 
+    # ---------------------------------------------------------------- portail séparé : saisies du client (ADR-0037)
+    def saisie(db: DbSession, user: User, op: str, t: Ticket, params: dict) -> None:
+        """Portail : la saisie du client est inscrite dans la file que la console vient chercher. Sans effet ailleurs.
+        À appeler après les contrôles et avant toute écriture de la saisie elle-même."""
+        if settings.mode == modes.PORTAIL and user.role == "client":
+            synchro_portail.saisir(db, user, op, t, params)
+
     # ---------------------------------------------------------------- routeurs complémentaires
-    ctx = SimpleNamespace(admin_guard=admin_guard,
+    ctx = SimpleNamespace(saisie=saisie, admin_guard=admin_guard,
         settings=settings, box=box, SessionLocal=SessionLocal, get_db=get_db, current_user=current_user,
         require_role=require_role, require_open=require_open, commit=commit, load_ticket=load_ticket,
         visible_tenant_ids=visible_tenant_ids, event=event, session_from_cookie=_session_from_cookie,
@@ -1637,6 +1653,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     routes_suivi_client.register(app, ctx)
     pris.register(app, ctx)
     routes_pdf.register(app, ctx)   # après les routes JSON dont il reprend les réponses
+    routes_portails.register(app, ctx)
+    if settings.mode == modes.CONSOLE:
+        # Synchronisation vers les portails déclarés (ADR-0037) : file d'envoi tenue dans chaque transaction.
+        app.state.reveil_synchro = synchro.demarrer(app, SessionLocal, settings, box)
+    elif settings.mode == modes.PORTAIL:
+        synchro_portail.suivre_saisies(SessionLocal)
 
     # ---------------------------------------------------------------- interface web
     dist = settings.web_dist

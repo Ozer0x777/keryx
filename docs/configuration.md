@@ -6,6 +6,9 @@ Toutes les variables d'environnement lues par Keryx. Le kit Docker (`deploy/dock
 |---|---|---|
 | `KERYX_MODE` | Mode de déploiement (ADR-0027) : `tout-en-un` (l'équipe et les clients sur la même instance), `console` (zone d'analyse : l'équipe seulement, le rôle Client ne s'y connecte pas), `portail` (zone d'échange d'un seul client : rôle Client et routes du client seulement, sans courriel, SSO ni tâche de fond) | `tout-en-un` |
 | `KERYX_PORTAIL_CLIENT` | Mode `portail` seulement, et alors obligatoire : clé du client servi (`ACME`) | aucun |
+| `KERYX_SYNC_CA`, `KERYX_SYNC_CERT`, `KERYX_SYNC_KEY` | Modes `console` et `portail` : autorité interne de synchronisation, certificat et clé de l'instance (console : certificat client ; portail : certificat serveur `<clé>.portail.keryx`), créés par `keryx pki` (ADR-0037) | aucun |
+| `KERYX_SYNC_INTERVAL_S` | Console : intervalle maximal entre deux cycles de synchronisation, de 5 à 300 s (un changement en déclenche un aussitôt) ; 0 coupe la tâche de fond | 15 |
+| `KERYX_SYNC_HOST`, `KERYX_SYNC_PORT` | Portail : adresse et port de l'interface de synchronisation, en TLS mutuel (`keryx portail-serve`) | `0.0.0.0`, 8443 |
 | `KERYX_DATABASE_URL` | SQLite (tests) ou PostgreSQL, ex. `postgresql+psycopg://u:p@hôte/base` (production) | `sqlite:///./keryx.db` |
 | `KERYX_MAX_BODY_BYTES` | Taille maximale d'une requête ordinaire, contrôlée avant lecture, voir `docs/exploitation.md` | `2097152` |
 | `KERYX_OIDC_PROVIDERS`, `KERYX_OIDC_ENFORCE`, `KERYX_OIDC_REQUIRED_ACR`, `KERYX_OIDC_ALLOW_HTTP` | SSO OpenID Connect (Keycloak), voir `docs/exploitation.md` et ADR-0017 | désactivé |
