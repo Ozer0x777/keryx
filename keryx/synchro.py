@@ -480,11 +480,29 @@ def synchroniser(app, SessionLocal, settings, box, portail_id: str,
             resultat["audit"] = rapatrier_audit(SessionLocal, box, http, sni, portail_id)
         resultat["ok"] = True
     except (httpx.HTTPError, OSError, ValueError, RuntimeError, KeyError) as exc:
-        resultat["erreur"] = f"{type(exc).__name__} : {str(exc)[:200]}"
-        log.warning("Synchronisation du portail %s : %s", cle, resultat["erreur"])
+        resultat["erreur"] = motif_erreur(exc)
+        log.warning("Synchronisation du portail %s : %s (%s)", cle, resultat["erreur"], type(exc).__name__)
     _noter_essai(SessionLocal, portail_id, resultat)
     liberer_notifications(SessionLocal, settings, resultat.get("tickets_recus"))
     return resultat
+
+
+def motif_erreur(exc: Exception) -> str:
+    """Motif d'échec montré à l'Admin : une catégorie, jamais le texte d'une exception (journal de la console seulement)."""
+    import ssl
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"Le portail a répondu {exc.response.status_code}."
+    if isinstance(exc, ssl.SSLError) or "SSL" in type(exc).__name__ or "certificate" in str(exc).lower():
+        return "Connexion TLS refusée : certificat du portail ou de la console non reconnu."
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, ConnectionError)):
+        return "Portail injoignable (ConnectError)."
+    if isinstance(exc, httpx.TimeoutException):
+        return "Portail trop lent à répondre (délai dépassé)."
+    if isinstance(exc, RuntimeError):
+        return "Certificats de synchronisation absents ou illisibles dans la console."
+    if isinstance(exc, (ValueError, KeyError)):
+        return "Réponse inattendue du portail (client servi, format)."
+    return "Échange avec le portail interrompu."
 
 
 class SimpleP:
