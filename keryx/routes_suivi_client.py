@@ -148,6 +148,7 @@ def register(app, ctx) -> None:
             raise HTTPException(409, "Le ticket est encore ouvert.")
         if body.etat is None and body.demande is None:
             raise HTTPException(422, "Indiquer un état ou une demande.")
+        ctx.saisie(db, user, "etat_client", t, body.model_dump())
         if body.etat is not None:
             t.etat_client = body.etat
         if body.demande is not None:
@@ -197,6 +198,7 @@ def register(app, ctx) -> None:
             raise HTTPException(404, "Action inconnue.")
         if body.etat not in ETATS_ACTION:
             raise HTTPException(422, f"État attendu parmi : {', '.join(ETATS_ACTION)}.")
+        ctx.saisie(db, user, "action", t, {"action_id": a.id, **body.model_dump()})
         a.etat, a.maj_par, a.maj_le = body.etat, user.username, utcnow()
         a.commentaire = (body.commentaire or "").strip() or a.commentaire
         event(db, t, user, "action_client_maj", {"id": a.id, "libelle": a.libelle, "etat": a.etat,

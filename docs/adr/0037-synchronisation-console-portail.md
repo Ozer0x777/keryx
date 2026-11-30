@@ -1,0 +1,90 @@
+# ADR-0037 : Synchronisation de la console vers les portails des clients
+
+- **Statut** : accepté (30/11/2026). Met en œuvre les étapes 6, 7 et 8 du découpage de
+  `docs/conception/portail-par-client.md` (ADR-0027, décisions 1 à 3, 5, 6 et 8).
+- **Contexte** : en mode `console` et `portail` (ADR-0027, étape 5), le portail d'un client est une autre instance
+  de Keryx, dans la zone d'échange, avec sa propre base. Il ne doit détenir que la projection de son client
+  (`keryx/projection.py`). Tous les flux partent de la zone d'analyse (PDIS IV.3.8.d), entre machines authentifiées
+  mutuellement (IV.3.8.c, IV.3.13.c).
+
+## Décision
+
+1. **Transport.** Une interface HTTP distincte sur chaque portail (`/sync/v1/…`), servie sur son propre port
+   (`KERYX_SYNC_PORT`, 8443), en TLS 1.3 mutuel seulement (`keryx portail-serve`). Une autorité interne dédiée
+   (`keryx pki init`) signe :
+   - le certificat de la console, avec l'usage étendu « authentification client » seulement ;
+   - un certificat par portail, avec l'usage étendu « authentification serveur » seulement, nommé
+     `<clé>.portail.keryx`.
+
+   OpenSSL contrôle l'usage étendu à chaque connexion. Le certificat d'un portail ne peut donc pas se présenter comme
+   la console auprès d'un autre portail. La console vérifie que le nom du certificat porte la clé du client attendu :
+   si elle se trompait d'adresse, le portail ACME ne répondrait jamais à la place de DELTA. Le portail refuse aussi,
+   dans l'application, tout objet d'un autre client.
+2. **Cycle.** La console prend toujours l'initiative. Elle enchaîne, dans cet ordre :
+   1. elle vient chercher les saisies du client ;
+   2. elle les rejoue chez elle ;
+   3. elle pousse ce qui a changé, avec l'accusé de traitement des saisies ;
+   4. elle rapatrie le journal d'audit du portail.
+
+   Un changement de la projection d'un client déclenche un cycle aussitôt. La file d'envoi est tenue dans la
+   transaction du changement : rien n'est perdu si la console s'arrête. Sans changement, un cycle a lieu au plus tard
+   toutes les `KERYX_SYNC_INTERVAL_S` secondes (15 par défaut, de 5 à 300), et une comparaison complète toutes les
+   heures.
+3. **Versions par objet.** Chaque objet envoyé porte un numéro de version, propre au portail et à l'objet. Le portail
+   ignore une version égale ou inférieure à celle qu'il a déjà : un message rejoué ou en retard ne fait jamais revenir
+   un ticket en arrière. La console n'envoie un objet que si son empreinte a changé. Elle retire du portail ce qui
+   sort de la projection : un commentaire rendu interne, une pièce masquée ou détruite.
+4. **Saisies du client.** Le client voit sa saisie tout de suite dans la base du portail. Elle est aussi inscrite
+   dans une file, avec la liste des objets provisoires qu'elle a créés. La console la rejoue par la route de l'API
+   qui l'aurait traitée en tout-en-un, au nom du compte du client. Elle applique donc les mêmes contrôles, le même
+   assainissement, le même antivirus, et produit les mêmes entrées au registre et à l'audit. Elle prévient aussi
+   l'équipe comme en tout-en-un.
+
+   À l'accusé, le portail remplace ses objets provisoires par ceux de la console. Tant qu'une saisie attend, le
+   portail ne remplace pas les objets du ticket qu'elle touche. Une saisie refusée (par exemple sur un ticket clos
+   entre-temps) disparaît du portail, et le registre du ticket indique le motif au client.
+5. **Fichiers** (IV.3.13.a ; guide ANSSI-PA-022 v3.0, R57 et R58). Une pièce est analysée par l'antivirus aux deux
+   bouts, et contrôlée par son empreinte SHA-256 à l'arrivée. Une pièce isolée (quarantaine, non analysable) voyage
+   dans son archive chiffrée.
+
+   Un fichier déposé par le client est supprimé du portail dès que la console l'a inscrit au registre. Le portail
+   garde la ligne du registre, sans le contenu. Une image insérée dans un commentaire revient sur le portail avec le
+   commentaire, et son adresse est corrigée.
+6. **Comptes des clients** (décision 2 de l'ADR-0027). La console crée, désactive et réactive les comptes, sans
+   aucun secret. Chaque activation délivrée par l'Admin augmente la génération d'activation du compte. Le portail
+   efface alors les secrets qu'il détient. Le code d'activation, remis hors bande, sert de mot de passe temporaire ;
+   le client choisit son mot de passe et son second facteur sur le portail seulement.
+7. **Notifications** (décision 1 de l'ADR-0027). Une notification au client attend l'accusé de réception du portail
+   pour le ticket. Si cet accusé n'arrive pas dans les 2 minutes, elle part quand même, avec la mention « portail en
+   retard ». Le lien renvoie vers l'adresse du portail du client. Seule la console envoie (IV.3.12).
+8. **Journal d'audit et indicateurs** (IV.3.9.c, IV.5.1.e, g). Le journal du portail est copié dans la console. La
+   console vérifie son chaînage et son sceau avec la clé de scellement du portail (`keryx portail cle-audit`), qui
+   reste dans la zone d'analyse. Une rupture arrête la copie et reste signalée à l'Admin jusqu'à examen.
+
+   La console tire de cette copie les connexions réussies et échouées par mois. La disponibilité du portail est la
+   part des cycles réussis, heure par heure. Les comptes créés et désactivés par mois viennent de la console.
+
+## Options écartées
+
+- Une réplication de base de données : elle copierait des colonnes internes et ouvrirait un flux de la base vers la
+  zone exposée.
+- Un portail qui interroge la console : c'est un flux entrant dans la zone d'analyse (IV.3.8.d).
+- Un secret partagé ou un jeton à la place du TLS mutuel : ce n'est pas l'authentification mutuelle des machines
+  qu'exige IV.3.13.c.
+- Rejouer les saisies objet par objet : il faudrait recopier les contrôles et les effets des routes, que le rejeu
+  par la route réutilise.
+
+## Conséquences
+
+- Chaque portail a une base, un certificat et une clé de scellement à exploiter. L'autorité de synchronisation reste
+  hors ligne après l'émission des certificats.
+- Un délai de quelques secondes sépare une réponse du SOC de son affichage sur le portail. Le client ne télécharge
+  plus, depuis son portail, un fichier qu'il a lui-même déposé une fois celui-ci transmis.
+- La destruction d'un client (IV.5.2.f) retire aussi le suivi de son portail dans la console. La machine du portail
+  se détruit à part.
+- Le mode tout-en-un ne change pas. Le kit de déploiement par machine virtuelle relève de l'étape 9 (ADR-0027).
+
+## Exigences
+
+PDIS v2.0, lu en entier : IV.3.8.c, d, g ; IV.3.9.c, d ; IV.3.12 ; IV.3.13.a, b, c, e ; IV.2.3.g, l ; IV.5.1.e, g ;
+IV.5.2.f. Guide ANSSI-PA-022 v3.0, chapitre 11 : R54 à R58. RFC 8446 et RFC 9325 (TLS 1.3).

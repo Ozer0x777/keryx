@@ -22,18 +22,30 @@ CRITICITES = ("Faible", "Moyenne", "Élevée", "Critique")     # du moins au plu
 ECHECS_NOMINAL = ("echec", "non_envoye_smtp_absent", "sans_destinataire")
 
 
-def message_for(settings: Settings, ticket: Ticket) -> tuple[str, str]:
+def message_for(settings: Settings, ticket: Ticket, base: str | None = None) -> tuple[str, str]:
+    """`base` : adresse du portail du client quand il a un portail séparé (ADR-0037), sinon celle de l'instance."""
     subject = f"[Keryx] Nouveau ticket {ticket.ref}"
     body = (
         f"Un ticket a été ouvert : {ticket.ref}\n"
-        f"Consultation (authentification requise) : {settings.public_url}/tickets/{ticket.ref}\n"
+        f"Consultation (authentification requise) : {base or settings.public_url}/tickets/{ticket.ref}\n"
     )
     return subject, body
 
 
+def portail_du_client(db: DbSession, settings: Settings, tenant: Tenant):
+    """Console : portail séparé actif du client (ADR-0037), ou None."""
+    if settings.mode != "console":
+        return None
+    from .models import Portail
+    return db.scalars(select(Portail).where(Portail.tenant_id == tenant.id, Portail.actif.is_(True))).first()
+
+
 def queue_new_ticket(db: DbSession, settings: Settings, tenant: Tenant, ticket: Ticket) -> list[Notification]:
-    """Enregistre une notification « en_attente » par contact du client (envoi après validation de la transaction)."""
-    subject, body = message_for(settings, ticket)
+    """Enregistre une notification « en_attente » par contact du client (envoi après validation de la transaction).
+    Client avec un portail séparé : la notification attend l'accusé de réception du portail (« attente_portail »,
+    deux minutes au plus, ADR-0027 décision 1) et renvoie vers son portail."""
+    portail = portail_du_client(db, settings, tenant)
+    subject, body = message_for(settings, ticket, portail.adresse if portail else None)
     recipients = [e for e in (tenant.contact_emails or []) if isinstance(e, str) and "@" in e]
     # Personnes à notifier selon la gravité (PDIS IV.2.3.d) : un contact peut ne recevoir qu'à partir d'une criticité.
     seuils = tenant.contacts_criticite or {}
@@ -47,7 +59,8 @@ def queue_new_ticket(db: DbSession, settings: Settings, tenant: Tenant, ticket: 
         out.append(n)
     for r in recipients:
         n = Notification(tenant_id=tenant.id, ticket_id=ticket.id, channel="email", recipient=r,
-                         content=f"{subject}\n{body}", status="en_attente")
+                         content=f"{subject}\n{body}", status="attente_portail" if portail else "en_attente",
+                         portail="attente" if portail else None)
         db.add(n)
         out.append(n)
     return out

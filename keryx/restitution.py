@@ -26,9 +26,33 @@ from . import attachments as att
 from .config import Settings
 from .ids import rfc3339, utcnow
 from .models import (
-    ActionClient, ApiKey, Attachment, AuditEntry, Comment, CrisisEntry, CustodyEvent, HashLookup, InboxItem,
-    MesureEndiguement, Notification, Observable, RawAlert, Template, Tenant, Ticket, TicketEvent, TicketLink, Timestamp, User, UserTenant,
-    WazuhAgent, WazuhAgentEvent,
+    ActionClient,
+    ApiKey,
+    Attachment,
+    AuditEntry,
+    AuditPortail,
+    Comment,
+    CrisisEntry,
+    CustodyEvent,
+    HashLookup,
+    InboxItem,
+    MesureEndiguement,
+    Notification,
+    Observable,
+    Portail,
+    PortailMesure,
+    RawAlert,
+    SyncVersion,
+    Template,
+    Tenant,
+    Ticket,
+    TicketEvent,
+    TicketLink,
+    Timestamp,
+    User,
+    UserTenant,
+    WazuhAgent,
+    WazuhAgentEvent,
 )
 
 _SECRET = ("password", "secret", "_enc", "token", "key_hash", "api_key", "_pem")
@@ -159,6 +183,11 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
         ("parc_agents", WazuhAgent, WazuhAgent.tenant_id == tenant.id),
         ("modeles", Template, Template.tenant_id == tenant.id),
         ("cles_api", ApiKey, ApiKey.tenant_id == tenant.id),
+        # Portail séparé (ADR-0037) : suivi dans la console. La machine du portail est à détruire à part.
+        ("portail_versions", SyncVersion, SyncVersion.tenant_id == tenant.id),
+        ("portail_journal", AuditPortail, AuditPortail.tenant_id == tenant.id),
+        ("portail_disponibilite", PortailMesure, PortailMesure.tenant_id == tenant.id),
+        ("portail", Portail, Portail.tenant_id == tenant.id),
     ]
     from sqlalchemy import func
     comptes = {nom: db.scalar(select(func.count()).select_from(model).where(cond)) or 0 for nom, model, cond in plan}

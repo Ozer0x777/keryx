@@ -12,6 +12,12 @@ def _bool(name: str, default: bool) -> bool:
     return v.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _borne(v: int, bas: int, haut: int, zero: bool = False) -> int:
+    if zero and v == 0:
+        return 0
+    return max(bas, min(haut, v))
+
+
 # Rétention minimale des alertes brutes [PDIS IV.2.2.w : 6 mois minimum, texte non revérifié ici] : plancher ET valeur par défaut.
 MIN_RETENTION_MONTHS = 6
 
@@ -34,6 +40,17 @@ class Settings:
     # seulement). KERYX_PORTAIL_CLIENT : clé du client servi par un portail (ACME).
     mode: str = field(default_factory=lambda: os.environ.get("KERYX_MODE", "tout-en-un").strip().lower())
     portail_client: str | None = field(default_factory=lambda: (os.environ.get("KERYX_PORTAIL_CLIENT") or "").strip().upper() or None)
+
+    # Synchronisation console et portails (ADR-0037), TLS mutuel : autorité interne, certificat et clé de cette instance
+    # (console : certificat client ; portail : certificat serveur), créés par `keryx pki`. Console : intervalle maximal
+    # entre deux cycles, en secondes (5 à 300 ; un changement déclenche un cycle aussitôt ; 0 : aucune tâche de fond).
+    # Portail : adresse et port de l'interface de synchronisation (`keryx portail-serve`).
+    sync_ca: str | None = field(default_factory=lambda: os.environ.get("KERYX_SYNC_CA") or None)
+    sync_cert: str | None = field(default_factory=lambda: os.environ.get("KERYX_SYNC_CERT") or None)
+    sync_key: str | None = field(default_factory=lambda: os.environ.get("KERYX_SYNC_KEY") or None)
+    sync_interval_s: int = field(default_factory=lambda: _borne(_int("KERYX_SYNC_INTERVAL_S", 15), 5, 300, zero=True))
+    sync_host: str = field(default_factory=lambda: os.environ.get("KERYX_SYNC_HOST", "0.0.0.0"))
+    sync_port: int = field(default_factory=lambda: _int("KERYX_SYNC_PORT", 8443))
 
     # Ingestion Wazuh
     min_rule_level: int = field(default_factory=lambda: _int("KERYX_MIN_RULE_LEVEL", 7))

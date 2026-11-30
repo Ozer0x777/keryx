@@ -61,6 +61,10 @@ COLONNES: dict[str, tuple[type, tuple[str, ...]]] = {
         "wazuh_api_password", "wazuh_indexer_url", "wazuh_indexer_user", "wazuh_indexer_password", "created_at")),
     # Personnes nommées dans ce que le client voit (auteur, assigné, déposant) : nom et identifiant, jamais un secret.
     "personne": (User, ("id", "username", "display_name", "role")),
+    # Comptes du client : leur cycle de vie (création, désactivation, activation à refaire) vient de la console ; leurs
+    # secrets ne vivent que sur le portail (ADR-0027, décision 2). Le code d'activation n'y figure que haché.
+    "compte": (User, ("id", "username", "display_name", "role", "email", "active", "enroll_code_hash",
+                      "enroll_code_expires", "activation_gen")),
     "ticket": (Ticket, (
         "id", "tenant_id", "seq", "ref", "title", "body_html", "status", "tlp", "criticite_initiale", "gravite",
         "verdict", "dommages", "importance", "impact", "risque", "rule_id", "rule_level", "rule_description",
@@ -95,9 +99,11 @@ COLONNES: dict[str, tuple[type, tuple[str, ...]]] = {
 }
 TYPES = tuple(COLONNES)
 # Ordre d'application : un objet arrive après ceux qu'il référence (clés étrangères).
-ORDRE = ("client", "personne", "ticket", "commentaire", "evenement", "piece", "horodatage", "mesure", "action",
+ORDRE = ("client", "personne", "compte", "ticket", "commentaire", "evenement", "piece", "horodatage", "mesure", "action",
          "releve", "agent", "agent_etat", "cloche", "notification")
 assert set(ORDRE) == set(TYPES)
+# Objets rattachés à un ticket (retirés du portail quand ils sortent de la projection du ticket).
+TYPES_DE_TICKET = ("ticket", "commentaire", "evenement", "piece", "horodatage", "mesure", "action", "releve")
 
 
 def visible(model):
@@ -197,12 +203,14 @@ def objets(db: DbSession, tenant: Tenant, tickets: Iterable[str] | None = None) 
     # Personnes nommées : assignés, auteurs, déposants ; et les comptes du client (sans aucun secret).
     noms = {t.assignee_id for t in tickets_ if t.assignee_id} | {c.author_id for c in comments} | {
         a.uploaded_by for a in pieces}
-    clients = db.scalars(select(User).where(User.role == "client")).all()
-    comptes = [u for u in clients if tid in [x.id for x in u.tenants]]
-    noms |= {u.id for u in comptes}
+    comptes = comptes_du_client(db, tid)
+    ids_comptes = {u.id for u in comptes}
+    noms -= ids_comptes
     if noms:
         for u in db.scalars(select(User).where(User.id.in_(noms)).order_by(User.id)):
             yield "personne", u.id, ligne("personne", u)
+    for u in sorted(comptes, key=lambda u: u.id):
+        yield "compte", u.id, ligne("compte", u)
 
     for t in tickets_:
         yield "ticket", t.id, _ticket(db, t, tenant)
@@ -271,10 +279,12 @@ def appliquer(db: DbSession, kind: str, oid: str, data: dict) -> None:
     obj = db.get(model, oid)
     if obj is None:
         obj = model(**valeurs)
-        if kind == "personne":
-            # Compte nommé seulement : aucun moyen de connexion ; un compte du client reçoit les siens sur le portail.
-            obj.password_hash, obj.totp_secret, obj.recovery_codes = INUTILISABLE, "", []
-            obj.active, obj.enrolled = False, False
+        if kind in ("personne", "compte"):
+            # Aucun moyen de connexion à la création : une personne nommée n'en aura jamais ; un compte du client crée
+            # les siens sur le portail, à l'activation.
+            obj.password_hash, obj.totp_secret, obj.recovery_codes, obj.enrolled = INUTILISABLE, "", [], False
+            if kind == "personne":
+                obj.active = False
         db.add(obj)
     else:
         for c, v in valeurs.items():
@@ -327,5 +337,5 @@ def rattacher_comptes(db: DbSession, tenant_id: str, ids: Iterable[str]) -> None
     db.flush()
 
 
-__all__ = ["COLONNES", "ORDRE", "TEMOIN", "TYPES", "appliquer", "collecteur", "comptes_du_client", "empreinte",
+__all__ = ["COLONNES", "ORDRE", "TEMOIN", "TYPES", "TYPES_DE_TICKET", "appliquer", "collecteur", "comptes_du_client", "empreinte",
            "ligne", "contenu_projete", "lire_contenu", "objets", "poser_contenu", "rattacher_comptes", "supprimer", "visible"]

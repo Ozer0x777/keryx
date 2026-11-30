@@ -1,0 +1,446 @@
+"""Portail séparé par client (ADR-0027 étapes 6 à 8, ADR-0037) : synchronisation console vers portail, rapatriement
+des saisies, comptes activés sur le portail, audit et disponibilité du portail.
+[PDIS IV.3.8.b, c, d, g ; IV.3.9.c, d ; IV.3.13.a, b, c, e ; IV.2.3.g, l ; IV.5.1.e, g ; ANSSI-PA-022 R57]"""
+import base64
+import dataclasses
+import io
+import socket
+import threading
+import time
+import zipfile
+from datetime import timedelta
+
+import httpx
+import pyotp
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select, text
+
+from keryx import audit, pki, projection, synchro
+from keryx.api import create_app
+from keryx.db import make_engine, make_session_factory
+from keryx.models import (
+    Attachment,
+    AuditPortail,
+    Comment,
+    InboxItem,
+    Notification,
+    Portail,
+    Saisie,
+    Tenant,
+    Ticket,
+    TicketEvent,
+    User,
+)
+from keryx.synchro_portail import create_sync_app
+
+from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, ingest, login
+
+REG = {"description": "journal du pare-feu", "collected_at": "2026-11-20T10:00:00Z", "method": "export de l'équipement"}
+
+
+def zip_bytes(name="journal.txt", content=b"lignes de journal"):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(name, content)
+    return buf.getvalue()
+
+
+class Banc:
+    """Une console (base du test) et le portail du client ACME (sa propre base, ses propres pièces)."""
+
+    def __init__(self, tmp_path, settings, db, world):
+        self.db, self.world = db, world
+        self.cs = dataclasses.replace(settings, mode="console", sync_interval_s=0)
+        self.console = create_app(self.cs)
+        url = f"sqlite:///{tmp_path}/portail.db"
+        self.ps = dataclasses.replace(settings, database_url=url, mode="portail", portail_client="ACME",
+                                      attachments_dir=str(tmp_path / "pj-portail"))
+        self.portail = create_app(self.ps)
+        self.pdb = make_session_factory(make_engine(url, immediate=False))()
+        self.sync = create_sync_app(self.portail.state.settings, SessionLocal=self.portail.state.SessionLocal)
+        self.cle_audit = audit.cle_scellement(settings.secret_key)
+        acme = world["tenants"]["ACME"]
+        p = Portail(tenant_id=acme.id, url="https://10.30.0.11:8443", adresse="https://acme.portail.exemple.fr")
+        db.add(p)
+        db.flush()
+        p.cle_audit = self.console.state.box.encrypt(base64.b64encode(self.cle_audit).decode(), f"portail_audit:{p.id}")
+        db.commit()
+        self.portail_id = p.id
+        self.panne = False
+
+    def ouvrir(self, _p):
+        if self.panne:
+            raise httpx.ConnectError("portail injoignable")
+        return TestClient(self.sync, base_url="https://10.30.0.11:8443")
+
+    def cycle(self, complet=None):
+        r = synchro.synchroniser(self.console, self.console.state.SessionLocal, self.console.state.settings,
+                                 self.console.state.box, self.portail_id, ouvrir=self.ouvrir, complet=complet)
+        self.db.rollback()          # nouvelle lecture (les sessions du test gardent sinon leur instantané)
+        self.pdb.rollback()
+        return r
+
+    def activer(self, username="client_acme"):
+        """Le client active son compte sur le portail : code d'activation (mot de passe temporaire), TOTP, mot de passe."""
+        admin = login(self.console, self.db, "admin")
+        r = admin.post(f"/api/v1/admin/users/{username}/reset-2fa")
+        assert r.status_code == 200, r.text
+        code = r.json()["enrollment_code"]
+        assert self.cycle()["ok"]
+        c = TestClient(self.portail)
+        r = c.post("/api/v1/auth/login", json={"username": username, "password": code})
+        assert r.status_code == 200 and r.json()["next"] == "enroll", r.text
+        secret = c.post("/api/v1/auth/enroll/start", json={"activation_code": code}).json()["totp_secret"]
+        r = c.post("/api/v1/auth/enroll/finish", json={"code": pyotp.TOTP(secret).now(), "new_password": PASSWORD + "-portail"})
+        assert r.status_code == 200, r.text
+        c.headers["X-CSRF-Token"] = r.json()["csrf_token"]
+        return c
+
+
+@pytest.fixture
+def banc(tmp_path, settings, db, world):
+    return Banc(tmp_path, settings, db, world)
+
+
+def test_premier_cycle_copie_la_projection_du_seul_client(banc, alert):
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    ingest(banc.console, banc.world["keys"]["DELTA"], alert(ALERT_SSH_BRUTEFORCE))
+    a = login(banc.console, banc.db, "analyst_acme")
+    a.post("/api/v1/tickets/ACME-1/comments", json={"body_html": "<p>note INTERNE-99</p>", "visible_client": False})
+    a.post("/api/v1/tickets/ACME-1/comments", json={"body_html": "<p>Nous analysons.</p>", "visible_client": True})
+    r = banc.cycle()
+    assert r["ok"] and r["envoyes"] > 0, r
+    tickets = banc.pdb.scalars(select(Ticket)).all()
+    assert [t.ref for t in tickets] == ["ACME-1"]
+    corps = [c.body_html for c in banc.pdb.scalars(select(Comment))]
+    assert corps == ["<p>Nous analysons.</p>"]
+    assert banc.pdb.scalar(text("SELECT count(*) FROM raw_alerts")) == 0
+    assert {t.key for t in banc.pdb.scalars(select(Tenant))} == {"ACME"}
+    # Un deuxième cycle sans changement n'envoie rien ; un changement n'envoie que lui.
+    assert banc.cycle()["envoyes"] == 0
+    a.post("/api/v1/tickets/ACME-1/comments", json={"body_html": "<p>Suite.</p>", "visible_client": True})
+    r = banc.cycle(complet=False)
+    assert r["ok"] and 1 <= r["envoyes"] <= 4, r
+
+
+def test_compte_client_active_sur_le_portail_sans_secret_dans_la_console(banc):
+    c = banc.activer()
+    assert c.get("/api/v1/me").json()["role"] == "client"
+    u = banc.db.scalars(select(User).where(User.username == "client_acme")).one()
+    pu = banc.pdb.get(User, u.id)
+    assert pu.enrolled and pu.password_hash != projection.INUTILISABLE and pu.totp_secret
+    # Ni le mot de passe ni le second facteur du client n'existent dans la console (décision 2).
+    assert u.totp_secret == "" and not u.enrolled
+    # L'Admin de la console voit le compte activé (copie du journal du portail).
+    admin = login(banc.console, banc.db, "admin")
+    assert banc.cycle()["ok"]
+    vue = next(x for x in admin.get("/api/v1/admin/users").json()["items"] if x["username"] == "client_acme")
+    assert vue["enrolled"] and vue["portail"]
+    # Désactivation dans la console : le portail ferme ses sessions.
+    assert admin.patch("/api/v1/admin/users/client_acme", json={"active": False}).status_code == 200
+    assert banc.cycle()["ok"]
+    assert c.get("/api/v1/me").status_code == 401
+
+
+def test_creation_d_un_compte_client_en_console_sans_mot_de_passe(banc):
+    admin = login(banc.console, banc.db, "admin")
+    r = admin.post("/api/v1/admin/users", json={"username": "nouveau_client", "display_name": "Nouveau", "role": "client",
+                                                "clients": ["ACME"], "password": "un-mot-de-passe-temporaire-long"})
+    assert r.status_code == 201, r.text
+    u = banc.db.scalars(select(User).where(User.username == "nouveau_client")).one()
+    assert u.password_hash == projection.INUTILISABLE and u.activation_gen == 1
+    assert banc.cycle()["ok"]
+    pu = banc.pdb.get(User, u.id)
+    assert pu is not None and pu.active and not pu.enrolled
+    r = TestClient(banc.portail).post("/api/v1/auth/login", json={"username": "nouveau_client",
+                                                                 "password": r.json()["enrollment_code"]})
+    assert r.status_code == 200 and r.json()["next"] == "enroll"
+    # Un mauvais code reçoit la réponse d'un mauvais mot de passe.
+    assert TestClient(banc.portail).post("/api/v1/auth/login", json={
+        "username": "nouveau_client", "password": "x" * 16}).status_code == 401
+
+
+def test_saisies_du_client_rapatriees_et_rejouees_dans_la_console(banc, alert):
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    a = login(banc.console, banc.db, "analyst_acme")
+    a.post("/api/v1/tickets/ACME-1/assign", json={"username": "analyst_acme"})
+    a.post("/api/v1/tickets/ACME-1/actions-client", json={"libelle": "Changer le mot de passe root"})
+    a.post("/api/v1/tickets/ACME-1/mesures", json={"type": "endiguement", "libelle": "Couper le SSH depuis Internet"})
+    c = banc.activer()
+    fiche = c.get("/api/v1/tickets/ACME-1").json()
+    action, mesure = fiche["actions_client"][0]["id"], fiche["mesures"][0]["id"]
+    assert c.post("/api/v1/tickets/ACME-1/comments", json={"body_html": "<p>Vu, nous agissons.</p>"}).status_code == 201
+    assert c.post("/api/v1/tickets/ACME-1/etat-client", json={"etat": "en_cours"}).status_code == 200
+    assert c.patch(f"/api/v1/tickets/ACME-1/actions-client/{action}", json={"etat": "faite"}).status_code == 200
+    assert c.patch(f"/api/v1/tickets/ACME-1/mesures/{mesure}", json={"etat": "acceptee"}).status_code == 200
+    contenu = zip_bytes()
+    r = c.post("/api/v1/tickets/ACME-1/attachments", data=REG, files={"file": ("journal.zip", contenu, "application/zip")})
+    assert r.status_code == 201, r.text
+    # Le client voit tout de suite ce qu'il a saisi ; rien n'est encore dans la console.
+    assert any("nous agissons" in x["body_html"] for x in c.get("/api/v1/tickets/ACME-1").json()["comments"])
+    assert banc.pdb.scalar(select(text("count(*)")).select_from(Saisie).where(Saisie.etat == "en_attente")) == 5
+    r = banc.cycle()
+    assert r["ok"] and r["saisies"] == 5, r
+    assert r["differes"] == 0, r
+    t = banc.db.scalars(select(Ticket).where(Ticket.ref == "ACME-1")).one()
+    assert t.etat_client == "en_cours"
+    client = banc.db.scalars(select(User).where(User.username == "client_acme")).one()
+    commentaires = banc.db.scalars(select(Comment).where(Comment.ticket_id == t.id, Comment.author_id == client.id)).all()
+    assert [x.body_html for x in commentaires] == ["<p>Vu, nous agissons.</p>"] and commentaires[0].visible_client
+    piece = banc.db.scalars(select(Attachment).where(Attachment.ticket_id == t.id)).one()
+    assert piece.uploaded_by == client.id and piece.visible_client and piece.storage_name
+    actions = {e.action for e in banc.db.scalars(select(TicketEvent).where(TicketEvent.ticket_id == t.id))}
+    assert {"etat_client", "action_client_maj", "mesure_acceptee", "piece_jointe"} <= actions
+    analyste = banc.db.scalars(select(User).where(User.username == "analyst_acme")).one()
+    assert banc.db.scalars(select(InboxItem).where(InboxItem.user_id == analyste.id, InboxItem.kind == "reponse_client")).first()
+    # Sur le portail : les objets provisoires sont remplacés par ceux de la console, sans doublon.
+    fiche = c.get("/api/v1/tickets/ACME-1").json()
+    assert sum("nous agissons" in x["body_html"] for x in fiche["comments"]) == 1
+    assert fiche["actions_client"][0]["etat"] == "faite" and fiche["mesures"][0]["etat"] == "acceptee"
+    assert all(s.etat == "appliquee" and s.params == {} for s in banc.pdb.scalars(select(Saisie)))
+    # Le dépôt n'est plus stocké sur le portail une fois rapatrié (R57) ; son registre reste visible du client.
+    pp = banc.pdb.get(Attachment, piece.id)
+    assert pp is not None and pp.storage_name is None and pp.sha256 == piece.sha256
+    assert c.get(f"/api/v1/attachments/{piece.id}/content", params={"motif": "relire"}).status_code == 410
+
+
+def test_saisie_refusee_par_la_console(banc, alert):
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    c = banc.activer()
+    assert c.post("/api/v1/tickets/ACME-1/comments", json={"body_html": "<p>Encore une remarque.</p>"}).status_code == 201
+    # Entre-temps, l'équipe clôt le ticket dans la console : le commentaire n'y est plus accepté.
+    t = banc.db.scalars(select(Ticket).where(Ticket.ref == "ACME-1")).one()
+    t.status = "faux_positif"
+    banc.db.commit()
+    r = banc.cycle()
+    assert r["ok"] and r["saisies"] == 1
+    fiche = c.get("/api/v1/tickets/ACME-1").json()
+    assert not any("Encore une remarque" in x["body_html"] for x in fiche["comments"])
+    assert any(e["action"] == "saisie_refusee" for e in fiche["events"])
+    assert banc.pdb.scalars(select(Saisie)).one().etat == "refusee"
+
+
+def test_un_objet_rejoue_ou_en_retard_est_ignore(banc, alert):
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    assert banc.cycle()["ok"]
+    t = banc.db.scalars(select(Ticket).where(Ticket.ref == "ACME-1")).one()
+    ancien = {"type": "ticket", "id": t.id, "version": 1,
+              "data": {**dict(projection._ticket(banc.db, t, banc.db.get(Tenant, t.tenant_id))), "status": "nouveau"}}
+    a = login(banc.console, banc.db, "analyst_acme")
+    assert a.post("/api/v1/tickets/ACME-1/status", json={"status": "en_evaluation"}).status_code == 200
+    assert banc.cycle()["ok"]
+    assert banc.pdb.get(Ticket, t.id).status == "en_evaluation"
+    with TestClient(banc.sync) as s:
+        r = s.post("/sync/v1/objets", json={"objets": [ancien]})
+    assert r.status_code == 200 and r.json()["ignores"] == [f"ticket:{t.id}"]
+    banc.pdb.expire_all()
+    assert banc.pdb.get(Ticket, t.id).status == "en_evaluation"
+
+
+def test_le_portail_refuse_les_objets_d_un_autre_client(banc, alert):
+    ingest(banc.console, banc.world["keys"]["DELTA"], alert(ALERT_SSH_BRUTEFORCE))
+    delta = banc.world["tenants"]["DELTA"]
+    objets = [{"type": k, "id": i, "version": 1, "data": d} for k, i, d in projection.objets(banc.db, delta)]
+    with TestClient(banc.sync) as s:
+        r = s.post("/sync/v1/objets", json={"objets": objets})
+    assert r.status_code == 409
+    assert banc.pdb.scalar(text("SELECT count(*) FROM tickets")) == 0
+
+
+def test_objet_differe_tant_qu_une_saisie_attend(banc, alert):
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    c = banc.activer()
+    assert c.post("/api/v1/tickets/ACME-1/etat-client", json={"etat": "pris_en_compte"}).status_code == 200
+    t = banc.db.scalars(select(Ticket).where(Ticket.ref == "ACME-1")).one()
+    lot = {"objets": [{"type": "ticket", "id": t.id, "version": 99, "data": projection._ticket(
+        banc.db, t, banc.db.get(Tenant, t.tenant_id))}]}
+    with TestClient(banc.sync) as s:
+        r = s.post("/sync/v1/objets", json=lot)
+    assert r.json()["differes"] == [f"ticket:{t.id}"]
+    assert banc.pdb.get(Ticket, t.id).etat_client == "pris_en_compte"      # la saisie du client n'est pas écrasée
+    assert banc.cycle()["ok"]
+    banc.db.refresh(t)
+    assert t.etat_client == "pris_en_compte" and banc.pdb.get(Ticket, t.id).etat_client == "pris_en_compte"
+
+
+def test_notification_au_client_apres_l_accuse_du_portail(banc, alert):
+    acme = banc.db.get(Tenant, banc.world["tenants"]["ACME"].id)
+    acme.contact_emails = ["rssi@acme.example"]
+    banc.db.commit()
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    n = banc.db.scalars(select(Notification).where(Notification.recipient == "rssi@acme.example")).one()
+    assert n.status == "attente_portail" and n.portail == "attente"
+    assert "acme.portail.exemple.fr" in n.content                     # lien vers le portail du client
+    assert banc.cycle()["ok"]
+    banc.db.refresh(n)
+    assert n.status != "attente_portail" and n.portail == "recu"
+
+
+def test_notification_partie_au_bout_de_deux_minutes_si_le_portail_ne_repond_pas(banc, alert):
+    acme = banc.db.get(Tenant, banc.world["tenants"]["ACME"].id)
+    acme.contact_emails = ["rssi@acme.example"]
+    banc.db.commit()
+    banc.panne = True
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    assert not banc.cycle()["ok"]
+    n = banc.db.scalars(select(Notification).where(Notification.recipient == "rssi@acme.example")).one()
+    assert n.status == "attente_portail"
+    n.ts = n.ts - timedelta(minutes=3)
+    banc.db.commit()
+    assert not banc.cycle()["ok"]
+    banc.db.refresh(n)
+    assert n.status != "attente_portail" and n.portail == "retard"
+    p = banc.db.get(Portail, banc.portail_id)
+    assert p.derniere_erreur and "ConnectError" in p.derniere_erreur
+    # Disponibilité vue par la console : deux essais, aucune réussite ; puis une réussite.
+    banc.panne = False
+    assert banc.cycle()["ok"]
+    d = synchro.disponibilite(banc.db, p.tenant_id, synchro.utcnow() - timedelta(hours=2), synchro.utcnow() + timedelta(hours=1))
+    assert d["essais"] == 3 and d["reussites"] == 1
+
+
+def test_journal_du_portail_rapatrie_et_verifie(banc):
+    c = banc.activer()
+    c.get("/api/v1/tickets")
+    assert banc.cycle()["ok"]
+    rows = banc.db.scalars(select(AuditPortail).order_by(AuditPortail.seq)).all()
+    assert rows and all(r.verifie for r in rows)
+    assert {"auth.enroll_done", "auth.login_success"} <= {r.action for r in rows}
+    # Une entrée modifiée sur le portail avant sa copie : la rupture est détectée et la copie s'arrête.
+    c.get("/api/v1/tickets")
+    dernier = banc.pdb.scalars(select(audit.AuditEntry).order_by(audit.AuditEntry.seq.desc()).limit(1)).one()
+    dernier.details = {"count": 999}
+    banc.pdb.commit()
+    banc.cycle()
+    p = banc.db.get(Portail, banc.portail_id)
+    assert p.audit_rompu_seq == dernier.seq
+
+
+def test_l_admin_declare_et_suit_les_portails(banc, app, db, world):
+    admin = login(banc.console, banc.db, "admin")
+    r = admin.get("/api/v1/admin/portails")
+    assert r.status_code == 200 and r.json()["items"][0]["client"] == "ACME"
+    assert admin.post("/api/v1/admin/portails", json={"client": "DELTA", "url": "http://x.example:8443",
+                                                      "adresse": "https://delta.exemple.fr"}).status_code == 422
+    r = admin.post("/api/v1/admin/portails", json={"client": "DELTA", "url": "https://10.30.0.12:8443",
+                                                   "adresse": "https://delta.exemple.fr"})
+    assert r.status_code == 201 and r.json()["nom_certificat"] == "delta.portail.keryx"
+    # Hors du mode console, rien ne se déclare.
+    assert login(app, db, "admin").post("/api/v1/admin/portails", json={
+        "client": "DELTA", "url": "https://10.30.0.12:8443", "adresse": "https://delta.exemple.fr"}).status_code == 409
+
+
+def test_destruction_d_un_client_retire_aussi_le_suivi_de_son_portail(banc, alert):
+    from keryx import restitution
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    assert banc.cycle()["ok"]
+    acme = banc.db.get(Tenant, banc.world["tenants"]["ACME"].id)
+    restitution.destroy_client(banc.db, banc.cs, acme, "admin", dry_run=False, sans_export=True)
+    banc.db.commit()
+    for table in ("portails", "sync_versions", "audit_portails", "portail_mesures"):
+        assert banc.db.scalar(text(f"SELECT count(*) FROM {table}")) == 0, table
+
+
+# ---------------------------------------------------------------------------------------------- TLS mutuel réel
+def _port_libre() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def tls(tmp_path, settings):
+    import uvicorn
+    d = str(tmp_path / "pki")
+    pki.creer_autorite(d)
+    console = pki.emettre_console(d)
+    acme = pki.emettre_portail(d, "ACME")
+    delta = pki.emettre_portail(d, "DELTA")
+    ps = dataclasses.replace(settings, database_url=f"sqlite:///{tmp_path}/p.db", mode="portail", portail_client="ACME")
+    papp = create_app(ps)
+    sync = create_sync_app(papp.state.settings, SessionLocal=papp.state.SessionLocal)
+    port = _port_libre()
+    cfg = uvicorn.Config(sync, host="127.0.0.1", port=port, log_level="error")
+    cfg.load()
+    cfg.ssl = pki.contexte_portail(f"{d}/autorite.pem", *acme)
+    server = uvicorn.Server(cfg)
+    th = threading.Thread(target=server.run, daemon=True)
+    th.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    yield {"dir": d, "port": port, "console": console, "acme": acme, "delta": delta}
+    server.should_exit = True
+    th.join(5)
+
+
+def _get(ctx, port, nom):
+    with httpx.Client(verify=ctx, trust_env=False) as h:
+        return h.get(f"https://127.0.0.1:{port}/sync/v1/etat", extensions={"sni_hostname": nom})
+
+
+def test_tls_mutuel_la_console_joint_le_portail_attendu(tls):
+    ctx = pki.contexte_console(f"{tls['dir']}/autorite.pem", *tls["console"])
+    r = _get(ctx, tls["port"], pki.nom_portail("ACME"))
+    assert r.status_code == 200 and r.json()["client"] == "ACME"
+
+
+def test_tls_mutuel_refuse_une_connexion_sans_certificat(tls):
+    import ssl
+    ctx = ssl.create_default_context(cafile=f"{tls['dir']}/autorite.pem")
+    with pytest.raises((httpx.HTTPError, ssl.SSLError, OSError)):
+        _get(ctx, tls["port"], pki.nom_portail("ACME"))
+
+
+def test_tls_mutuel_le_certificat_d_un_portail_ne_sert_pas_de_certificat_client(tls):
+    """Un portail compromis (DELTA) ne peut pas se présenter comme la console auprès d'un autre portail."""
+    import ssl
+    ctx = pki.contexte_console(f"{tls['dir']}/autorite.pem", *tls["delta"])
+    with pytest.raises((httpx.HTTPError, ssl.SSLError, OSError)):
+        _get(ctx, tls["port"], pki.nom_portail("ACME"))
+
+
+def test_tls_mutuel_la_console_refuse_un_portail_d_un_autre_client(tls):
+    """La console qui croit joindre DELTA refuse ACME (le nom du certificat porte la clé du client)."""
+    import ssl
+    ctx = pki.contexte_console(f"{tls['dir']}/autorite.pem", *tls["console"])
+    with pytest.raises((httpx.HTTPError, ssl.SSLError, OSError)):
+        _get(ctx, tls["port"], pki.nom_portail("DELTA"))
+
+
+def test_tls_une_autre_autorite_est_refusee(tls, tmp_path):
+    import ssl
+    autre = str(tmp_path / "autre")
+    pki.creer_autorite(autre)
+    intrus = pki.emettre_console(autre)
+    ctx = pki.contexte_console(f"{tls['dir']}/autorite.pem", *intrus)
+    with pytest.raises((httpx.HTTPError, ssl.SSLError, OSError)):
+        _get(ctx, tls["port"], pki.nom_portail("ACME"))
+
+
+def test_image_inseree_par_le_client_dans_un_commentaire(banc, alert):
+    """L'image déposée depuis l'éditeur garde son lien dans le commentaire rejoué, et son contenu revient sur le
+    portail (elle fait partie de l'échange affiché, contrairement à un fichier déposé, R57)."""
+    from PIL import Image
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    c = banc.activer()
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (200, 30, 30)).save(buf, "PNG")
+    r = c.post("/api/v1/tickets/ACME-1/attachments", data={**REG, "embedded": "true"},
+               files={"file": ("capture.png", buf.getvalue(), "image/png")})
+    assert r.status_code == 201, r.text
+    provisoire = r.json()["id"]
+    html = f'<p>Voici l\'écran : <img src="/api/v1/attachments/{provisoire}/content"></p>'
+    assert c.post("/api/v1/tickets/ACME-1/comments", json={"body_html": html}).status_code == 201
+    assert banc.cycle()["ok"]
+    t = banc.db.scalars(select(Ticket).where(Ticket.ref == "ACME-1")).one()
+    image = banc.db.scalars(select(Attachment).where(Attachment.ticket_id == t.id, Attachment.kind == "image")).one()
+    assert image.id != provisoire
+    corps = banc.db.scalars(select(Comment).where(Comment.ticket_id == t.id)).one().body_html
+    assert f"/api/v1/attachments/{image.id}/content" in corps and provisoire not in corps
+    fiche = c.get("/api/v1/tickets/ACME-1").json()
+    assert any(image.id in x["body_html"] for x in fiche["comments"])
+    assert c.get(f"/api/v1/attachments/{image.id}/content").status_code == 200
+    assert banc.pdb.get(Attachment, provisoire) is None

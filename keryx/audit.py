@@ -33,11 +33,26 @@ class _Key:
 _KEY = _Key()
 
 
-def configure(secret_key_b64: str) -> None:
-    """Dérive la clé de scellement du journal à partir de la clé maîtresse (séparation des usages)."""
+def cle_scellement(secret_key_b64: str) -> bytes:
+    """Clé de scellement du journal, dérivée de la clé maîtresse (séparation des usages)."""
     import base64
     master = base64.b64decode(secret_key_b64)
-    _KEY.value = hmac.new(master, b"keryx-audit-chain-v1", hashlib.sha256).digest()
+    return hmac.new(master, b"keryx-audit-chain-v1", hashlib.sha256).digest()
+
+
+def configure(secret_key_b64: str) -> None:
+    _KEY.value = cle_scellement(secret_key_b64)
+
+
+def verifier_sceau(cle: bytes, e: dict) -> bool:
+    """Vérifie le sceau d'une entrée d'un autre journal Keryx (portail séparé, ADR-0037) avec sa clé de scellement."""
+    try:
+        payload = _payload(e["seq"], e["ts"], e["actor"], e["action"], e.get("object_type"), e.get("object_id"),
+                           e.get("tenant_id"), e.get("details"))
+        attendu = hmac.new(cle, (e["prev_hash"] + _canonical(payload)).encode("utf-8"), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(attendu, str(e["hash"]))
+    except (KeyError, TypeError):
+        return False
 
 
 def _neutralize(value: str) -> str:

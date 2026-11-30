@@ -1,0 +1,596 @@
+"""Synchronisation de la console vers les portails des clients (ADR-0027, étapes 6 à 8 ; ADR-0037).
+
+Tous les flux partent de la console (PDIS IV.3.8.d ; ADR-0027 décision 3) : la zone d'analyse n'accepte aucune
+connexion venant de la zone d'échange. À chaque cycle, pour chaque portail déclaré :
+
+1. la console vient chercher les saisies du client (commentaires, pièces, état du ticket, des actions et des mesures)
+   et les rejoue chez elle, par les mêmes fonctions que l'API du mode tout-en-un, au nom du compte du client : mêmes
+   contrôles, même assainissement, même antivirus, mêmes entrées au registre et à l'audit ;
+2. elle pousse ce qui a changé dans la projection du client (keryx/projection.py), avec un numéro de version par objet
+   (un message rejoué ou en retard est ignoré par le portail), et l'accusé de traitement des saisies ;
+3. elle rapatrie le journal d'audit du portail et vérifie son scellement (IV.3.9.c).
+
+La notification au client (numéro du ticket seulement, IV.2.3.g) part après l'accusé de réception du portail, ou au
+bout de deux minutes avec la mention « portail en retard » (décision 1).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import logging
+import threading
+import typing
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+import httpx
+from fastapi import HTTPException
+from fastapi.routing import APIRoute
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session as DbSession
+
+from . import audit, pki, projection
+from .ids import as_utc, rfc3339, utcnow
+from .models import (
+    Attachment,
+    AuditPortail,
+    Notification,
+    Portail,
+    PortailMesure,
+    SyncFile,
+    SyncVersion,
+    Tenant,
+    Ticket,
+    User,
+)
+
+log = logging.getLogger("keryx.synchro")
+
+ATTENTE_ACCUSE = timedelta(minutes=2)
+RECONCILIATION = timedelta(hours=1)
+LOT_OBJETS = 400
+LOT_OCTETS = 4 * 1024 * 1024
+SAISIES_PAR_CYCLE = 50
+AUDIT_PAR_APPEL = 1000
+
+# Modèles suivis : un changement de l'un d'eux met le ticket (ou le client) concerné dans la file d'envoi.
+SUIVI_TICKET = ("Comment", "TicketEvent", "Attachment", "MesureEndiguement", "ActionClient", "Observable")
+
+
+# ---------------------------------------------------------------------------------------------- file d'envoi
+def surveiller(SessionLocal, reveil: threading.Event) -> None:
+    """Console : chaque transaction qui touche la projection d'un client dépose une ligne dans la file d'envoi (même
+    transaction : rien n'est perdu si la console s'arrête) et réveille la synchronisation après validation."""
+    from sqlalchemy import event
+
+    from .models import InboxItem, Timestamp, UserTenant, WazuhAgent, WazuhAgentEvent
+
+    @event.listens_for(SessionLocal, "before_flush")
+    def _avant(session, _ctx, _instances):
+        lignes: set[tuple[str, str | None]] = set()
+        for obj in (*session.new, *session.dirty, *session.deleted):
+            nom = type(obj).__name__
+            if isinstance(obj, Ticket):
+                lignes.add(("ticket", obj.id))
+            elif nom in SUIVI_TICKET:
+                lignes.add(("ticket", obj.ticket_id))
+            elif isinstance(obj, Timestamp) and obj.object_type == "attachment":
+                with session.no_autoflush:
+                    a = session.get(Attachment, obj.object_id)
+                if a is not None:
+                    lignes.add(("ticket", a.ticket_id))
+            elif isinstance(obj, Tenant):
+                lignes.add(("client", obj.id))
+            elif isinstance(obj, (User, UserTenant)):
+                lignes.add(("comptes", None))
+            elif isinstance(obj, (WazuhAgent, WazuhAgentEvent)):
+                lignes.add(("parc", obj.tenant_id))
+            elif isinstance(obj, (InboxItem, Notification)):
+                lignes.add(("cloche", None))
+        lignes.discard(("ticket", None))
+        for kind, oid in lignes:
+            session.add(SyncFile(kind=kind, objet_id=oid))
+        if lignes:
+            session.info["synchro_reveil"] = True
+
+    @event.listens_for(SessionLocal, "after_commit")
+    def _apres(session):
+        if session.info.pop("synchro_reveil", False):
+            reveil.set()
+
+
+# ---------------------------------------------------------------------------------------------- rejeu des saisies
+def _route(app, method: str, path: str) -> APIRoute:
+    for r in app.routes:
+        if isinstance(r, APIRoute) and r.path == path and method in r.methods:
+            return r
+    raise LookupError(path)
+
+
+def _corps(endpoint, nom: str, valeurs: dict):
+    """Instancie le modèle Pydantic du paramètre `nom` de la route (mêmes validations que l'API)."""
+    hints = typing.get_type_hints(endpoint)
+    return hints[nom](**valeurs)
+
+
+OPERATIONS = {
+    "commentaire": ("POST", "/api/v1/tickets/{ref}/comments"),
+    "piece": ("POST", "/api/v1/tickets/{ref}/attachments"),
+    "etat_client": ("POST", "/api/v1/tickets/{ref}/etat-client"),
+    "action": ("PATCH", "/api/v1/tickets/{ref}/actions-client/{action_id}"),
+    "mesure": ("PATCH", "/api/v1/tickets/{ref}/mesures/{mesure_id}"),
+}
+
+
+def rejouer(app, db: DbSession, s: dict, contenu: bytes | None):
+    """Rejoue une saisie du client par la route de l'API qui l'aurait traitée en tout-en-un. Lève HTTPException si
+    la console la refuse (ticket clos entre-temps, compte désactivé, transition impossible…)."""
+    from starlette.datastructures import Headers, UploadFile
+    from starlette.requests import Request
+
+    user = db.get(User, s["user_id"])
+    if user is None or user.role != "client" or not user.active:
+        raise HTTPException(403, "Compte du client inconnu ou désactivé dans la console.")
+    t = db.get(Ticket, s["ticket_id"])
+    if t is None:
+        raise HTTPException(404, "Ticket inconnu de la console.")
+    if t.tenant_id not in [x.id for x in user.tenants]:
+        raise HTTPException(404, "Ticket hors du périmètre du compte.")
+    method, path = OPERATIONS[s["op"]]
+    endpoint = _route(app, method, path).endpoint
+    p = dict(s["params"])
+    if s["op"] == "commentaire":
+        return endpoint(ref=t.ref, body=_corps(endpoint, "body", {"body_html": p["body_html"]}), user=user, db=db)
+    elif s["op"] == "etat_client":
+        endpoint(ref=t.ref, body=_corps(endpoint, "body", p), user=user, db=db)
+    elif s["op"] == "action":
+        aid = p.pop("action_id")
+        endpoint(ref=t.ref, action_id=aid, body=_corps(endpoint, "body", p), user=user, db=db)
+    elif s["op"] == "mesure":
+        mid = p.pop("mesure_id")
+        endpoint(ref=t.ref, mesure_id=mid, body=_corps(endpoint, "body", p), user=user, db=db)
+    elif s["op"] == "piece":
+        if contenu is None or hashlib.sha256(contenu).hexdigest() != p["sha256"]:
+            raise HTTPException(422, "Contenu de la pièce absent ou empreinte différente de celle du portail.")
+        req = Request({"type": "http", "method": "POST", "path": "/", "query_string": b"",
+                       "headers": [(b"content-length", str(len(contenu) + 1024).encode())]})
+        fichier = UploadFile(io.BytesIO(contenu), filename=p["filename"],
+                             headers=Headers({"content-type": p.get("content_type") or "application/octet-stream"}))
+        return endpoint(ref=t.ref, request=req, file=fichier, description=p["description"],
+                 collected_at=datetime.fromisoformat(p["collected_at"].replace("Z", "+00:00")), method=p["method"],
+                 sensitivity=p.get("sensitivity"), visible_client=True, embedded=bool(p.get("embedded")), user=user, db=db)
+    else:  # pragma: no cover - refusé par le portail
+        raise HTTPException(422, "Opération inconnue.")
+
+
+def _ouvrir_archive(data: bytes, mot_de_passe: str) -> bytes:
+    """Dépôt isolé sur le portail (quarantaine, non analysable) : transmis dans son archive chiffrée, ouvert en mémoire
+    par la console pour être analysé de nouveau (jamais écrit en clair)."""
+    import pyzipper
+    with pyzipper.AESZipFile(io.BytesIO(data)) as z:
+        z.setpassword(mot_de_passe.encode())
+        return z.read("echantillon.bin")
+
+
+def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: str) -> list[dict]:
+    """Rejoue les saisies en attente sur le portail, dans leur ordre ; renvoie l'accusé de chacune."""
+    db = SessionLocal()
+    try:
+        r = http.get("/sync/v1/saisies", params={"limite": SAISIES_PAR_CYCLE}, extensions=sni)
+        r.raise_for_status()
+        accuses = []
+        # Pièce provisoire du portail -> pièce de la console : une image insérée dans un commentaire est déposée avant
+        # lui ; son adresse est remplacée dans le commentaire rejoué.
+        remplacees: dict[str, str] = {}
+        for s in r.json()["items"]:
+            if s["op"] == "commentaire":
+                html = s["params"].get("body_html", "")
+                for ancien, nouveau in remplacees.items():
+                    html = html.replace(f"/api/v1/attachments/{ancien}/content", f"/api/v1/attachments/{nouveau}/content")
+                s["params"]["body_html"] = html
+            contenu = None
+            if s["op"] == "piece":
+                f = http.get(f"/sync/v1/saisies/{s['id']}/fichier", extensions=sni)
+                f.raise_for_status()
+                contenu = f.content
+                if f.headers.get("x-keryx-isole") == "1":
+                    contenu = _ouvrir_archive(contenu, settings.quarantine_password)
+            t = db.get(Ticket, s.get("ticket_id") or "")
+            if t is None or t.tenant_id != tenant_id:
+                accuses.append({"id": s["id"], "etat": "refusee", "motif": "Ticket hors du client de ce portail."})
+                continue
+            try:
+                res = rejouer(app, db, s, contenu)
+                if s["op"] == "piece" and s.get("piece_id") and isinstance(res, dict) and res.get("id"):
+                    remplacees[s["piece_id"]] = res["id"]
+                audit.record(db, "keryx", "portail.saisie", "ticket", t.ref, tenant_id,
+                             {"op": s["op"], "compte": s.get("username"), "saisie": s["id"], "saisie_le": s["created_at"]})
+                db.commit()
+                accuses.append({"id": s["id"], "etat": "appliquee"})
+            except HTTPException as exc:
+                db.rollback()
+                motif = str(exc.detail)[:300]
+                audit.record(db, "keryx", "portail.saisie_refusee", "ticket", t.ref, tenant_id,
+                             {"op": s["op"], "compte": s.get("username"), "saisie": s["id"], "motif": motif})
+                db.add(_evenement_refus(t, s, motif))
+                db.commit()
+                accuses.append({"id": s["id"], "etat": "refusee", "motif": motif})
+        return accuses
+    finally:
+        db.close()
+
+
+def _evenement_refus(t: Ticket, s: dict, motif: str):
+    from .models import TicketEvent
+    return TicketEvent(ticket_id=t.id, actor="keryx", action="saisie_refusee", visible_client=True,
+                       details={"op": s["op"], "motif": motif, "saisie_le": s["created_at"]})
+
+
+# ---------------------------------------------------------------------------------------------- poussée
+def _a_pousser(db: DbSession, p: Portail, tenant: Tenant, complet: bool) -> tuple[list, list, int | None]:
+    """Objets à envoyer (changés depuis le dernier envoi) et objets à retirer du portail. Renvoie aussi le dernier
+    numéro de la file d'envoi pris en compte."""
+    file = db.scalars(select(SyncFile).where(SyncFile.id > (p.file_curseur or 0)).order_by(SyncFile.id)).all()
+    fin = file[-1].id if file else p.file_curseur
+    comptes_ids = {u.id for u in projection.comptes_du_client(db, tenant.id)}
+    if complet:
+        courants = list(projection.objets(db, tenant))
+
+        def retirable(kind, v):
+            return True
+    else:
+        ids = {f.objet_id for f in file if f.kind == "ticket"}
+        tickets = set(db.scalars(select(Ticket.id).where(Ticket.id.in_(ids), Ticket.tenant_id == tenant.id))) if ids else set()
+        kinds = {f.kind for f in file if f.kind != "ticket" and f.objet_id in (None, tenant.id)}
+        if not tickets and not kinds:
+            return [], [], fin
+        courants, complets = [], set()
+        if tickets or kinds & {"client", "comptes"}:
+            # Le client, les personnes nommées dans ces tickets et la liste complète des comptes du client.
+            courants += list(projection.objets(db, tenant, tickets=tickets))
+        if "comptes" in kinds:
+            complets.add("compte")
+        if "parc" in kinds:
+            courants += list(projection.parc(db, tenant))
+            complets |= {"agent", "agent_etat"}
+        if "cloche" in kinds:
+            courants += list(projection.cloche_et_notifications(db, tenant))
+            complets |= {"cloche", "notification"}
+
+        def retirable(kind, v):
+            return kind in complets or (kind in projection.TYPES_DE_TICKET and v.ticket_id in tickets)
+    envoyes = {(v.type, v.objet_id): v for v in db.scalars(select(SyncVersion).where(SyncVersion.tenant_id == tenant.id))}
+    vus, envois = set(), []
+    for kind, oid, data in courants:
+        if (kind, oid) in vus:
+            continue
+        vus.add((kind, oid))
+        emp = projection.empreinte(data)
+        v = envoyes.get((kind, oid))
+        contenu = None
+        if kind == "piece":
+            a = db.get(Attachment, oid)
+            # Un fichier déposé par le client a transité : il ne reste pas sur le portail (R57). Une image insérée dans
+            # un commentaire fait partie de l'échange affiché : elle y revient, comme le commentaire.
+            if projection.contenu_projete(a) and (a.uploaded_by not in comptes_ids or a.kind == "image"):
+                if v is None or v.contenu != a.sha256:
+                    contenu = a
+            elif v is not None and v.contenu:
+                data = {**data}
+                contenu = False                          # le portail retire le contenu (pièce restituée, détruite…)
+        if v is not None and v.empreinte == emp and contenu is None:
+            continue
+        envois.append({"type": kind, "id": oid, "version": (v.version if v else 0) + 1, "data": data,
+                       "ticket_id": data.get("ticket_id") or (oid if kind == "ticket" else None),
+                       "_empreinte": emp, "_contenu": contenu})
+    retraits = []
+    for (kind, oid), v in envoyes.items():
+        if (kind, oid) in vus or v.supprime or not retirable(kind, v):
+            continue
+        retraits.append({"type": kind, "id": oid, "version": v.version + 1, "data": None, "ticket_id": v.ticket_id})
+    return envois, retraits, fin
+
+
+def _lots(objets: list, settings) -> list[list]:
+    lots, courant, taille = [], [], 0
+    for o in objets:
+        if o.get("_contenu"):
+            if courant:
+                lots.append(courant)
+                courant, taille = [], 0
+            lots.append([o])                      # une pièce et son contenu voyagent seules
+            continue
+        t = len(json.dumps(o["data"], default=str)) if o["data"] else 50
+        if courant and (len(courant) >= LOT_OBJETS or taille + t > LOT_OCTETS):
+            lots.append(courant)
+            courant, taille = [], 0
+        courant.append(o)
+        taille += t
+    if courant:
+        lots.append(courant)
+    return lots
+
+
+def pousser(SessionLocal, settings, http, sni: dict, portail_id: str, accuses: list[dict], complet: bool) -> dict:
+    db = SessionLocal()
+    try:
+        p = db.get(Portail, portail_id)
+        tenant = db.get(Tenant, p.tenant_id)
+        envois, retraits, fin = _a_pousser(db, p, tenant, complet)
+        ordre = {k: i for i, k in enumerate(projection.ORDRE)}
+        objets = sorted(envois, key=lambda o: ordre[o["type"]]) + sorted(retraits, key=lambda o: -ordre[o["type"]])
+        recus, differes = set(), set()
+        lots = _lots(objets, settings) or [[]]
+        for i, lot in enumerate(lots):
+            corps = {"objets": [_message(settings, o) for o in lot]}
+            if i == 0:
+                corps["saisies_traitees"] = accuses
+            r = http.post("/sync/v1/objets", json=corps, extensions=sni)
+            r.raise_for_status()
+            rep = r.json()
+            appliques = set(rep.get("appliques", [])) | set(rep.get("ignores", []))
+            for o in lot:
+                cle = f"{o['type']}:{o['id']}"
+                if cle in appliques:
+                    _noter(db, tenant.id, o)
+                    if o["type"] == "ticket":
+                        recus.add(o["id"])
+                elif cle in rep.get("differes", []):
+                    differes.add(o.get("ticket_id"))
+        for tid in differes - {None}:
+            db.add(SyncFile(kind="ticket", objet_id=tid))      # renvoyé après le prochain rapatriement des saisies
+        p.file_curseur = fin
+        if complet:
+            p.reconcilie_at = utcnow()
+        db.commit()
+        return {"envoyes": len(envois), "retires": len(retraits), "tickets_recus": recus, "differes": len(differes)}
+    finally:
+        db.close()
+
+
+def _message(settings, o: dict) -> dict:
+    m = {"type": o["type"], "id": o["id"], "version": o["version"], "data": o["data"]}
+    c = o.get("_contenu")
+    if c is False:
+        m["sans_contenu"] = True
+    elif c is not None:
+        m["contenu"] = base64.b64encode(projection.lire_contenu(settings, c)).decode("ascii")
+    return m
+
+
+def _noter(db: DbSession, tenant_id: str, o: dict) -> None:
+    v = db.get(SyncVersion, (tenant_id, o["type"], o["id"]))
+    if v is None:
+        v = SyncVersion(tenant_id=tenant_id, type=o["type"], objet_id=o["id"])
+        db.add(v)
+    v.version, v.ticket_id = o["version"], o.get("ticket_id")
+    v.supprime = o["data"] is None
+    v.empreinte = None if v.supprime else o.get("_empreinte")
+    c = o.get("_contenu")
+    if c is False:
+        v.contenu = None
+    elif c is not None:
+        v.contenu = c.sha256
+
+
+# ---------------------------------------------------------------------------------------------- notifications
+def portail_actif(db: DbSession, tenant_id: str) -> bool:
+    return db.scalar(select(func.count()).select_from(Portail).where(Portail.tenant_id == tenant_id,
+                                                                      Portail.actif.is_(True))) > 0
+
+
+def liberer_notifications(SessionLocal, settings, tickets_recus: set[str] | None) -> list[str]:
+    """Notifications au client retenues jusqu'à l'accusé du portail (décision 1) : libérées pour les tickets reçus,
+    et pour toutes celles qui attendent depuis plus de deux minutes (mention « portail en retard »)."""
+    db = SessionLocal()
+    try:
+        limite = utcnow() - ATTENTE_ACCUSE
+        q = select(Notification).where(Notification.status == "attente_portail")
+        prets = []
+        for n in db.scalars(q):
+            if tickets_recus and n.ticket_id in tickets_recus:
+                n.status, n.portail = "en_attente", "recu"
+            elif as_utc(n.ts) <= limite:
+                n.status, n.portail = "en_attente", "retard"
+                audit.record(db, "keryx", "notification.portail_retard", "notification", n.id, n.tenant_id,
+                             {"attente_s": int((utcnow() - as_utc(n.ts)).total_seconds())})
+            else:
+                continue
+            prets.append(n.id)
+        db.commit()
+    finally:
+        db.close()
+    if prets:
+        from .notify import send_pending
+        send_pending(SessionLocal, settings, prets)
+    return prets
+
+
+# ---------------------------------------------------------------------------------------------- audit du portail
+def rapatrier_audit(SessionLocal, box, http, sni: dict, portail_id: str) -> int:
+    """Journal d'audit du portail (connexions et actions de ses comptes) : copié dans la console, scellement vérifié
+    avec la clé de scellement du portail (`keryx portail cle-audit` sur le portail). Une rupture arrête la copie et
+    reste signalée à l'Admin jusqu'à examen."""
+    db = SessionLocal()
+    try:
+        p = db.get(Portail, portail_id)
+        if p.audit_rompu_seq:
+            return 0
+        dernier = db.scalars(select(AuditPortail).where(AuditPortail.tenant_id == p.tenant_id)
+                             .order_by(AuditPortail.seq.desc()).limit(1)).first()
+        seq, prev = (dernier.seq, dernier.hash) if dernier else (0, audit.GENESIS)
+        r = http.get("/sync/v1/audit", params={"apres": seq, "limite": AUDIT_PAR_APPEL}, extensions=sni)
+        r.raise_for_status()
+        cle = base64.b64decode(box.decrypt(p.cle_audit, f"portail_audit:{p.id}")) if p.cle_audit else None
+        n = 0
+        for e in r.json()["items"]:
+            ok = e["seq"] == seq + 1 and e["prev_hash"] == prev
+            if ok and cle is not None:
+                ok = audit.verifier_sceau(cle, e)
+            if not ok:
+                p.audit_rompu_seq = e["seq"]
+                audit.record(db, "keryx", "portail.audit_rompu", "tenant", None, p.tenant_id, {"seq": e["seq"]})
+                break
+            db.add(AuditPortail(tenant_id=p.tenant_id, seq=e["seq"], ts=e["ts"], actor=e["actor"][:120],
+                                action=e["action"][:64], object_type=e.get("object_type"), object_id=e.get("object_id"),
+                                details=e.get("details") or {}, prev_hash=e["prev_hash"], hash=e["hash"],
+                                verifie=cle is not None))
+            seq, prev, n = e["seq"], e["hash"], n + 1
+        db.commit()
+        return n
+    finally:
+        db.close()
+
+
+# ---------------------------------------------------------------------------------------------- cycle
+def ouvrir_tls(settings, p) -> httpx.Client:
+    """Client HTTP de la console vers un portail : TLS mutuel, nom du certificat attendu = clé du client."""
+    if not (settings.sync_ca and settings.sync_cert and settings.sync_key):
+        raise RuntimeError("Certificats de synchronisation absents (KERYX_SYNC_CA, KERYX_SYNC_CERT, KERYX_SYNC_KEY).")
+    ctx = pki.contexte_console(settings.sync_ca, settings.sync_cert, settings.sync_key)
+    return httpx.Client(base_url=p.url, verify=ctx, timeout=60, trust_env=False, follow_redirects=False)
+
+
+def synchroniser(app, SessionLocal, settings, box, portail_id: str,
+                 ouvrir: Callable | None = None, complet: bool | None = None) -> dict:
+    """Un cycle complet pour un portail. Les erreurs de réseau sont notées sur le portail, jamais propagées."""
+    ouvrir = ouvrir or (lambda sp: ouvrir_tls(settings, sp))
+    db = SessionLocal()
+    try:
+        p = db.get(Portail, portail_id)
+        tenant = db.get(Tenant, p.tenant_id)
+        sni = {"sni_hostname": pki.nom_portail(tenant.key)}
+        if complet is None:
+            complet = p.reconcilie_at is None or as_utc(p.reconcilie_at) < utcnow() - RECONCILIATION
+        cle, url = tenant.key, p.url
+    finally:
+        db.close()
+    resultat: dict = {"ok": False}
+    try:
+        with ouvrir(SimpleP(portail_id, url, cle)) as http:
+            etat = http.get("/sync/v1/etat", extensions=sni)
+            etat.raise_for_status()
+            if etat.json().get("client") != cle:
+                raise ValueError("Le portail ne sert pas le client attendu.")
+            accuses = rapatrier_saisies(app, SessionLocal, settings, http, sni, _tenant_id(SessionLocal, portail_id))
+            resultat.update(pousser(SessionLocal, settings, http, sni, portail_id, accuses, complet))
+            resultat["saisies"] = len(accuses)
+            resultat["audit"] = rapatrier_audit(SessionLocal, box, http, sni, portail_id)
+        resultat["ok"] = True
+    except (httpx.HTTPError, OSError, ValueError, RuntimeError, KeyError) as exc:
+        resultat["erreur"] = f"{type(exc).__name__} : {str(exc)[:200]}"
+        log.warning("Synchronisation du portail %s : %s", cle, resultat["erreur"])
+    _noter_essai(SessionLocal, portail_id, resultat)
+    liberer_notifications(SessionLocal, settings, resultat.get("tickets_recus"))
+    return resultat
+
+
+class SimpleP:
+    """Ce dont l'ouverture d'une connexion a besoin, sans objet lié à une session."""
+
+    def __init__(self, id_: str, url: str, cle: str):
+        self.id, self.url, self.cle = id_, url, cle
+
+
+def _tenant_id(SessionLocal, portail_id: str) -> str:
+    db = SessionLocal()
+    try:
+        return db.get(Portail, portail_id).tenant_id
+    finally:
+        db.close()
+
+
+def _noter_essai(SessionLocal, portail_id: str, resultat: dict) -> None:
+    """Disponibilité du portail vue par la console (IV.5.1.e, g) : essais et réussites, heure par heure."""
+    db = SessionLocal()
+    try:
+        p = db.get(Portail, portail_id)
+        now = utcnow()
+        heure = now.replace(minute=0, second=0, microsecond=0)
+        m = db.get(PortailMesure, (p.tenant_id, heure))
+        if m is None:
+            m = PortailMesure(tenant_id=p.tenant_id, heure=heure, essais=0, reussites=0)
+            db.add(m)
+        m.essais += 1
+        if resultat["ok"]:
+            m.reussites += 1
+            p.dernier_succes_at, p.derniere_erreur = now, None
+        else:
+            if p.derniere_erreur is None:
+                audit.record(db, "keryx", "portail.injoignable", "tenant", None, p.tenant_id,
+                             {"erreur": resultat.get("erreur", "")[:200]})
+            p.dernier_echec_at, p.derniere_erreur = now, resultat.get("erreur", "")[:300]
+        db.commit()
+    finally:
+        db.close()
+
+
+def nettoyer_file(SessionLocal) -> None:
+    db = SessionLocal()
+    try:
+        curseurs = db.scalars(select(Portail.file_curseur).where(Portail.actif.is_(True))).all()
+        bas = min((c or 0) for c in curseurs) if curseurs else db.scalar(select(func.max(SyncFile.id))) or 0
+        db.execute(delete(SyncFile).where(SyncFile.id <= bas))
+        db.commit()
+    finally:
+        db.close()
+
+
+def demarrer(app, SessionLocal, settings, box) -> threading.Event:
+    """Console : surveille les changements et synchronise chaque portail actif, au plus tard toutes les
+    `sync_interval_s` secondes (5 à 300), aussitôt après un changement de la projection d'un client."""
+    reveil = threading.Event()
+    surveiller(SessionLocal, reveil)
+
+    def boucle() -> None:  # pragma: no cover - tâche de fond
+        while True:
+            reveil.wait(settings.sync_interval_s)
+            reveil.clear()
+            try:
+                db = SessionLocal()
+                try:
+                    ids = db.scalars(select(Portail.id).where(Portail.actif.is_(True))).all()
+                finally:
+                    db.close()
+                for pid in ids:
+                    synchroniser(app, SessionLocal, settings, box, pid)
+                nettoyer_file(SessionLocal)
+            except Exception:
+                log.exception("Synchronisation des portails")
+
+    if settings.sync_interval_s > 0:
+        threading.Thread(target=boucle, name="synchro-portails", daemon=True).start()
+    return reveil
+
+
+def etat_portail(db: DbSession, p: Portail) -> dict:
+    """État d'un portail pour l'Admin : dernier échange réussi, retard, file d'envoi, audit."""
+    tenant = db.get(Tenant, p.tenant_id)
+    en_file = db.scalar(select(func.count()).select_from(SyncFile).where(SyncFile.id > (p.file_curseur or 0))) or 0
+    retard = None
+    if p.dernier_succes_at:
+        retard = int((utcnow() - as_utc(p.dernier_succes_at)).total_seconds())
+    attente = db.scalar(select(func.count()).select_from(Notification).where(
+        Notification.tenant_id == p.tenant_id, Notification.status == "attente_portail")) or 0
+    return {"client": tenant.key, "nom": tenant.name, "url": p.url, "actif": p.actif,
+            "nom_certificat": pki.nom_portail(tenant.key), "dernier_succes_at": rfc3339(p.dernier_succes_at),
+            "dernier_echec_at": rfc3339(p.dernier_echec_at), "derniere_erreur": p.derniere_erreur,
+            "retard_s": retard, "en_file": en_file, "notifications_en_attente": attente,
+            "reconcilie_at": rfc3339(p.reconcilie_at), "cle_audit": bool(p.cle_audit),
+            "audit_rompu_seq": p.audit_rompu_seq, "created_at": rfc3339(p.created_at)}
+
+
+def disponibilite(db: DbSession, tenant_id: str, debut: datetime, fin: datetime) -> dict:
+    """Disponibilité du portail vue par la console sur la période : part des cycles de synchronisation réussis."""
+    rows = db.scalars(select(PortailMesure).where(PortailMesure.tenant_id == tenant_id, PortailMesure.heure >= debut,
+                                                  PortailMesure.heure < fin)).all()
+    essais, reussites = sum(m.essais for m in rows), sum(m.reussites for m in rows)
+    return {"essais": essais, "reussites": reussites,
+            "pourcent": round(100 * reussites / essais, 2) if essais else None,
+            "heures_sans_reussite": sum(1 for m in rows if m.essais and not m.reussites)}
+
+
+__all__ = ["demarrer", "disponibilite", "etat_portail", "liberer_notifications", "portail_actif", "rejouer",
+           "surveiller", "synchroniser", "rfc3339"]

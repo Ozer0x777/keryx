@@ -156,11 +156,34 @@ def _main(argv: list[str] | None = None) -> int:
     sub.add_parser("checkpoint")
     sc = sub.add_parser("set-contacts"); sc.add_argument("client_key"); sc.add_argument("emails", nargs="*")
     sub.add_parser("gen-key")
+    # Portail séparé par client (ADR-0027, ADR-0037)
+    pk = sub.add_parser("pki", help="Autorité interne de synchronisation console et portails (TLS mutuel)")
+    pk.add_argument("action", choices=("init", "console", "portail"))
+    pk.add_argument("dossier")
+    pk.add_argument("client", nargs="?", help="clé du client (action portail)")
+    po = sub.add_parser("portail", help="Outils d'un portail : clé de scellement de son journal, à déclarer dans la console")
+    po.add_argument("action", choices=("cle-audit",))
+    sub.add_parser("portail-serve", help="Portail : sert l'interface du client et l'interface de synchronisation (TLS mutuel)")
+    sy = sub.add_parser("synchroniser", help="Console : un cycle de synchronisation de chaque portail actif")
+    sy.add_argument("--complet", action="store_true", help="compare toute la projection (sinon : les changements)")
     sub.add_parser("demo", help="Crée le client DEMO et dix incidents fictifs, pour essayer Keryx sans Wazuh")
     args = p.parse_args(argv)
 
     if args.cmd == "gen-key":
         print(security.new_secret_key())
+        return 0
+
+    if args.cmd == "pki":
+        return _pki(args)
+    if args.cmd == "portail-serve":
+        return _portail_serve()
+    if args.cmd == "portail":
+        import base64
+        st = Settings()
+        if st.mode != "portail":
+            print("À lancer sur un portail (KERYX_MODE=portail).", file=sys.stderr)
+            return 2
+        print(base64.b64encode(audit.cle_scellement(st.secret_key)).decode())
         return 0
 
     settings = Settings()
@@ -169,6 +192,25 @@ def _main(argv: list[str] | None = None) -> int:
     db = _session(settings)
     _OPEN.append(db)
     actor = f"cli:{os.environ.get('USER', 'admin')}"
+
+    if args.cmd == "synchroniser":
+        if settings.mode != "console":
+            print("À lancer sur une console (KERYX_MODE=console).", file=sys.stderr)
+            return 2
+        from . import synchro
+        from .api import create_app
+        from .models import Portail
+        app = create_app(__import__("dataclasses").replace(settings, sync_interval_s=0, wazuh_agents_poll_s=0,
+                                                          astreinte_tick_s=0, notify_retry_interval_s=0))
+        code = 0
+        for p in db.scalars(select(Portail).where(Portail.actif.is_(True))).all():
+            r = synchro.synchroniser(app, app.state.SessionLocal, app.state.settings, app.state.box, p.id,
+                                     complet=True if args.complet else None)
+            cle = db.get(Tenant, p.tenant_id).key
+            print(f"{cle} : " + ("réussi" if r["ok"] else f"échec ({r.get('erreur')})")
+                  + f", {r.get('envoyes', 0)} envoyé(s), {r.get('retires', 0)} retiré(s), {r.get('saisies', 0)} saisie(s)")
+            code = code if r["ok"] else 1
+        return code
 
     if args.cmd == "init-db":
         print("Base initialisée :", settings.database_url)
@@ -487,6 +529,61 @@ def _main(argv: list[str] | None = None) -> int:
         print("Chaîne d'audit intègre." if ok else f"Chaîne d'audit ROMPUE à l'entrée {bad}.")
         return 0 if ok else 1
     return 1
+
+
+def _pki(args) -> int:
+    from . import pki
+    try:
+        if args.action == "init":
+            pem, _ = pki.creer_autorite(args.dossier)
+            print(f"Autorité créée : {pem} (garder autorite.key hors ligne après l'émission des certificats).")
+        elif args.action == "console":
+            pem, key = pki.emettre_console(args.dossier)
+            print(f"Certificat de la console : {pem}, {key}")
+        else:
+            if not args.client:
+                print("Indiquer la clé du client : keryx pki portail DOSSIER ACME", file=sys.stderr)
+                return 2
+            pem, key = pki.emettre_portail(args.dossier, args.client)
+            print(f"Certificat du portail {args.client.upper()} ({pki.nom_portail(args.client)}) : {pem}, {key}")
+    except FileExistsError as exc:
+        print(f"Fichier déjà présent, rien n'est écrasé : {exc.filename}", file=sys.stderr)
+        return 2
+    except (FileNotFoundError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    return 0
+
+
+def _portail_serve() -> int:  # pragma: no cover - lancement des serveurs
+    """Portail : l'interface du client (HTTP derrière le mandataire et son pare-feu applicatif) et l'interface de
+    synchronisation (TLS mutuel, seule la console s'y connecte), dans le même processus."""
+    import asyncio
+
+    import uvicorn
+
+    from . import pki
+    from .api import create_app
+    from .synchro_portail import create_sync_app
+    st = Settings()
+    if st.mode != "portail" or not (st.sync_ca and st.sync_cert and st.sync_key):
+        print("KERYX_MODE=portail et les certificats KERYX_SYNC_CA, KERYX_SYNC_CERT, KERYX_SYNC_KEY sont requis.",
+              file=sys.stderr)
+        return 2
+    web = create_app(st)
+    sync = create_sync_app(web.state.settings, SessionLocal=web.state.SessionLocal)
+    c1 = uvicorn.Config(web, host=os.environ.get("KERYX_HOST", "0.0.0.0"), port=int(os.environ.get("KERYX_PORT", "8000")),
+                        proxy_headers=True, log_level="info")
+    c2 = uvicorn.Config(sync, host=st.sync_host, port=st.sync_port, log_level="info")
+    c2.load()
+    c2.ssl = pki.contexte_portail(st.sync_ca, st.sync_cert, st.sync_key)
+
+    async def run():
+        await asyncio.gather(uvicorn.Server(c1).serve(), uvicorn.Server(c2).serve())
+
+    asyncio.run(run())
+    return 0
+
 
 
 if __name__ == "__main__":

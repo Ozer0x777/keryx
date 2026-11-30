@@ -183,6 +183,9 @@ class User(Base):
     # Clé d'API VirusTotal personnelle (ADR-0022) : chiffrée AES-256-GCM, contexte « vt_api_key:<id> ». Jamais
     # renvoyée par l'API, jamais journalisée ; l'Admin n'en voit rien.
     vt_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Portail séparé (ADR-0027, ADR-0037) : génération d'activation d'un compte client. La console l'augmente à chaque
+    # activation qu'elle délivre (création, réinitialisation) ; le portail efface alors les secrets qu'il détient.
+    activation_gen: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     tenants: Mapped[list["Tenant"]] = relationship(secondary="user_tenants")
 
 
@@ -368,6 +371,9 @@ class Notification(Base):
     canal_id: Mapped[str | None] = mapped_column(ForeignKey("canaux_astreinte.id"), nullable=True)
     motif: Mapped[str | None] = mapped_column(String(16), nullable=True)
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Portail séparé (ADR-0027, décision 1) : notification au client retenue jusqu'à l'accusé de réception du portail
+    # (« attente »), envoyée après lui (« recu ») ou au bout de deux minutes sans lui (« retard »). Vide : pas de portail.
+    portail: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class OnCallChannel(Base):
@@ -710,3 +716,108 @@ class MesureEndiguement(Base):
     cree_le: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     maj_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
     maj_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+# ------------------------------------------------------------------------------------------- portails séparés
+# ADR-0027, ADR-0037. Console : portails déclarés, file d'envoi, versions envoyées par objet, journal d'audit des
+# portails rapatrié, disponibilité. Portail : versions reçues par objet, saisies du client.
+
+
+class Portail(Base):
+    """Portail séparé d'un client, déclaré dans la console par l'Admin : adresses et état de la synchronisation."""
+    __tablename__ = "portails"
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), unique=True)
+    url: Mapped[str] = mapped_column(String(300))             # interface de synchronisation (TLS mutuel)
+    adresse: Mapped[str] = mapped_column(String(300))         # adresse du portail pour les personnes du client
+    actif: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Clé de scellement du journal d'audit du portail (32 octets en base64), chiffrée AES-256-GCM : vérifie la chaîne
+    # rapatriée. Elle permettrait aussi de sceller : elle reste dans la zone d'analyse.
+    cle_audit: Mapped[str | None] = mapped_column(Text, nullable=True)
+    file_curseur: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")   # dernière ligne de la file vue
+    reconcilie_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dernier_succes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dernier_echec_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    derniere_erreur: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    audit_rompu_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)   # rupture du scellement, à examiner
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SyncFile(Base):
+    """File d'envoi de la console : un changement de la projection d'un client (ticket, client, comptes, parc,
+    notifications), inscrit dans la même transaction que le changement."""
+    __tablename__ = "sync_file"
+    id: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    objet_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SyncVersion(Base):
+    """Console : dernière version envoyée de chaque objet à chaque portail, et l'empreinte de son contenu."""
+    __tablename__ = "sync_versions"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    objet_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    empreinte: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    contenu: Mapped[str | None] = mapped_column(String(64), nullable=True)      # SHA-256 du fichier envoyé
+    ticket_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    supprime: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class SyncRecu(Base):
+    """Portail : dernière version reçue de chaque objet. Un message de version égale ou inférieure est ignoré (rejeu,
+    retard) : un ticket ne revient jamais en arrière."""
+    __tablename__ = "sync_recus"
+    type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    objet_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    ticket_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
+
+class Saisie(Base):
+    """Portail : saisie du client (commentaire, pièce, état du ticket, d'une action, d'une mesure) en attente de la
+    console, avec les objets provisoires qu'elle a créés localement."""
+    __tablename__ = "saisies"
+    seq: Mapped[int] = mapped_column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    id: Mapped[str] = mapped_column(String(36), unique=True)
+    op: Mapped[str] = mapped_column(String(16))
+    user_id: Mapped[str] = mapped_column(String(36))
+    username: Mapped[str] = mapped_column(String(120))
+    ticket_id: Mapped[str] = mapped_column(String(36), index=True)
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    objets: Mapped[list] = mapped_column(JSON, default=list)
+    piece_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    etat: Mapped[str] = mapped_column(String(16), index=True)          # en_attente | appliquee | refusee
+    motif: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    traitee_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AuditPortail(Base):
+    """Console : copie du journal d'audit d'un portail (connexions et actions de ses comptes), scellement vérifié.
+    [PDIS IV.3.9.c ; ADR-0027 décision 6]"""
+    __tablename__ = "audit_portails"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    ts: Mapped[str] = mapped_column(String(32))
+    actor: Mapped[str] = mapped_column(String(120))
+    action: Mapped[str] = mapped_column(String(64))
+    object_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    object_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    entree_tenant_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    hash: Mapped[str] = mapped_column(String(64))
+    verifie: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+
+
+class PortailMesure(Base):
+    """Console : cycles de synchronisation tentés et réussis, heure par heure (disponibilité du portail, PDIS
+    IV.5.1.e, g)."""
+    __tablename__ = "portail_mesures"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    heure: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    essais: Mapped[int] = mapped_column(Integer, default=0)
+    reussites: Mapped[int] = mapped_column(Integer, default=0)

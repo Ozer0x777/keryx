@@ -41,5 +41,9 @@
   définit la copie vers le portail, avec la preuve qu'une base réduite à cette projection rend au client les mêmes
   réponses (`tests/test_projection.py`) ; modes `console` et `portail` (`keryx/modes.py`, `KERYX_MODE`,
   `KERYX_PORTAIL_CLIENT`, `tests/test_modes.py`).
+  Étapes 6, 7 et 8 faites le 30/11/2026 (ADR-0037) : synchronisation en TLS mutuel depuis la console, versions par
+  objet, notification après l'accusé du portail, rapatriement et rejeu des saisies du client, comptes activés sur le
+  portail sans secret dans la console, journal d'audit du portail rapatrié et vérifié, disponibilité et indicateurs
+  (`keryx/synchro.py`, `keryx/synchro_portail.py`, `keryx/pki.py`, `tests/test_portail_synchro.py`).
 - **Conséquences** : une VM, une base et un certificat par client à exploiter ; un délai (quelques secondes) entre
   une réponse du SOC et son affichage sur le portail ; le mode tout-en-un reste disponible et inchangé.
