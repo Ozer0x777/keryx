@@ -8,7 +8,7 @@ COPY web ./
 RUN npm run build -- --outDir dist --emptyOutDir
 
 # Étape 2 : application
-FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 # /sauvegardes : point de montage du volume de « keryx backup » (deploy/docker, profil sauvegarde). Le créer ici, au
 # bon propriétaire, évite tout « chown » à l'exécution : le volume nommé monté dessus en hérite.
 RUN useradd --create-home --uid 10001 keryx \
