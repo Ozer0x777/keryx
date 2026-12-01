@@ -201,8 +201,8 @@ case "$DEPLOIEMENT" in
         case "$PORTAIL" in ""|*[!A-Z0-9]*) erreur "un portail sert un client : KERYX_PORTAIL_CLIENT=<clé du client> (lettres et chiffres)." ;; esac
         [ "${#PORTAIL}" -le 16 ] || erreur "clé de client trop longue : $PORTAIL (16 caractères au plus)."
         # Sur un portail : ClamAV toujours (PDIS IV.3.13.a) ; ni Keycloak (comptes dans l'annuaire du portail, ADR-0027
-        # décision 2), ni stockage objet, ni sauvegarde planifiée de PostgreSQL (base SQLite).
-        for p in sso objets sauvegarde; do
+        # décision 2), ni stockage objet. Base PostgreSQL comme la console, sauvegarde planifiée possible (ADR-0038).
+        for p in sso objets; do
             if a_profil "$p"; then erreur "le profil $p ne sert pas sur un portail."; fi
         done
         if [ "$NOUVEAU" = 1 ] && ! a_profil antivirus; then
@@ -415,11 +415,7 @@ if [ -n "$NOM" ]; then
         "chown 10001:10001 /s/autorite.pem /s/$NOM.pem /s/$NOM.key && chmod 0400 /s/autorite.pem /s/$NOM.pem /s/$NOM.key" \
         || erreur "droits des fichiers de synchro/ impossibles à régler."
 fi
-if [ "$DEPLOIEMENT" = portail ]; then
-    dc up -d keryx caddy                 # base SQLite : pas de PostgreSQL sur un portail
-else
-    dc up -d postgres keryx caddy
-fi
+dc up -d postgres keryx caddy
 attendre "Keryx (migrations, /healthz)" 180 sain keryx || { dc logs --tail 40 keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
 
 # Autorité privée : Keryx doit reconnaître le certificat du reverse proxy pour joindre Keycloak par son adresse

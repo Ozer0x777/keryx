@@ -23,7 +23,8 @@
      plus 2 minutes d'attente) ; saisies du client rapatriées toutes les 15 secondes ;
   2. comptes des clients gérés dans la console par l'Admin, secrets créés et gardés sur le portail seulement
      (annuaire dédié, IV.3.13.c, distinct de celui de l'équipe, IV.3.9.d) ;
-  3. SQLite pour le portail (un client, peu d'utilisateurs, moins de composants par VM), PostgreSQL possible ;
+  3. SQLite pour le portail (un client, peu d'utilisateurs, moins de composants par VM), PostgreSQL possible
+     (remplacée le 01/12/2026 par l'ADR-0038 : PostgreSQL pour le portail) ;
   4. le tout-en-un reste le mode par défaut, avec la liste publiée des exigences PDIS qu'il ne couvre pas (III.3) ;
   5. fichiers analysés aux deux bouts, archives chiffrées « non analysables » et isolées, journal de passage
      (IV.3.13.a) ;

@@ -6,7 +6,8 @@
 # Ce que ce fichier change :
 # - keryx démarre en mode portail (KERYX_MODE=portail) : rôle Client et routes du client seulement, aucun compte
 #   d'administration, ni courriel, ni SSO, ni tâche de fond (keryx/modes.py) ;
-# - base SQLite dans le volume keryx_data (ADR-0027, décision 3) : le service postgres ne démarre pas ;
+# - base PostgreSQL du kit, comme la console (ADR-0038) : rien ne change pour le service postgres ni pour la
+#   sauvegarde planifiée (profil sauvegarde) ;
 # - interface de synchronisation en TLS mutuel sur le port 8443, publiée seule à côté de caddy : elle ne doit être
 #   joignable QUE depuis la console (filtrage de la zone d'échange, IV.3.10, à la charge de l'infrastructure) ;
 # - certificats de l'autorité de synchronisation dans ./synchro (keryx pki, voir docs/deploiement-portail.md).
@@ -18,7 +19,6 @@ services:
     environment:
       KERYX_MODE: portail
       KERYX_PORTAIL_CLIENT: ${KERYX_PORTAIL_CLIENT:?Clé du client servi par ce portail absente de .env (KERYX_PORTAIL_CLIENT)}
-      KERYX_DATABASE_URL: sqlite:////data/keryx.db
       KERYX_SYNC_CA: /etc/keryx/synchro/autorite.pem
       KERYX_SYNC_CERT: /etc/keryx/synchro/portail.pem
       KERYX_SYNC_KEY: /etc/keryx/synchro/portail.key
@@ -32,15 +32,6 @@ services:
       - "${KERYX_SYNC_ADRESSE:-0.0.0.0}:${KERYX_SYNC_PORT_PUBLIC:-8443}:8443"
     networks:
       synchro-entree: {}
-    depends_on: !reset {}
-
-  postgres:
-    profiles: [hors-portail]           # jamais démarré sur un portail : base SQLite
-
-  sauvegarde:
-    # La sauvegarde planifiée du kit lit la base PostgreSQL ; sur un portail, sauvegarder à la main la base SQLite et
-    # les pièces (docs/deploiement-portail.md, section 5) : tout le reste se reconstruit depuis la console.
-    profiles: [hors-portail]
 
 networks:
   synchro-entree:                      # console -> portail, port 8443 : à filtrer pour n'admettre que la console

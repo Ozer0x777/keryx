@@ -4,6 +4,23 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+**À lire avant la mise à jour** : un portail séparé installé en 0.14.0 passe de SQLite à PostgreSQL. Recopier sa
+base avant de redémarrer Keryx, avec `keryx copier-base` (`docs/deploiement-portail.md`, section 5) : sans cette
+étape, le portail repart vide. La console et le mode tout-en-un ne sont pas concernés.
+
+### Modifié
+
+- Portail séparé par client sur PostgreSQL, comme la console (ADR-0038, remplace la décision 3 de l'ADR-0027) : le
+  kit démarre la base du kit sur un portail et y admet la sauvegarde planifiée (profil `sauvegarde`). La suite de
+  tests exécute le portail sur PostgreSQL quand elle tourne sur PostgreSQL.
+
+### Ajouté
+
+- Commande `keryx copier-base <URL>` : copie une base Keryx (la base SQLite d'un portail 0.14.0) dans la base
+  PostgreSQL neuve, au même niveau de migration, sans rien recalculer. Comptes du client et leurs secrets, journal
+  d'audit et suivi de la synchronisation sont gardés ; nombre de lignes comparé table par table, journal copié
+  vérifié, cible non vide refusée (PDIS IV.3.6, ISO/IEC 27002:2022 8.13).
+
 ## [0.14.0] : 2026-12-01
 
 **À lire avant la mise à jour** : migration 0036, appliquée par l'image au démarrage. Le mode par défaut reste

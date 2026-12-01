@@ -134,6 +134,9 @@ def _main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("restore", help="Restaure une sauvegarde dans un dossier vide et vérifie l'audit")
     r.add_argument("file"); r.add_argument("--to", required=True)
     r.add_argument("--pg-url", help="PostgreSQL : URL d'une base VIDE où restaurer (sauvegarde PostgreSQL)")
+    cb = sub.add_parser("copier-base", help="Copie une base Keryx (ex. SQLite d'un portail 0.14.0) dans la base "
+                                            "KERYX_DATABASE_URL, vide et migrée au même niveau (ADR-0038)")
+    cb.add_argument("source", help="URL de la base à copier, ex. sqlite:////data/keryx.db")
     sub.add_parser("migrate-attachments", help="Copie les pièces du disque vers le stockage objet (KERYX_STORAGE=s3 à configurer), avec vérification").add_argument(
         "--dry-run", action="store_true")
     sub.add_parser("tsa-check", help="Essaie l'autorité d'horodatage configurée (demande, vérification, politique, certificat)")
@@ -188,6 +191,22 @@ def _main(argv: list[str] | None = None) -> int:
             print("À lancer sur un portail (KERYX_MODE=portail).", file=sys.stderr)
             return 2
         print(base64.b64encode(audit.cle_scellement(st.secret_key)).decode())
+        return 0
+
+    if args.cmd == "copier-base":
+        from . import copie_base
+        st = Settings()
+        audit.configure(st.secret_key)          # même clé que la source : le journal copié est vérifié
+        try:
+            copies = copie_base.copier(args.source, st.database_url)
+        except copie_base.CopieError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        cdb = _session(st)
+        _trace(cdb, st, f"cli:{os.environ.get('USER', 'admin')}", "base.copie",
+               {"source": args.source.rsplit("/", 1)[-1], "lignes": sum(copies.values()), "tables": len(copies)})
+        cdb.close()
+        print(f"{sum(copies.values())} lignes copiées ({len(copies)} tables) ; journal d'audit vérifié.")
         return 0
 
     settings = Settings()
