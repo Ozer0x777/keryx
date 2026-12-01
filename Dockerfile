@@ -46,6 +46,8 @@ ENV KERYX_DATABASE_URL=sqlite:////data/keryx.db \
 # FORWARDED_ALLOW_IPS : remplacer par l'adresse du reverse proxy (jamais « * »), sinon toutes les
 # requêtes semblent venir du proxy et la limitation de débit devient commune à tous.
 VOLUME ["/data"]
-EXPOSE 8000
+EXPOSE 8000 8443
 # Migrations puis démarrage. TLS terminé par le reverse proxy (TLS 1.2 minimum, 1.3 préféré — RFC 9325).
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn keryx.api:create_app --factory --host 0.0.0.0 --port 8000 --proxy-headers"]
+# Portail séparé (KERYX_MODE=portail, ADR-0037) : l'interface du client sur 8000 et l'interface de synchronisation
+# sur 8443, en TLS 1.3 mutuel, dans le même processus.
+CMD ["sh", "-c", "alembic upgrade head && if [ \"$KERYX_MODE\" = portail ]; then exec python -m keryx.cli portail-serve; else exec uvicorn keryx.api:create_app --factory --host 0.0.0.0 --port 8000 --proxy-headers; fi"]

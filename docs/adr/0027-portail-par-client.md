@@ -45,5 +45,9 @@
   objet, notification après l'accusé du portail, rapatriement et rejeu des saisies du client, comptes activés sur le
   portail sans secret dans la console, journal d'audit du portail rapatrié et vérifié, disponibilité et indicateurs
   (`keryx/synchro.py`, `keryx/synchro_portail.py`, `keryx/pki.py`, `tests/test_portail_synchro.py`).
+  Étape 9 faite le 01/12/2026 : kit par machine virtuelle (`deploy/docker/docker-compose.portail.yml` et
+  `docker-compose.console.yml`, `install.sh` avec `KERYX_DEPLOIEMENT`), matrice des flux et exploitation
+  (`docs/deploiement-portail.md`), couverture PDIS mise à jour, parcours du client joué de bout en bout au travers
+  du pare-feu (`e2e/scenarios/97-portail-separe.mjs`). Le découpage est terminé.
 - **Conséquences** : une VM, une base et un certificat par client à exploiter ; un délai (quelques secondes) entre
   une réponse du SOC et son affichage sur le portail ; le mode tout-en-un reste disponible et inchangé.

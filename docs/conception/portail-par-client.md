@@ -119,7 +119,7 @@ auraient un écran par client.
 7. Rapatriement des saisies du client (commentaires, pièces, état des actions) : fait le 30/11/2026.
 8. Comptes clients activés sur le portail, audit et indicateurs du portail (décisions 2 et 8) : fait le 30/11/2026.
 9. Kit de déploiement par VM (SQLite, Caddy avec Coraza et l'OWASP CRS), matrice des flux, documentation
-   d'exploitation, mise à jour de la matrice PDIS.
+   d'exploitation, mise à jour de la matrice PDIS : fait le 01/12/2026 (`docs/deploiement-portail.md`).
 
 ## 6. Décisions (26/11/2026)
 

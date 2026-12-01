@@ -31,8 +31,8 @@ le manager de la préproduction (Wazuh 4.14.10), corrigé dans la 0.12.0.
 ## 3. Conformité documentée
 
 - Couverture des exigences PDIS (`docs/conformite/couverture-pdis.md`) : écarts du logiciel corrigés dans la 0.10.0,
-  puis fichiers chiffrés ou non analysables et indicateurs de capacité dans la 0.11.0 ; restent le portail par
-  client et le pare-feu applicatif (section 5 et ADR-0027).
+  puis fichiers chiffrés ou non analysables et indicateurs de capacité dans la 0.11.0, pare-feu applicatif dans la
+  0.13.0, portail séparé par client (section 5) : plus aucun écart du logiciel ouvert.
 - Couverture du référentiel PRIS v3.2 (`docs/conformite/couverture-pris.md`) : écarts du logiciel corrigés le
   27/11/2026 ; restent partiels le registre des actions sur une ressource du SI cible et le retour d'expérience par
   rubriques.
@@ -44,12 +44,12 @@ RFC 8727, PDF des rapports produits par le serveur (ADR-0036). Restent les essai
 
 ## 5. Portail par client
 
-Seul écart PDIS du logiciel restant. Faits : le pare-feu applicatif (Coraza et l'OWASP CRS dans le Caddy du kit,
-en blocage par défaut devant Keryx et devant Keycloak, ADR-0035, version 0.13.0) et la disponibilité par une sonde
-extérieure sur `/healthz` (`docs/deploiement-docker.md`, matrice des flux, ligne 21). Reste le portail séparé par
-client (ADR-0027, `docs/conception/portail-par-client.md`), quand un déploiement visant la qualification se
-présente ; ses étapes 1 et 5 (projection client unique, modes) peuvent être faites avant, sans changement visible.
-Le mode tout-en-un reste le produit principal.
+Fait (29/11 au 01/12/2026, ADR-0027 et ADR-0037) : projection client unique, modes `console` et `portail`,
+synchronisation en TLS mutuel à l'initiative de la console, saisies du client rapatriées, comptes activés sur le
+portail sans secret dans la console, journal du portail rapatrié et vérifié, disponibilité, kit par machine virtuelle
+et matrice des flux (`docs/deploiement-portail.md`). Le pare-feu applicatif était fait dans la 0.13.0. Reste à
+l'essayer sur de vraies machines virtuelles, avec le filtrage et l'IPsec de l'infrastructure, quand un déploiement
+visant la qualification se présente. Le mode tout-en-un reste le produit principal.
 
 ## Souhaité, selon les moyens
 

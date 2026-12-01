@@ -1,0 +1,149 @@
+# Déploiement à portails séparés : une console, un portail par client
+
+Ce guide décrit l'architecture qui sépare le portail des clients de la console d'analyse, comme le demande le
+référentiel PDIS (une machine par commanditaire pour le portail et son stockage, dans une zone d'échange distincte de
+la zone d'analyse, IV.3.8.b et IV.3.13.b). Choix et raisons : ADR-0027 et ADR-0037. Le mode tout-en-un
+(`docs/deploiement-docker.md`) reste le mode par défaut, pour un SOC qui ne vise pas la qualification.
+
+Keryx fournit le logiciel, le kit et les contrôles décrits ici. La qualification porte sur le prestataire : zones,
+filtrage, chiffrement IP entre zones, annuaires, exploitation et organisation restent à sa charge (section 6).
+
+## 1. Architecture
+
+```
+ ZONE D'ANALYSE                                      ZONE D'ÉCHANGE (une machine virtuelle par client)
+ ┌───────────────────────────────────┐               ┌─────────────────────────────────────────────────┐
+ │ Console Keryx (KERYX_MODE=console) │  TLS mutuel   │ Portail ACME (KERYX_MODE=portail)               │
+ │  équipe seulement, tous les clients├──────────────▶│  :8443 interface de synchronisation             │
+ │  PostgreSQL, ClamAV, Caddy + WAF   │  port 8443    │  :443  Caddy + Coraza/OWASP CRS ◀── navigateurs │
+ │                                    │  à l'initiative│        SQLite, ClamAV, comptes ACME seulement   │
+ │                                    │  de la console ├─────────────────────────────────────────────────┤
+ │                                    ├──────────────▶│ Portail DELTA …                                 │
+ └──────────────┬────────────────────┘               └─────────────────────────────────────────────────┘
+                │ SMTP (relais de la zone de notification) : seule la console envoie les notifications
+```
+
+- La **console** est le kit Docker habituel en mode `console`. L'équipe s'y connecte, les alertes Wazuh y arrivent et
+  les notifications en partent. Le rôle Client ne s'y connecte pas.
+- Chaque **portail** est le même kit, sur sa propre machine virtuelle, en mode `portail`. Il ne contient que ce que le
+  client voit : la projection de `keryx/projection.py`, sans alerte brute, commentaire interne ni donnée d'un autre
+  client. Il ne sert que les routes du rôle Client, n'a aucun compte d'administration (guide ANSSI-PA-022 R56) et
+  n'ouvre aucune connexion vers la console.
+- La console pousse ce qui change dans la projection de chaque client. Elle vient chercher ce que le client saisit,
+  le rejoue chez elle, et rapatrie le journal d'audit du portail, dont elle vérifie le scellement.
+
+## 2. Autorité interne de synchronisation
+
+Sur un poste d'administration hors ligne, avec Keryx installé (ou dans le conteneur de la console) :
+
+```sh
+keryx pki init    pki/            # autorité dédiée : pki/autorite.pem, pki/autorite.key
+keryx pki console pki/            # certificat client de la console : pki/console.pem, pki/console.key
+keryx pki portail pki/ ACME       # certificat serveur du portail ACME (acme.portail.keryx)
+keryx pki portail pki/ DELTA
+```
+
+- Le certificat de la console n'a que l'usage « authentification client » ; celui d'un portail n'a que l'usage
+  « authentification serveur », avec le nom `<clé>.portail.keryx`. Un portail compromis ne peut donc ni se présenter
+  comme la console auprès d'un autre portail, ni se faire passer pour le portail d'un autre client.
+- Conserver `autorite.key` hors ligne (support chiffré, coffre), jamais sur une machine du déploiement. Les
+  certificats émis valent 825 jours : les renouveler avant leur échéance (section 5).
+- Aucun fichier n'est écrasé : pour réémettre, déplacer l'ancien d'abord.
+
+## 3. Installer la console
+
+Sur la machine de la zone d'analyse, dans `deploy/docker` :
+
+```sh
+mkdir -p synchro && cp pki/autorite.pem pki/console.pem pki/console.key synchro/
+KERYX_DEPLOIEMENT=console ./install.sh
+```
+
+`install.sh` écrit dans `.env` la ligne `COMPOSE_FILE=docker-compose.yml:docker-compose.console.yml`, que toutes les
+commandes `docker compose` de ce dossier suivent ensuite. Il donne les fichiers de `synchro/` au compte du conteneur
+de Keryx, le seul à pouvoir les lire. Le reste de l'installation est celui du kit tout-en-un, avec le premier compte Admin.
+
+## 4. Installer le portail d'un client
+
+Sur la machine virtuelle du client (zone d'échange), dans `deploy/docker` :
+
+```sh
+mkdir -p synchro
+cp pki/autorite.pem synchro/
+cp pki/portail-acme.pem synchro/portail.pem
+cp pki/portail-acme.key synchro/portail.key
+KERYX_DEPLOIEMENT=portail KERYX_PORTAIL_CLIENT=ACME KERYX_DOMAIN=acme.portail.exemple.fr ./install.sh
+docker compose exec keryx python -m keryx.cli portail cle-audit      # clé de scellement de son journal
+```
+
+- `install.sh` écrit `COMPOSE_FILE=docker-compose.yml:docker-compose.portail.yml` et `KERYX_PORTAIL_CLIENT` dans
+  `.env`. Il impose le profil `antivirus` (ClamAV, IV.3.13.a) et ne crée aucun compte : un portail n'a pas
+  d'administrateur (R56).
+- Le portail utilise une base SQLite dans le volume `keryx_data` (ADR-0027, décision 3) ; PostgreSQL ne démarre pas.
+- Le pare-feu applicatif Coraza avec l'OWASP CRS est en blocage devant le portail, comme dans le kit tout-en-un
+  (IV.3.13.g, ADR-0035).
+- Le port 8443 (interface de synchronisation) est publié à côté de 443. Le filtrage de la zone d'échange ne doit
+  l'ouvrir qu'à l'adresse de la console. `KERYX_SYNC_ADRESSE` restreint l'interface d'écoute de la machine.
+
+Puis, dans la console, **Administration > Portails > Déclarer un portail** (ou
+`docker compose exec keryx python -m keryx.cli declarer-portail ACME https://<adresse>:8443 https://acme.portail.exemple.fr --cle-audit <clé>`) :
+
+- l'interface de synchronisation `https://<adresse du portail>:8443` ;
+- l'adresse du portail pour le client, utilisée dans les notifications et les courriels d'activation ;
+- la clé de scellement du journal, qui permet de vérifier le journal rapatrié.
+
+Le premier cycle copie la projection du client. L'écran montre ensuite, pour chaque portail : dernier échange réussi,
+dernière erreur, objets en file, notifications retenues, état du journal.
+
+**Comptes des clients.** L'Admin les crée dans la console, dans Administration > Comptes, avec le rôle Client. La
+console ne garde aucun mot de passe ni second facteur. Le code d'activation est envoyé par courriel ou rendu une fois
+à l'Admin, qui le transmet hors bande. Le client se connecte sur son portail avec son identifiant et ce code comme
+mot de passe temporaire. Il enrôle ensuite son application TOTP et choisit son mot de passe, qui n'existe que sur le
+portail. Une réinitialisation (mot de passe ou second facteur) délivre un nouveau code et efface les secrets du
+portail. Une désactivation ferme aussitôt ses sessions.
+
+## 5. Exploitation
+
+- **Synchronisation.** Un changement déclenche un cycle aussitôt ; sans changement, un cycle a lieu au plus tard toutes
+  les `KERYX_SYNC_INTERVAL_S` secondes (15) et une comparaison complète toutes les heures. Un portail coupé ne perd
+  rien : la file d'envoi est dans la base de la console, tout est rattrapé dans l'ordre au retour. Les notifications
+  au client attendent l'accusé de son portail deux minutes au plus, puis partent avec la mention « portail en retard ».
+  Cycle à la demande : bouton « Synchroniser maintenant », ou `keryx synchroniser --complet` dans la console.
+- **Journal d'audit.** Le journal de chaque portail est copié dans la console et vérifié. Une rupture du scellement
+  arrête la copie et s'affiche dans Administration > Portails jusqu'à ce que l'Admin la reprenne après examen.
+- **Indicateurs** (PDIS IV.5.1.e, g). Le pilotage montre la disponibilité de chaque portail : la part des cycles
+  réussis, heure par heure. Il montre aussi les connexions réussies et échouées au portail, et les comptes créés et
+  désactivés par mois.
+- **Sauvegarde.** Sur un portail, `docker compose exec keryx python -m keryx.cli backup <fichier>` sauvegarde la base
+  SQLite et les pièces. Tout ce qu'il contient peut être reconstruit par la console : après la perte d'un portail, en
+  réinstaller un, le déclarer de nouveau (même client) et lancer un cycle complet. Les comptes des clients sont alors
+  à réactiver : leurs secrets n'existaient que sur l'ancien portail.
+- **Mises à jour.** Console et portails se mettent à jour avec la même version de Keryx. Mettre à jour la console en
+  dernier : le protocole de synchronisation est versionné (`/sync/v1`).
+- **Renouvellement des certificats.** Émettre les nouveaux certificats avec la même autorité, les déposer dans
+  `synchro/`, redémarrer le service `keryx` de la machine concernée.
+- **Fin de prestation** (PDIS IV.5.2). `keryx export-client` puis `keryx destroy-client` dans la console retirent le
+  client, y compris le suivi de son portail. La machine virtuelle du portail se détruit à part, avec ses volumes.
+
+## 6. Matrice des flux
+
+| N° | Source | Destination | Port | Rôle | Chiffrement, authentification |
+|---|---|---|---|---|---|
+| P1 | Console (zone d'analyse) | Portail du client (zone d'échange) | 8443/TCP | Synchronisation : projection, saisies, journal | TLS 1.3 mutuel, autorité dédiée ; IPsec agréé entre zones à la charge de l'infrastructure (IV.3.8.e) |
+| P2 | Postes du client (enclave de consultation, IV.3.13.h) | Portail du client | 443/TCP | Portail du client | TLS (certificat du portail), pare-feu applicatif, mot de passe et second facteur |
+| P3 | Console | Relais de messagerie (zone de notification) | 587/TCP | Notifications au client (numéro du ticket seulement) | STARTTLS ; seule la console envoie (IV.3.12) |
+| P4 | Portail | Serveurs de signatures ClamAV, ou miroir interne | 443/TCP | Mise à jour des signatures antivirus | HTTPS ; à faire passer par la zone de mise à jour (IV.3.11) |
+
+Aucun flux ne part du portail vers la zone d'analyse. Aucun flux n'entre dans la console depuis un portail. Les flux
+du kit tout-en-un (`docs/deploiement-docker.md`, matrice des flux) restent valables pour la console. Sur un portail,
+la sortie de Keryx est fermée.
+
+## 7. Ce qui reste à la charge du prestataire
+
+Keryx ne fournit pas ces éléments, qui relèvent de l'infrastructure et de l'organisation :
+
+- le chiffrement et l'authentification IP agréés entre zones et avec le SI du client (IV.3.8.e, IV.3.10.c) ;
+- le filtrage qualifié aux interconnexions et l'enclave de consultation du client (IV.3.10.b, IV.3.13.h) ;
+- le relais de messagerie de la zone de notification (IV.3.12) et la zone de mise à jour (IV.3.11) ;
+- la garde de l'autorité de synchronisation, le cloisonnement des machines virtuelles (un hyperviseur ou un réseau par
+  client selon l'analyse de risque) et la supervision externe des machines (IV.5.1).

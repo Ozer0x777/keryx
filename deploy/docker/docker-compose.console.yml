@@ -1,0 +1,30 @@
+# Keryx : kit de la CONSOLE d'un déploiement à portails séparés (ADR-0027, ADR-0037), dans la zone d'analyse.
+# S'ajoute à docker-compose.yml : install.sh écrit dans .env
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.console.yml
+# quand KERYX_DEPLOIEMENT=console. Toutes les commandes « docker compose » de ce dossier le prennent alors en compte.
+#
+# Ce que ce fichier change :
+# - keryx démarre en mode console (KERYX_MODE=console) : l'équipe seulement, le rôle Client ne s'y connecte pas ;
+#   les comptes des clients s'y gèrent sans aucun secret et s'activent sur leur portail ;
+# - certificat client de la console et autorité de synchronisation dans ./synchro (keryx pki) ;
+# - réseau synchro-sortie : la console ouvre les connexions vers le port 8443 de chaque portail. Aucun flux n'entre
+#   depuis les portails (PDIS IV.3.8.d). Le filtrage vers les seules adresses des portails est à la charge de
+#   l'infrastructure (IV.3.10).
+# Les portails se déclarent ensuite dans Administration > Portails.
+
+services:
+  keryx:
+    environment:
+      KERYX_MODE: console
+      KERYX_SYNC_CA: /etc/keryx/synchro/autorite.pem
+      KERYX_SYNC_CERT: /etc/keryx/synchro/console.pem
+      KERYX_SYNC_KEY: /etc/keryx/synchro/console.key
+      KERYX_SYNC_INTERVAL_S:
+    volumes:
+      - ./synchro:/etc/keryx/synchro:ro
+    networks:
+      synchro-sortie: {}
+
+networks:
+  synchro-sortie:                      # console -> portails (8443, TLS mutuel) : sortie seulement
+    driver: bridge

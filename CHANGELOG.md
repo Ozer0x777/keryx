@@ -23,6 +23,19 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
   attend l'accusé du portail (2 minutes au plus). Le journal d'audit du portail est rapatrié et son scellement
   vérifié ; disponibilité du portail, connexions et comptes désactivés s'ajoutent aux indicateurs PDIS (IV.3.8.c, d,
   IV.3.9.c, IV.3.13.a, b, c, IV.5.1.e, g). Migration 0036.
+- Portail séparé par client, étape 9 : kit par machine virtuelle. `KERYX_DEPLOIEMENT=console` ou
+  `KERYX_DEPLOIEMENT=portail KERYX_PORTAIL_CLIENT=ACME ./install.sh` installe une console ou le portail d'un client
+  (SQLite, ClamAV imposé, pare-feu applicatif en blocage, interface de synchronisation sur 8443, aucun compte
+  d'administration). L'image démarre l'interface de synchronisation en mode portail. Nouvelles commandes
+  `keryx declarer-portail` et `keryx portail cle-audit` ; un compte client créé en ligne de commande sur une console
+  l'est sans secret. Guide `docs/deploiement-portail.md` (architecture, autorité interne, installation, exploitation,
+  matrice des flux, ce qui reste à l'infrastructure). Parcours du client joué de bout en bout dans la suite e2e :
+  console et portail joints en TLS mutuel, activation du compte, réponse rapatriée, au travers du pare-feu.
+
+### Corrigé
+
+- Synchronisation des portails : avec SQLite, le ménage de la file d'envoi réutilisait les numéros d'une table vidée
+  et un changement suivant n'était plus envoyé avant la comparaison horaire. La dernière ligne vue reste désormais.
 
 ## [0.13.0] : 2026-11-28
 

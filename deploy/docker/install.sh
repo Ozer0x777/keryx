@@ -118,6 +118,7 @@ D_EAB_KID=${KERYX_ACME_EAB_KID:-}; D_EAB_HMAC=${KERYX_ACME_EAB_HMAC:-}
 D_HTTP=${KERYX_HTTP_PORT:-}; D_HTTPS=${KERYX_HTTPS_PORT:-}; D_ECOUTE=${KERYX_LISTEN_ADDR:-}
 D_SORTIES=${KERYX_SORTIES:-}; D_PROJET=${KERYX_PROJECT:-keryx}; D_ADMIN=${KERYX_ADMIN_USER:-admin}
 D_CAPACITE=${KERYX_GARAGE_CAPACITY:-10G}; D_IMAGE=${KERYX_IMAGE:-}
+D_DEPLOIEMENT=${KERYX_DEPLOIEMENT:-}; D_PORTAIL=${KERYX_PORTAIL_CLIENT:-}
 for v in $(env | sed -n -e 's/^\(KERYX_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(POSTGRES_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(KEYCLOAK_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(GARAGE_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(COMPOSE_[A-Za-z0-9_]*\)=.*/\1/p'); do
@@ -144,8 +145,17 @@ if [ -f "$ENVF" ]; then
     SSO_DOMAINE=$(env_lire KERYX_SSO_DOMAIN)
     ACME_CA=$(env_lire KERYX_ACME_CA)
     PORT_HTTP=$(env_lire KERYX_HTTP_PORT); PORT_HTTPS=$(env_lire KERYX_HTTPS_PORT)
+    case "$(env_lire COMPOSE_FILE)" in *portail*) DEPLOIEMENT=portail ;; *console*) DEPLOIEMENT=console ;; *) DEPLOIEMENT=tout-en-un ;; esac
+    PORTAIL=$(env_lire KERYX_PORTAIL_CLIENT)
+    if [ -n "$D_DEPLOIEMENT" ] && [ "$D_DEPLOIEMENT" != "$DEPLOIEMENT" ]; then
+        dire "   KERYX_DEPLOIEMENT=$D_DEPLOIEMENT est ignoré : ce déploiement est « $DEPLOIEMENT » (COMPOSE_FILE dans .env)."
+    fi
 else
     titre "Réglages"
+    # Déploiement (ADR-0027, ADR-0037) : tout-en-un (défaut), console d'un déploiement à portails séparés, ou portail
+    # d'un client (docs/deploiement-portail.md).
+    DEPLOIEMENT=${D_DEPLOIEMENT:-tout-en-un}
+    PORTAIL=$(printf '%s' "$D_PORTAIL" | tr '[:lower:]' '[:upper:]')
     MODE=$D_MODE
     demander MODE "Mode HTTPS : acme (certificat automatique), fourni (votre certificat), local (essai sur cette machine)" local
     case "$MODE" in acme|fourni|local) ;; *) erreur "mode HTTPS inconnu : $MODE (acme, fourni ou local)." ;; esac
@@ -185,6 +195,22 @@ esac
 for p in $(printf '%s' "$PROFILS" | tr ',' ' '); do
     case " $PROFILS_CONNUS " in *" $p "*) ;; *) erreur "profil inconnu : $p (connus : $PROFILS_CONNUS)." ;; esac
 done
+case "$DEPLOIEMENT" in
+    tout-en-un|console) ;;
+    portail)
+        case "$PORTAIL" in ""|*[!A-Z0-9]*) erreur "un portail sert un client : KERYX_PORTAIL_CLIENT=<clé du client> (lettres et chiffres)." ;; esac
+        [ "${#PORTAIL}" -le 16 ] || erreur "clé de client trop longue : $PORTAIL (16 caractères au plus)."
+        # Sur un portail : ClamAV toujours (PDIS IV.3.13.a) ; ni Keycloak (comptes dans l'annuaire du portail, ADR-0027
+        # décision 2), ni stockage objet, ni sauvegarde planifiée de PostgreSQL (base SQLite).
+        for p in sso objets sauvegarde; do
+            if a_profil "$p"; then erreur "le profil $p ne sert pas sur un portail."; fi
+        done
+        if [ "$NOUVEAU" = 1 ] && ! a_profil antivirus; then
+            PROFILS=${PROFILS:+$PROFILS,}antivirus
+            dire "   portail : profil antivirus ajouté (analyse des dépôts du client, PDIS IV.3.13.a)."
+        fi ;;
+    *) erreur "déploiement inconnu : $DEPLOIEMENT (tout-en-un, console ou portail)." ;;
+esac
 
 if a_profil sso && [ -z "$SSO_DOMAINE" ]; then
     if [ "$MODE" = local ]; then
@@ -320,6 +346,10 @@ EOF
         [ -z "$D_ACME_EMAIL" ] || printf 'KERYX_ACME_EMAIL=%s\n' "$D_ACME_EMAIL" >> "$TMP"
         [ -z "$D_EAB_KID" ] || printf 'KERYX_ACME_EAB_KID=%s\nKERYX_ACME_EAB_HMAC=%s\n' "$D_EAB_KID" "$D_EAB_HMAC" >> "$TMP"
     fi
+    if [ "$DEPLOIEMENT" != tout-en-un ]; then
+        printf '\n# Déploiement à portails séparés (docs/deploiement-portail.md) : ce fichier compose complète le kit.\nCOMPOSE_FILE=docker-compose.yml:docker-compose.%s.yml\n' "$DEPLOIEMENT" >> "$TMP"
+        [ "$DEPLOIEMENT" != portail ] || printf 'KERYX_PORTAIL_CLIENT=%s\n' "$PORTAIL" >> "$TMP"
+    fi
     [ -z "$PUBLIEE" ] || printf '# Image publiée de Keryx (récupérée, non construite ici)\nKERYX_IMAGE=%s\n' "$PUBLIEE" >> "$TMP"
     # Image figée sur l'empreinte vérifiée : un « docker compose up » ultérieur reprend exactement cette image.
     [ -z "${EPINGLEE:-}" ] || printf '# Version et empreinte vérifiées à l\047installation\nKERYX_VERSION=%s\n' "$EPINGLEE" >> "$TMP"
@@ -355,6 +385,18 @@ fi
 PREFIXE=$(env_lire KERYX_NET_PREFIX); PROXY_IP="${PREFIXE:-172.31.240}.2"
 PORT_HTTPS=${PORT_HTTPS:-443}
 
+# ------------------------------------------------------------------------------------------------ synchronisation
+# Console et portail : certificats de l'autorité interne (keryx pki), déposés dans ./synchro. Ils ne sont lisibles que
+# par le compte du conteneur de Keryx (10001).
+NOM=""
+if [ "$DEPLOIEMENT" != tout-en-un ]; then
+    titre "Certificats de synchronisation ($DEPLOIEMENT)"
+    if [ "$DEPLOIEMENT" = console ]; then NOM=console; else NOM=portail; fi
+    for f in autorite.pem "$NOM.pem" "$NOM.key"; do
+        [ -s "synchro/$f" ] || erreur "synchro/$f absent : voir docs/deploiement-portail.md, section 2 (keryx pki)."
+    done
+fi
+
 # ------------------------------------------------------------------------------------------------ démarrage
 titre "Construction des autres images et démarrage"
 if [ -n "$PUBLIEE" ]; then
@@ -366,7 +408,18 @@ if [ -n "$PUBLIEE" ]; then
 else
     dc build
 fi
-dc up -d postgres keryx caddy
+if [ -n "$NOM" ]; then
+    # Certificats et clé de synchronisation : propriété du compte du conteneur de Keryx, lisibles par lui seul.
+    IMG_KERYX=$(dc config --images | grep -E '(^|/)keryx:' | head -n 1)
+    docker run --rm --user 0 --network none -v "$ICI/synchro:/s" --entrypoint sh "$IMG_KERYX" -c \
+        "chown 10001:10001 /s/autorite.pem /s/$NOM.pem /s/$NOM.key && chmod 0400 /s/autorite.pem /s/$NOM.pem /s/$NOM.key" \
+        || erreur "droits des fichiers de synchro/ impossibles à régler."
+fi
+if [ "$DEPLOIEMENT" = portail ]; then
+    dc up -d keryx caddy                 # base SQLite : pas de PostgreSQL sur un portail
+else
+    dc up -d postgres keryx caddy
+fi
 attendre "Keryx (migrations, /healthz)" 180 sain keryx || { dc logs --tail 40 keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
 
 # Autorité privée : Keryx doit reconnaître le certificat du reverse proxy pour joindre Keycloak par son adresse
@@ -424,7 +477,24 @@ attendre "$URL/healthz à travers le reverse proxy" 120 par_le_proxy \
 
 # ------------------------------------------------------------------------------------------------ premier Admin
 ADMIN=$D_ADMIN
-NB=$(dc exec -T keryx python -c '
+if [ "$DEPLOIEMENT" = portail ]; then
+    # Aucun compte d'administration sur un portail (guide ANSSI-PA-022 R56) : les comptes du client viennent de la
+    # console. Dernière étape : déclarer ce portail dans la console, avec la clé de scellement de son journal.
+    titre "Portail de $PORTAIL : à déclarer dans la console"
+    CLE_AUDIT=$(dc exec -T keryx python -m keryx.cli portail cle-audit) || erreur "clé de scellement illisible."
+    cat <<EOF
+
+  Dans la console : Administration > Portails > Déclarer un portail
+     Client                          : $PORTAIL
+     Interface de synchronisation    : https://<adresse de cette machine vue de la console>:8443
+     Adresse du portail (client)     : $URL
+     Clé de scellement du journal    : $CLE_AUDIT
+
+  Le port 8443 ne doit être ouvert qu'à la console (filtrage de la zone d'échange).
+EOF
+    NB=portail
+else
+    NB=$(dc exec -T keryx python -c '
 from sqlalchemy import func, select
 from keryx.config import Settings
 from keryx.db import make_engine, make_session_factory
@@ -457,6 +527,7 @@ if [ "$NB" = 0 ]; then
 EOF
 else
     titre "Compte Admin : déjà présent ($NB), rien n'est créé"
+fi
 fi
 
 # ------------------------------------------------------------------------------------------------ suite

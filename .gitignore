@@ -13,6 +13,8 @@ deploy/docker/.env
 deploy/docker/.env.partiel.*
 deploy/docker/certs/*
 !deploy/docker/certs/.gitkeep
+# Certificats et clés de synchronisation console et portails (keryx pki, docs/deploiement-portail.md)
+deploy/docker/synchro/
 deploy/docker/confiance/*
 !deploy/docker/confiance/.gitkeep
 .coverage
