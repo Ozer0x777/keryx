@@ -34,6 +34,11 @@ class PortailPatch(BaseModel):
     audit_reprise: bool | None = None       # l'Admin a examiné une rupture du journal : la copie reprend
 
 
+class ReinitialiserIn(BaseModel):
+    confirmer: str = Field(min_length=1, max_length=16)       # clé du client, répétée
+    cle_audit: str | None = Field(default=None, max_length=100)   # clé de scellement du portail réinstallé
+
+
 def _https(url: str, quoi: str) -> str:
     u = urlsplit(url.strip())
     if u.scheme != "https" or not u.hostname or u.username or u.password or u.query or u.fragment:
@@ -116,6 +121,25 @@ def register(app, ctx) -> None:
         audit.record(db, user.username, "portail.update", "tenant", cle.upper(), p.tenant_id, changes)
         commit(db)
         return synchro.etat_portail(db, p)
+
+    @app.post("/api/v1/admin/portails/{cle}/reinitialiser", dependencies=[Depends(ctx.admin_guard)])
+    def reinitialiser(cle: str, body: ReinitialiserIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Portail réinstallé sur une base neuve : tout lui est renvoyé au prochain cycle (ADR-0037, reprise)."""
+        ctx.require_role(user, "admin")
+        console_seulement()
+        p = portail_de(db, cle)
+        if body.confirmer.strip().upper() != cle.upper():
+            raise HTTPException(422, "Répéter la clé du client pour confirmer la réinitialisation.")
+        if body.cle_audit:
+            p.cle_audit = box.encrypt(base64.b64encode(_cle(body.cle_audit)).decode(), f"portail_audit:{p.id}")
+        comptes = synchro.reinitialiser(db, p)
+        audit.record(db, user.username, "portail.reinitialiser", "tenant", cle.upper(), p.tenant_id,
+                     {"generation": p.generation, "cle_audit": bool(body.cle_audit), "comptes_a_reactiver": len(comptes)})
+        commit(db)
+        r = synchro.synchroniser(app, ctx.SessionLocal, settings, box, p.id, complet=True)
+        db.expire_all()
+        return {"ok": r["ok"], "erreur": r.get("erreur"), "envoyes": r.get("envoyes", 0),
+                "comptes_a_reactiver": comptes, "etat": synchro.etat_portail(db, p)}
 
     @app.post("/api/v1/admin/portails/{cle}/synchroniser", dependencies=[Depends(ctx.admin_guard)])
     def synchroniser(cle: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):

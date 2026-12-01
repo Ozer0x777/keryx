@@ -6,7 +6,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 **À lire avant la mise à jour** : un portail séparé installé en 0.14.0 passe de SQLite à PostgreSQL. Recopier sa
 base avant de redémarrer Keryx, avec `keryx copier-base` (`docs/deploiement-portail.md`, section 5) : sans cette
-étape, le portail repart vide. La console et le mode tout-en-un ne sont pas concernés.
+étape, le portail repart vide. La console et le mode tout-en-un ne sont pas concernés. Migration 0037, appliquée par
+l'image au démarrage.
 
 ### Modifié
 
@@ -16,6 +17,13 @@ base avant de redémarrer Keryx, avec `keryx copier-base` (`docs/deploiement-por
 
 ### Ajouté
 
+- Reprise d'un portail réinstallé sur une base neuve : « Réinitialiser après une réinstallation » dans
+  Administration > Portails, ou `keryx reinitialiser-portail`, réservé à l'Admin, la clé du client répétée. La console
+  renvoie toute la projection du client ; le journal de l'ancienne installation reste dans la console, celui de la
+  nouvelle est copié et vérifié à part (numéro d'installation, migration 0037) ; les comptes à réactiver sont
+  indiqués (ADR-0037, complément du 01/12/2026). Avant, la procédure documentée ne fonctionnait pas : une seconde
+  déclaration du même client était refusée, et le cycle complet ne renvoyait pas ce que la console croyait déjà
+  envoyé, si bien que le portail restait vide.
 - Commande `keryx copier-base <URL>` : copie une base Keryx (la base SQLite d'un portail 0.14.0) dans la base
   PostgreSQL neuve, au même niveau de migration, sans rien recalculer. Comptes du client et leurs secrets, journal
   d'audit et suivi de la synchronisation sont gardés ; nombre de lignes comparé table par table, journal copié

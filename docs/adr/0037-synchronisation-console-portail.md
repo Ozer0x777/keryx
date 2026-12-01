@@ -84,6 +84,22 @@
   se détruit à part.
 - Le mode tout-en-un ne change pas. Le kit de déploiement par machine virtuelle relève de l'étape 9 (ADR-0027).
 
+## Complément du 01/12/2026 : reprise d'un portail réinstallé
+
+La console note, objet par objet, la version qu'elle a envoyée. Un portail réinstallé sur une base neuve restait donc
+vide : la comparaison complète ne renvoie que ce qui a changé, et une seconde déclaration du même client est
+refusée. Décision :
+
+- « Réinitialiser » (Administration > Portails, `POST /api/v1/admin/portails/{clé}/reinitialiser`, ou
+  `keryx reinitialiser-portail`), réservé à l'Admin, la clé du client répétée pour confirmer : la console efface les
+  versions envoyées à ce client et lance un cycle complet, qui renvoie toute la projection, contenu des pièces compris.
+  L'action est inscrite au journal d'audit de la console.
+- Un numéro d'installation (`portails.generation`, migration 0037) sépare les journaux copiés : celui de l'ancienne
+  installation reste dans la console (preuve, IV.3.9.c), celui de la nouvelle repart de la première entrée et se
+  vérifie avec la clé de scellement donnée lors de la réinitialisation.
+- Les comptes du client sont rendus à l'Admin pour réactivation : leurs secrets n'existaient que sur l'ancien portail
+  (IV.3.13.c).
+
 ## Exigences
 
 PDIS v2.0, lu en entier : IV.3.8.c, d, g ; IV.3.9.c, d ; IV.3.12 ; IV.3.13.a, b, c, e ; IV.2.3.g, l ; IV.5.1.e, g ;

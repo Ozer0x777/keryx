@@ -15,7 +15,7 @@ import httpx
 import pyotp
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from keryx import audit, pki, projection, synchro
 from keryx.api import create_app
@@ -77,6 +77,14 @@ class Banc:
         self.portail_id = p.id
         self.panne = False
 
+    def remplacer_portail(self, url):
+        """Le portail est perdu et réinstallé sur une base neuve (même client, même autorité)."""
+        self.pdb.close()
+        self.ps = dataclasses.replace(self.ps, database_url=url)
+        self.portail = create_app(self.ps)
+        self.pdb = make_session_factory(make_engine(url, immediate=False))()
+        self.sync = create_sync_app(self.portail.state.settings, SessionLocal=self.portail.state.SessionLocal)
+
     def ouvrir(self, _p):
         if self.panne:
             raise httpx.ConnectError("portail injoignable")
@@ -89,9 +97,9 @@ class Banc:
         self.pdb.rollback()
         return r
 
-    def activer(self, username="client_acme"):
+    def activer(self, username="client_acme", admin=None):
         """Le client active son compte sur le portail : code d'activation (mot de passe temporaire), TOTP, mot de passe."""
-        admin = login(self.console, self.db, "admin")
+        admin = admin or login(self.console, self.db, "admin")
         r = admin.post(f"/api/v1/admin/users/{username}/reset-2fa")
         assert r.status_code == 200, r.text
         code = r.json()["enrollment_code"]
@@ -528,3 +536,61 @@ def test_portail_sqlite_copie_vers_postgresql_sans_perte(tmp_path, settings, db,
             import gc
             gc.collect()
             supprimer()
+
+
+def test_reprise_d_un_portail_reinstalle_sur_une_base_neuve(tmp_path, banc, alert):
+    """Portail perdu, réinstallé sur une base neuve : sans réinitialisation, la console croit tout envoyé et le
+    portail reste vide. « Réinitialiser » renvoie toute la projection ; le journal de l'ancienne installation reste
+    dans la console, celui de la nouvelle est copié à part et vérifié ; les comptes du client sont à réactiver."""
+    from keryx.models import Ticket
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    admin = login(banc.console, banc.db, "admin")      # une seule connexion : un code TOTP ne sert qu'une fois
+    banc.activer(admin=admin).get("/api/v1/tickets")
+    assert banc.cycle()["ok"]
+    ancien = banc.db.scalar(select(func.count()).select_from(AuditPortail).where(AuditPortail.generation == 1))
+    assert ancien >= 2
+    url, supprimer = _base_portail(tmp_path, "reinstalle")
+    try:
+        banc.remplacer_portail(url)
+        assert banc.cycle(complet=True)["ok"]
+        assert banc.pdb.scalar(select(func.count()).select_from(Ticket)) == 0       # le défaut corrigé ici
+        assert admin.post("/api/v1/admin/portails/ACME/reinitialiser", json={"confirmer": "DELTA"}).status_code == 422
+        assert login(banc.console, banc.db, "analyst_acme").post(
+            "/api/v1/admin/portails/ACME/reinitialiser", json={"confirmer": "ACME"}).status_code == 403
+        r = admin.post("/api/v1/admin/portails/ACME/reinitialiser", json={"confirmer": "acme"})
+        assert r.status_code == 200, r.text
+        assert r.json()["comptes_a_reactiver"] == ["client_acme"] and r.json()["etat"]["generation"] == 2
+        banc.db.rollback()
+        assert banc.cycle()["ok"]
+        attendus = banc.db.scalar(select(func.count()).select_from(Ticket).where(
+            Ticket.tenant_id == banc.world["tenants"]["ACME"].id))
+        assert attendus >= 1 and banc.pdb.scalar(select(func.count()).select_from(Ticket)) == attendus
+        # Le client se réactive avec un nouveau code ; le journal de la nouvelle installation est copié et vérifié.
+        banc.activer(admin=admin).get("/api/v1/tickets")
+        assert banc.cycle()["ok"]
+        p = banc.db.get(Portail, banc.portail_id)
+        assert p.audit_rompu_seq is None
+        nouveau = banc.db.scalars(select(AuditPortail).where(AuditPortail.generation == 2)).all()
+        assert nouveau and nouveau[0].seq == 1 and all(e.verifie for e in nouveau)
+        assert banc.db.scalar(select(func.count()).select_from(AuditPortail).where(AuditPortail.generation == 1)) == ancien
+        actions = banc.db.scalars(select(audit.AuditEntry.action)).all()
+        assert "portail.reinitialiser" in actions
+    finally:
+        banc.pdb.close()
+        if supprimer:
+            import gc
+            gc.collect()
+            supprimer()
+
+
+def test_commande_reinitialiser_portail(banc, monkeypatch, capsys):
+    from keryx.cli import main as cli_main
+    monkeypatch.setenv("KERYX_DATABASE_URL", banc.cs.database_url)
+    monkeypatch.setenv("KERYX_SECRET_KEY", banc.cs.secret_key)
+    monkeypatch.setenv("KERYX_MODE", "console")
+    assert cli_main(["reinitialiser-portail", "ACME", "--confirm", "DELTA"]) == 2
+    assert cli_main(["reinitialiser-portail", "ACME", "--confirm", "ACME"]) == 0
+    out = capsys.readouterr().out
+    assert "installation n° 2" in out and "client_acme" in out
+    banc.db.rollback()
+    assert banc.db.get(Portail, banc.portail_id).generation == 2

@@ -115,9 +115,15 @@ portail. Une désactivation ferme aussitôt ses sessions.
   réussis, heure par heure. Il montre aussi les connexions réussies et échouées au portail, et les comptes créés et
   désactivés par mois.
 - **Sauvegarde.** Sur un portail comme sur la console : profil `sauvegarde` (sauvegarde chiffrée planifiée), ou
-  `docker compose exec keryx python -m keryx.cli backup <fichier>`. Tout ce qu'il contient peut être reconstruit par la console : après la perte d'un portail, en
-  réinstaller un, le déclarer de nouveau (même client) et lancer un cycle complet. Les comptes des clients sont alors
-  à réactiver : leurs secrets n'existaient que sur l'ancien portail.
+  `docker compose exec keryx python -m keryx.cli backup <fichier>`.
+- **Perte d'un portail.** Restaurer sa sauvegarde si elle existe : rien d'autre à faire. Sinon, tout ce que voit le
+  client se reconstruit depuis la console. Réinstaller le portail (section 4), puis, dans la console, Administration >
+  Portails > « Réinitialiser après une réinstallation » (ou `keryx reinitialiser-portail ACME --confirm ACME
+  --cle-audit <clé>`), avec la clé de scellement du nouveau portail. La console oublie ce qu'elle avait envoyé et
+  renvoie toute la projection du client, pièces comprises. Le journal de l'ancienne installation reste dans la
+  console ; celui de la nouvelle est copié et vérifié à part. Les comptes du client sont à réactiver (nouveau code
+  d'activation, Administration > Comptes) : leurs secrets n'existaient que sur l'ancien portail, et les saisies que
+  la console n'avait pas encore rapatriées sont perdues.
 - **Mises à jour.** Console et portails se mettent à jour avec la même version de Keryx. Mettre à jour la console en
   dernier : le protocole de synchronisation est versionné (`/sync/v1`).
 - **Portail installé en 0.14.0 (base SQLite).** Depuis la 0.15.0, le portail utilise PostgreSQL (ADR-0038). Après la

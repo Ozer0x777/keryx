@@ -418,7 +418,8 @@ def rapatrier_audit(SessionLocal, box, http, sni: dict, portail_id: str) -> int:
         p = db.get(Portail, portail_id)
         if p.audit_rompu_seq:
             return 0
-        dernier = db.scalars(select(AuditPortail).where(AuditPortail.tenant_id == p.tenant_id)
+        dernier = db.scalars(select(AuditPortail).where(AuditPortail.tenant_id == p.tenant_id,
+                                                        AuditPortail.generation == p.generation)
                              .order_by(AuditPortail.seq.desc()).limit(1)).first()
         seq, prev = (dernier.seq, dernier.hash) if dernier else (0, audit.GENESIS)
         r = http.get("/sync/v1/audit", params={"apres": seq, "limite": AUDIT_PAR_APPEL}, extensions=sni)
@@ -433,7 +434,7 @@ def rapatrier_audit(SessionLocal, box, http, sni: dict, portail_id: str) -> int:
                 p.audit_rompu_seq = e["seq"]
                 audit.record(db, "keryx", "portail.audit_rompu", "tenant", None, p.tenant_id, {"seq": e["seq"]})
                 break
-            db.add(AuditPortail(tenant_id=p.tenant_id, seq=e["seq"], ts=e["ts"], actor=e["actor"][:120],
+            db.add(AuditPortail(tenant_id=p.tenant_id, generation=p.generation, seq=e["seq"], ts=e["ts"], actor=e["actor"][:120],
                                 action=e["action"][:64], object_type=e.get("object_type"), object_id=e.get("object_id"),
                                 details=e.get("details") or {}, prev_hash=e["prev_hash"], hash=e["hash"],
                                 verifie=cle is not None))
@@ -585,6 +586,22 @@ def demarrer(app, SessionLocal, settings, box) -> threading.Event:
     return reveil
 
 
+def reinitialiser(db: DbSession, p: Portail) -> list[str]:
+    """Reprise d'un portail réinstallé sur une base neuve (perte de la machine, restauration impossible) : la console
+    oublie ce qu'elle avait envoyé à ce client, et le prochain cycle, complet, renvoie toute sa projection, contenu des
+    pièces compris. Le journal copié de l'installation précédente reste dans la console ; celui de la nouvelle est
+    copié à part (numéro d'installation suivant), sa chaîne repartant de zéro. Les secrets des comptes du client
+    n'existaient que sur l'ancien portail : rend les comptes à réactiver (nouveau code d'activation).
+    [PDIS IV.3.6, IV.3.13.c ; ADR-0037]"""
+    tenant = db.get(Tenant, p.tenant_id)
+    db.execute(delete(SyncVersion).where(SyncVersion.tenant_id == p.tenant_id))
+    p.generation = (p.generation or 1) + 1
+    p.reconcilie_at = None
+    p.audit_rompu_seq = None
+    p.derniere_erreur = None
+    return sorted(u.username for u in projection.comptes_du_client(db, tenant.id) if u.active)
+
+
 def etat_portail(db: DbSession, p: Portail) -> dict:
     """État d'un portail pour l'Admin : dernier échange réussi, retard, file d'envoi, audit."""
     tenant = db.get(Tenant, p.tenant_id)
@@ -599,7 +616,7 @@ def etat_portail(db: DbSession, p: Portail) -> dict:
             "dernier_echec_at": rfc3339(p.dernier_echec_at), "derniere_erreur": p.derniere_erreur,
             "retard_s": retard, "en_file": en_file, "notifications_en_attente": attente,
             "reconcilie_at": rfc3339(p.reconcilie_at), "cle_audit": bool(p.cle_audit),
-            "audit_rompu_seq": p.audit_rompu_seq, "created_at": rfc3339(p.created_at)}
+            "audit_rompu_seq": p.audit_rompu_seq, "generation": p.generation, "created_at": rfc3339(p.created_at)}
 
 
 def disponibilite(db: DbSession, tenant_id: str, debut: datetime, fin: datetime) -> dict:
@@ -612,5 +629,5 @@ def disponibilite(db: DbSession, tenant_id: str, debut: datetime, fin: datetime)
             "heures_sans_reussite": sum(1 for m in rows if m.essais and not m.reussites)}
 
 
-__all__ = ["demarrer", "disponibilite", "etat_portail", "liberer_notifications", "portail_actif", "rejouer",
+__all__ = ["demarrer", "disponibilite", "etat_portail", "liberer_notifications", "portail_actif", "reinitialiser", "rejouer",
            "surveiller", "synchroniser", "rfc3339"]

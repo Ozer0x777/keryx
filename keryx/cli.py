@@ -171,6 +171,11 @@ def _main(argv: list[str] | None = None) -> int:
     dp.add_argument("client_key"); dp.add_argument("url", help="interface de synchronisation, https://…:8443")
     dp.add_argument("adresse", help="adresse du portail pour les personnes du client")
     dp.add_argument("--cle-audit", help="clé de scellement du journal du portail (keryx portail cle-audit)")
+    rp = sub.add_parser("reinitialiser-portail", help="Console : portail réinstallé sur une base neuve, tout lui sera "
+                                                       "renvoyé au prochain cycle (ADR-0037, reprise d'un portail)")
+    rp.add_argument("client_key")
+    rp.add_argument("--confirm", metavar="CLE", required=True, help="répéter la clé du client")
+    rp.add_argument("--cle-audit", help="clé de scellement du portail réinstallé (keryx portail cle-audit)")
     sy = sub.add_parser("synchroniser", help="Console : un cycle de synchronisation de chaque portail actif")
     sy.add_argument("--complet", action="store_true", help="compare toute la projection (sinon : les changements)")
     sub.add_parser("demo", help="Crée le client DEMO et dix incidents fictifs, pour essayer Keryx sans Wazuh")
@@ -251,6 +256,41 @@ def _main(argv: list[str] | None = None) -> int:
                      {"url": p.url, "adresse": p.adresse, "cle_audit": bool(p.cle_audit)})
         db.commit()
         print(f"Portail de {t.key} déclaré : {p.url} ({'journal vérifié' if p.cle_audit else 'journal non vérifié'}).")
+        return 0
+
+    if args.cmd == "reinitialiser-portail":
+        import base64
+        import binascii
+        from . import synchro
+        from .models import Portail
+        if settings.mode != "console":
+            print("À lancer sur une console (KERYX_MODE=console).", file=sys.stderr)
+            return 2
+        t = db.scalars(select(Tenant).where(Tenant.key == args.client_key.upper())).first()
+        p = db.scalars(select(Portail).where(Portail.tenant_id == t.id)).first() if t else None
+        if p is None:
+            print(f"Aucun portail déclaré pour {args.client_key}.", file=sys.stderr)
+            return 2
+        if args.confirm.strip().upper() != t.key:
+            print("Répéter la clé du client avec --confirm pour réinitialiser son portail.", file=sys.stderr)
+            return 2
+        if args.cle_audit:
+            try:
+                cle = base64.b64decode(args.cle_audit.strip(), validate=True)
+            except (binascii.Error, ValueError):
+                cle = b""
+            if len(cle) != 32:
+                print("Clé de scellement attendue : 32 octets en base64.", file=sys.stderr)
+                return 2
+            p.cle_audit = box.encrypt(base64.b64encode(cle).decode(), f"portail_audit:{p.id}")
+        comptes = synchro.reinitialiser(db, p)
+        audit.record(db, actor, "portail.reinitialiser", "tenant", t.key, t.id,
+                     {"generation": p.generation, "cle_audit": bool(args.cle_audit), "comptes_a_reactiver": len(comptes)})
+        db.commit()
+        print(f"Portail de {t.key} réinitialisé (installation n° {p.generation}) : tout lui sera renvoyé au prochain "
+              f"cycle (ou : keryx synchroniser --complet).")
+        if comptes:
+            print("Comptes à réactiver (nouveau code d'activation) : " + ", ".join(comptes))
         return 0
 
     if args.cmd == "synchroniser":
