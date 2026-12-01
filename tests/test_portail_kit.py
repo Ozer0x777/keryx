@@ -87,15 +87,17 @@ def test_cle_d_audit_affichee_sur_un_portail_seulement(monkeypatch, capsys):
     assert base64.b64decode(capsys.readouterr().out.strip()) == audit.cle_scellement(SECRET_KEY)
 
 
-def test_le_kit_du_portail_n_a_ni_postgres_ni_sortie(tmp_path):
-    """Contrôle des fichiers du kit : un portail démarre en mode portail sur SQLite, publie l'interface de
-    synchronisation et ne démarre pas PostgreSQL ; la console ouvre la seule sortie vers les portails."""
+def test_le_kit_du_portail_sur_postgresql_et_la_console_seule_a_sortir(tmp_path):
+    """Contrôle des fichiers du kit : un portail démarre en mode portail sur la base PostgreSQL du kit, comme la
+    console (ADR-0038), et publie l'interface de synchronisation ; la console ouvre la seule sortie vers les portails."""
     portail = (RACINE / "deploy" / "docker" / "docker-compose.portail.yml").read_text()
     console = (RACINE / "deploy" / "docker" / "docker-compose.console.yml").read_text()
-    assert "KERYX_MODE: portail" in portail and "sqlite:////data/keryx.db" in portail
-    assert "profiles: [hors-portail]" in portail and ":8443" in portail
+    assert "KERYX_MODE: portail" in portail and ":8443" in portail
+    assert "sqlite" not in portail.lower() and "KERYX_DATABASE_URL" not in portail      # base du kit : PostgreSQL
+    assert "profiles:" not in portail and "depends_on" not in portail                  # postgres et sauvegarde inchangés
     assert "KERYX_MODE: console" in console and "synchro-sortie" in console
     install = (RACINE / "deploy" / "docker" / "install.sh").read_text()
     assert "KERYX_DEPLOIEMENT" in install and "docker-compose.%s.yml" in install
+    assert "dc up -d postgres keryx caddy" in install and "for p in sso objets; do" in install
     assert "deploy/docker/synchro/" in (RACINE / ".gitignore").read_text()      # clés jamais versionnées
     assert 'KERYX_MODE\\" = portail' in (RACINE / "Dockerfile").read_text()

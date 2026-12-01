@@ -138,7 +138,8 @@ Prises par délégation du mainteneur, après lecture intégrale du référentie
    jamais un secret de client. Écartés : un administrateur par portail (une administration de plus par client) et
    un Keycloak par portail (un composant lourd de plus par VM, non exigé). Le realm Keycloak `clients` du kit
    tout-en-un (ADR-0023) n'est pas utilisé en mode `portail` : il vit hors de la zone d'échange.
-3. **Base du portail : SQLite** (mode WAL, un seul processus), PostgreSQL restant possible par
+3. **Base du portail : SQLite** (remplacée le 01/12/2026 par l'ADR-0038 : PostgreSQL, comme la console) (mode WAL,
+   un seul processus), PostgreSQL restant possible par
    `KERYX_DATABASE_URL`. Un portail ne sert qu'un client, peu d'utilisateurs : moins de composants à durcir, mettre à
    jour et auditer dans chaque VM (IV.3.2.b, IV.3.4.e), et une sauvegarde réduite à la base et aux pièces (IV.3.6).
    La tenue en charge sera mesurée dans les tests.

@@ -4,6 +4,7 @@ des saisies, comptes activés sur le portail, audit et disponibilité du portail
 import base64
 import dataclasses
 import io
+import os
 import socket
 import threading
 import time
@@ -34,7 +35,7 @@ from keryx.models import (
 )
 from keryx.synchro_portail import create_sync_app
 
-from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, ingest, login
+from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, _pg_database, ingest, login
 
 REG = {"description": "journal du pare-feu", "collected_at": "2026-11-20T10:00:00Z", "method": "export de l'équipement"}
 
@@ -46,14 +47,21 @@ def zip_bytes(name="journal.txt", content=b"lignes de journal"):
     return buf.getvalue()
 
 
+def _base_portail(tmp_path, nom):
+    """Base du portail, du même moteur que celle de la console : PostgreSQL quand la suite tourne sur PostgreSQL (kit
+    du portail, ADR-0038), SQLite sinon. Rend l'URL et la fonction qui supprime la base (ou None)."""
+    if os.environ.get("KERYX_TEST_PG_URL"):
+        return _pg_database()
+    return f"sqlite:///{tmp_path}/{nom}.db", None
+
+
 class Banc:
     """Une console (base du test) et le portail du client ACME (sa propre base, ses propres pièces)."""
 
-    def __init__(self, tmp_path, settings, db, world):
+    def __init__(self, tmp_path, settings, db, world, url):
         self.db, self.world = db, world
         self.cs = dataclasses.replace(settings, mode="console", sync_interval_s=0)
         self.console = create_app(self.cs)
-        url = f"sqlite:///{tmp_path}/portail.db"
         self.ps = dataclasses.replace(settings, database_url=url, mode="portail", portail_client="ACME",
                                       attachments_dir=str(tmp_path / "pj-portail"))
         self.portail = create_app(self.ps)
@@ -100,7 +108,14 @@ class Banc:
 
 @pytest.fixture
 def banc(tmp_path, settings, db, world):
-    return Banc(tmp_path, settings, db, world)
+    url, supprimer = _base_portail(tmp_path, "portail")
+    b = Banc(tmp_path, settings, db, world, url)
+    yield b
+    b.pdb.close()
+    if supprimer:
+        import gc
+        gc.collect()  # libère les moteurs avant de supprimer la base
+        supprimer()
 
 
 def test_premier_cycle_copie_la_projection_du_seul_client(banc, alert):
@@ -357,7 +372,8 @@ def tls(tmp_path, settings):
     console = pki.emettre_console(d)
     acme = pki.emettre_portail(d, "ACME")
     delta = pki.emettre_portail(d, "DELTA")
-    ps = dataclasses.replace(settings, database_url=f"sqlite:///{tmp_path}/p.db", mode="portail", portail_client="ACME")
+    url, supprimer = _base_portail(tmp_path, "p")
+    ps = dataclasses.replace(settings, database_url=url, mode="portail", portail_client="ACME")
     papp = create_app(ps)
     sync = create_sync_app(papp.state.settings, SessionLocal=papp.state.SessionLocal)
     port = _port_libre()
@@ -374,6 +390,10 @@ def tls(tmp_path, settings):
     yield {"dir": d, "port": port, "console": console, "acme": acme, "delta": delta}
     server.should_exit = True
     th.join(5)
+    if supprimer:
+        import gc
+        gc.collect()
+        supprimer()
 
 
 def _get(ctx, port, nom):
@@ -462,3 +482,49 @@ def test_la_file_d_envoi_survit_au_menage_meme_vide(banc, alert):
     r = banc.cycle(complet=False)
     assert r["ok"] and r["envoyes"] >= 1, r
     assert any("Après le ménage" in c.body_html for c in banc.pdb.scalars(select(Comment)))
+
+
+def test_portail_sqlite_copie_vers_postgresql_sans_perte(tmp_path, settings, db, world, alert, monkeypatch):
+    """Passage d'un portail 0.14.0 (SQLite) à la base PostgreSQL du kit (ADR-0038) : `keryx copier-base` garde le
+    compte activé du client (secrets qui n'existent que sur le portail), ses tickets, le suivi de synchronisation et
+    le journal ; la synchronisation reprend sans renvoi complet. Cible PostgreSQL sous KERYX_TEST_PG_URL."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    from keryx import copie_base
+    b = Banc(tmp_path, settings, db, world, f"sqlite:///{tmp_path}/ancien-portail.db")
+    assert ingest(b.console, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE)).status_code in (200, 201)
+    c = b.activer()
+    assert c.get("/api/v1/tickets").status_code == 200
+    b.pdb.close()
+    racine = Path(__file__).parents[1]
+    cfg = Config(str(racine / "alembic.ini"))
+    cfg.set_main_option("script_location", str(racine / "migrations"))
+    monkeypatch.setenv("KERYX_DATABASE_URL", b.ps.database_url)
+    command.stamp(cfg, "head")
+    url, supprimer = _base_portail(tmp_path, "nouveau-portail")
+    monkeypatch.setenv("KERYX_DATABASE_URL", url)
+    command.upgrade(cfg, "head")
+    try:
+        copies = copie_base.copier(b.ps.database_url, url)
+        assert copies["users"] >= 1 and copies["sync_recus"] >= 1
+        # Le portail repart sur la nouvelle base : le client se connecte avec le mot de passe choisi sur l'ancien.
+        nb = Banc.__new__(Banc)
+        nb.__dict__.update(b.__dict__)
+        nb.ps = dataclasses.replace(b.ps, database_url=url)
+        nb.portail = create_app(nb.ps)
+        nb.pdb = make_session_factory(make_engine(url, immediate=False))()
+        nb.sync = create_sync_app(nb.portail.state.settings, SessionLocal=nb.portail.state.SessionLocal)
+        cl = TestClient(nb.portail)
+        r = cl.post("/api/v1/auth/login", json={"username": "client_acme", "password": PASSWORD + "-portail"})
+        assert r.status_code == 200 and r.json()["next"] == "totp", r.text
+        r = nb.cycle()
+        assert r["ok"] and r.get("envoyes", 0) == 0, r          # rien à renvoyer : versions reçues copiées
+        nb.pdb.close()
+    finally:
+        if supprimer:
+            import gc
+            gc.collect()
+            supprimer()

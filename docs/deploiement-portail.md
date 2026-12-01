@@ -16,7 +16,7 @@ filtrage, chiffrement IP entre zones, annuaires, exploitation et organisation re
  │ Console Keryx (KERYX_MODE=console) │  TLS mutuel   │ Portail ACME (KERYX_MODE=portail)               │
  │  équipe seulement, tous les clients├──────────────▶│  :8443 interface de synchronisation             │
  │  PostgreSQL, ClamAV, Caddy + WAF   │  port 8443    │  :443  Caddy + Coraza/OWASP CRS ◀── navigateurs │
- │                                    │  à l'initiative│        SQLite, ClamAV, comptes ACME seulement   │
+ │                                    │  à l'initiative│        PostgreSQL, ClamAV, comptes ACME         │
  │                                    │  de la console ├─────────────────────────────────────────────────┤
  │                                    ├──────────────▶│ Portail DELTA …                                 │
  └──────────────┬────────────────────┘               └─────────────────────────────────────────────────┘
@@ -79,7 +79,7 @@ docker compose exec keryx python -m keryx.cli portail cle-audit      # clé de s
 - `install.sh` écrit `COMPOSE_FILE=docker-compose.yml:docker-compose.portail.yml` et `KERYX_PORTAIL_CLIENT` dans
   `.env`. Il impose le profil `antivirus` (ClamAV, IV.3.13.a) et ne crée aucun compte : un portail n'a pas
   d'administrateur (R56).
-- Le portail utilise une base SQLite dans le volume `keryx_data` (ADR-0027, décision 3) ; PostgreSQL ne démarre pas.
+- Le portail utilise la base PostgreSQL du kit, comme la console (ADR-0038). Le profil `sauvegarde` y est admis.
 - Le pare-feu applicatif Coraza avec l'OWASP CRS est en blocage devant le portail, comme dans le kit tout-en-un
   (IV.3.13.g, ADR-0035).
 - Le port 8443 (interface de synchronisation) est publié à côté de 443. Le filtrage de la zone d'échange ne doit
@@ -114,12 +114,26 @@ portail. Une désactivation ferme aussitôt ses sessions.
 - **Indicateurs** (PDIS IV.5.1.e, g). Le pilotage montre la disponibilité de chaque portail : la part des cycles
   réussis, heure par heure. Il montre aussi les connexions réussies et échouées au portail, et les comptes créés et
   désactivés par mois.
-- **Sauvegarde.** Sur un portail, `docker compose exec keryx python -m keryx.cli backup <fichier>` sauvegarde la base
-  SQLite et les pièces. Tout ce qu'il contient peut être reconstruit par la console : après la perte d'un portail, en
+- **Sauvegarde.** Sur un portail comme sur la console : profil `sauvegarde` (sauvegarde chiffrée planifiée), ou
+  `docker compose exec keryx python -m keryx.cli backup <fichier>`. Tout ce qu'il contient peut être reconstruit par la console : après la perte d'un portail, en
   réinstaller un, le déclarer de nouveau (même client) et lancer un cycle complet. Les comptes des clients sont alors
   à réactiver : leurs secrets n'existaient que sur l'ancien portail.
 - **Mises à jour.** Console et portails se mettent à jour avec la même version de Keryx. Mettre à jour la console en
   dernier : le protocole de synchronisation est versionné (`/sync/v1`).
+- **Portail installé en 0.14.0 (base SQLite).** Depuis la 0.15.0, le portail utilise PostgreSQL (ADR-0038). Après la
+  mise à jour du kit et de `KERYX_VERSION`, sur le portail, recopier l'ancienne base avant de redémarrer Keryx :
+
+  ```sh
+  docker compose stop keryx
+  docker compose up -d --wait postgres
+  docker compose run --rm --no-deps keryx sh -c \
+    'alembic upgrade head && python -m keryx.cli copier-base sqlite:////data/keryx.db'
+  docker compose up -d keryx
+  ```
+
+  La copie garde les comptes du client et leurs secrets, le journal et le suivi de la synchronisation : rien n'est à
+  réactiver, la console reprend où elle en était. Elle refuse une base PostgreSQL déjà remplie. Une fois le portail
+  vérifié, l'ancien fichier `keryx.db` du volume `keryx_data` peut être supprimé.
 - **Renouvellement des certificats.** Émettre les nouveaux certificats avec la même autorité, les déposer dans
   `synchro/`, redémarrer le service `keryx` de la machine concernée.
 - **Fin de prestation** (PDIS IV.5.2). `keryx export-client` puis `keryx destroy-client` dans la console retirent le
