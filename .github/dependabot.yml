@@ -38,8 +38,11 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Image construite par le kit lui-même (deploy/docker/caddy-image, ADR-0035), absente de tout registre : la
+      # chercher sur Docker Hub faisait échouer cette tâche. Ses images de base sont dans le bloc suivant.
+      - dependency-name: "keryx-caddy"
   - package-ecosystem: docker
-    directories: ["/deploy/docker/keycloak", "/deploy/docker/garage"]
+    directories: ["/deploy/docker/keycloak", "/deploy/docker/garage", "/deploy/docker/caddy-image"]
     schedule: { interval: weekly }
     groups:
       kit-images: { patterns: ["*"] }

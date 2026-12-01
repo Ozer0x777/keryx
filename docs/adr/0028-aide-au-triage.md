@@ -2,7 +2,9 @@
 
 - **Statut** : accepté (24/11/2026). Partie de la vague « aide au triage » qui ne dépend d'aucune décision du
   mainteneur ; la table MITRE des règles du laboratoire, la grille de criticité et les tickets de test restent à
-  décider.
+  décider. Suite (01/12/2026) : les tickets de test vont dans le client DEMO (`keryx demo`) ; la grille garde ses
+  seuils, le manager impose la criticité d'une règle par client (« Politique des clients », 0.11.0) ; la table MITRE
+  attend le texte des règles du laboratoire.
 - **Contexte** : le premier essai contre un vrai manager Wazuh (préproduction, 188 alertes) a montré trois freins au
   triage : des titres faits d'une ligne de commande entière (règles PowerShell et pare-feu Windows), une date de
   détection décalée de quelques minutes par rapport à Keryx sans que rien ne le signale, et une gravité vide sur
