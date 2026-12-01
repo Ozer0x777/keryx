@@ -444,3 +444,21 @@ def test_image_inseree_par_le_client_dans_un_commentaire(banc, alert):
     assert any(image.id in x["body_html"] for x in fiche["comments"])
     assert c.get(f"/api/v1/attachments/{image.id}/content").status_code == 200
     assert banc.pdb.get(Attachment, provisoire) is None
+
+
+def test_la_file_d_envoi_survit_au_menage_meme_vide(banc, alert):
+    """SQLite réutilise les numéros d'une table vidée : le ménage de la file garde la dernière ligne vue, sinon un
+    changement suivant passerait sous le curseur du portail et ne partirait jamais (seule la comparaison horaire le
+    rattraperait)."""
+    from keryx.models import SyncFile
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    assert banc.cycle()["ok"]
+    synchro.nettoyer_file(banc.console.state.SessionLocal)
+    a = login(banc.console, banc.db, "analyst_acme")
+    a.post("/api/v1/tickets/ACME-1/comments", json={"body_html": "<p>Après le ménage.</p>", "visible_client": True})
+    banc.db.rollback()
+    curseur = banc.db.get(Portail, banc.portail_id).file_curseur
+    assert all(f.id > curseur for f in banc.db.scalars(select(SyncFile)) if f.id != curseur)
+    r = banc.cycle(complet=False)
+    assert r["ok"] and r["envoyes"] >= 1, r
+    assert any("Après le ménage" in c.body_html for c in banc.pdb.scalars(select(Comment)))
