@@ -546,11 +546,13 @@ def _noter_essai(SessionLocal, portail_id: str, resultat: dict) -> None:
 
 
 def nettoyer_file(SessionLocal) -> None:
+    """Retire de la file ce que tous les portails actifs ont vu. La dernière ligne vue reste : SQLite réutiliserait
+    sinon les numéros d'une table vidée, et une ligne neuve passerait sous le curseur d'un portail sans être envoyée."""
     db = SessionLocal()
     try:
         curseurs = db.scalars(select(Portail.file_curseur).where(Portail.actif.is_(True))).all()
         bas = min((c or 0) for c in curseurs) if curseurs else db.scalar(select(func.max(SyncFile.id))) or 0
-        db.execute(delete(SyncFile).where(SyncFile.id <= bas))
+        db.execute(delete(SyncFile).where(SyncFile.id < bas))
         db.commit()
     finally:
         db.close()
