@@ -241,7 +241,11 @@ def test_deconnexion_unique(sso, db, world):
     c.headers["X-CSRF-Token"] = c.cookies.get("keryx_csrf")
     from keryx.models import Session
     row = db.scalars(select(Session).where(Session.stage == "full")).one()
-    assert row.sso_provider == "soc" and row.sso_id_token.startswith("v1:") and "eyJ" not in row.sso_id_token   # jeton conservé chiffré
+    # Jeton conservé chiffré : le texte stocké ne contient pas le jeton en clair (chercher « eyJ » dans un texte chiffré
+    # aléatoire échouait de temps en temps, ces trois lettres pouvant y apparaître par hasard).
+    clair = sso.state.box.decrypt(row.sso_id_token, f"sso:{row.token_hash}")
+    assert row.sso_provider == "soc" and row.sso_id_token.startswith("v1:") and clair.startswith("eyJ")
+    assert clair not in row.sso_id_token and clair.split(".")[1] not in row.sso_id_token
     r = c.post("/api/v1/auth/logout")
     url = urlparse(r.json()["redirect"])
     qs = parse_qs(url.query)
