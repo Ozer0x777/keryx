@@ -34,6 +34,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ### Corrigé
 
+- Dépendance de développement de l'interface `cross-spawn` portée en 7.1.2 (GHSA-ghv9-86vm-4v8m, Windows seulement,
+  absente de l'image) ; signalée par Scorecard.
+- Dependabot : l'image `keryx-caddy`, construite par le kit, n'est plus cherchée sur Docker Hub (la tâche du kit
+  échouait) ; les images de base de `deploy/docker/caddy-image` sont suivies.
 - Synchronisation des portails : avec SQLite, le ménage de la file d'envoi réutilisait les numéros d'une table vidée
   et un changement suivant n'était plus envoyé avant la comparaison horaire. La dernière ligne vue reste désormais.
 

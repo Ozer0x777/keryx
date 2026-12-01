@@ -3,7 +3,8 @@
 *In English: planned work for the next twelve months, in priority order. No date is promised; security fixes always
 come first (`SECURITY.md`).*
 
-État au 28/11/2026, version 0.13.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une
+État au 01/12/2026, version 0.13.0 publiée ; le portail séparé par client est dans `main` et sera publié avec la
+0.14.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une
 préproduction Wazuh réelle (188 alertes reçues sur 188, 63 tickets). Une idée nouvelle se propose en issue ; un
 choix technique passe par un ADR (`GOVERNANCE.md`).
 
@@ -22,11 +23,16 @@ le manager de la préproduction (Wazuh 4.14.10), corrigé dans la 0.12.0.
 
 ## 2. Aide au triage (priorité haute)
 
-- Table MITRE ATT&CK fournie pour des règles Wazuh courantes qui arrivent sans technique, chargée par l'équipe
-  (`add-mitre`) : Keryx ne devine jamais une technique (`CONTRIBUTING.md`, règle 5).
-- Grille de criticité initiale : exceptions par règle pour les changements sensibles (groupes, ACL, PowerShell) que
-  le niveau Wazuh sous-estime.
-- Séparation nette des tickets d'essai et des vrais tickets.
+Faits : titres courts, écart d'horloge signalé, gravité proposée à l'analyste (ADR-0028, 0.8.0) ; client DEMO pour
+les essais (`keryx demo`, 0.8.0) ; criticité initiale imposée par règle Wazuh, réglée par le manager pour ses clients
+(« Politique des clients », 0.11.0), qui répond aux changements sensibles (groupes, ACL, PowerShell) que le niveau
+Wazuh sous-estime.
+
+Reste :
+
+- Table MITRE ATT&CK pour les règles du laboratoire qui arrivent sans technique (100702, 100706, 110009, 110010),
+  chargée par l'équipe (`add-mitre`) : Keryx ne devine jamais une technique (`CONTRIBUTING.md`, règle 5). Il faut le
+  texte de ces règles (`local_rules.xml` du manager de la préproduction) avant de proposer une technique.
 
 ## 3. Conformité documentée
 
@@ -34,8 +40,8 @@ le manager de la préproduction (Wazuh 4.14.10), corrigé dans la 0.12.0.
   puis fichiers chiffrés ou non analysables et indicateurs de capacité dans la 0.11.0, pare-feu applicatif dans la
   0.13.0, portail séparé par client (section 5) : plus aucun écart du logiciel ouvert.
 - Couverture du référentiel PRIS v3.2 (`docs/conformite/couverture-pris.md`) : écarts du logiciel corrigés le
-  27/11/2026 ; restent partiels le registre des actions sur une ressource du SI cible et le retour d'expérience par
-  rubriques.
+  27/11/2026 ; restent partiels, et pourraient se coder, le registre des actions sur une ressource du SI cible
+  (VI.5.3.d) et le retour d'expérience par rubriques (VI.6.c, e).
 
 ## 4. Robustesse et exploitation
 
