@@ -25,6 +25,22 @@ function Portail({ p, reload }) {
   }
   const basculer = () => track(async () => { await api(`/admin/portails/${p.client}`, { method: 'PATCH', json: { actif: !p.actif } }); reload() })
   const reprendre = () => track(async () => { await api(`/admin/portails/${p.client}`, { method: 'PATCH', json: { audit_reprise: true } }); reload() })
+  // Portail réinstallé sur une base neuve : la console lui renvoie tout (ADR-0037, reprise d'un portail).
+  const reinitialiser = async (e) => {
+    e.preventDefault()
+    const form = e.currentTarget
+    const f = new FormData(form)
+    const json = { confirmer: f.get('confirmer') }
+    if (f.get('cle_audit')) json.cle_audit = f.get('cle_audit')
+    const r = await track(() => api(`/admin/portails/${p.client}/reinitialiser`, { method: 'POST', json }))
+    if (!r) return
+    form.reset()
+    const comptes = r.comptes_a_reactiver.length ? r.comptes_a_reactiver.join(', ') : tr('aucun')
+    setStatus(r.ok
+      ? { ok: tr('Portail réinitialisé : {e} objet(s) renvoyé(s). Comptes à réactiver (Administration > Comptes) : {c}.', { e: r.envoyes, c: comptes }) }
+      : { error: tr('Portail réinitialisé, mais le premier envoi a échoué ({e}). Comptes à réactiver : {c}.', { e: r.erreur, c: comptes }) })
+    reload()
+  }
   return (
     <tr>
       <th scope="row">{p.client}<div className="muted small">{p.nom}</div>{!p.actif && <span className="pill">{tr('désactivé')}</span>}</th>
@@ -39,6 +55,15 @@ function Portail({ p, reload }) {
           <button type="button" onClick={basculer}>{p.actif ? tr('Désactiver') : tr('Réactiver')}</button>
           {p.audit_rompu_seq && <button type="button" onClick={reprendre}>{tr('Reprendre la copie du journal')}</button>}
         </div>
+        <details className="small">
+          <summary>{tr('Réinitialiser après une réinstallation')}</summary>
+          <form onSubmit={reinitialiser} className="stack">
+            <p className="muted">{tr('À faire seulement si le portail a été réinstallé sur une base neuve : la console lui renvoie tout ce que voit le client. Le journal de l’ancienne installation reste dans la console. Les comptes du client devront être réactivés.')}</p>
+            <label>{tr('Clé de scellement du portail réinstallé (facultative)')}<input name="cle_audit" maxLength={100} autoComplete="off" className="mono" /></label>
+            <label>{tr('Répéter la clé du client pour confirmer')}<input name="confirmer" required maxLength={16} autoComplete="off" placeholder={p.client} /></label>
+            <div><button type="submit" className="danger">{tr('Réinitialiser le portail')}</button></div>
+          </form>
+        </details>
         <ActionStatus state={status} />
       </td>
     </tr>

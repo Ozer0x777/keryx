@@ -740,6 +740,9 @@ class Portail(Base):
     dernier_echec_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     derniere_erreur: Mapped[str | None] = mapped_column(String(300), nullable=True)
     audit_rompu_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)   # rupture du scellement, à examiner
+    # Numéro de l'installation du portail : augmenté à chaque réinitialisation (portail réinstallé, base neuve). Le
+    # journal de chaque installation est copié à part, sa chaîne repartant de zéro.
+    generation: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -800,6 +803,8 @@ class AuditPortail(Base):
     [PDIS IV.3.9.c ; ADR-0027 décision 6]"""
     __tablename__ = "audit_portails"
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    generation: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False, default=1,
+                                            server_default="1")                       # installation du portail
     seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     ts: Mapped[str] = mapped_column(String(32))
     actor: Mapped[str] = mapped_column(String(120))
