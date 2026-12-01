@@ -33,9 +33,11 @@ def test_indicateurs(app, db, world, alert, settings, monkeypatch):
     ind = m.get("/api/v1/dashboard", params={"client": "ACME"}).json()["indicateurs_pdis"]
     assert ind["resolution_h"] == {"min": 2.0, "moyenne": 4.0, "max": 6.0, "n": 2}
     assert ind["detection_notification_min"]["Critique"]["n"] == 1
-    mois = ind["par_mois"][-1]
-    assert mois["crees"] == 2 and mois["clos"] == 2 and mois["averes"] == 2 and mois["alertes"] == 3
-    assert sum(mois["ouverts_cumules"].values()) == 0
+    # Totaux sur les mois de la période : les dates fictives (création 10 h plus tôt) peuvent tomber sur deux mois
+    # quand le test passe en début de mois.
+    total = {k: sum(x[k] for x in ind["par_mois"]) for k in ("crees", "clos", "averes", "alertes")}
+    assert total == {"crees": 2, "clos": 2, "averes": 2, "alertes": 3}
+    assert sum(ind["par_mois"][-1]["ouverts_cumules"].values()) == 0
     top = ind["regles_les_plus_declenchees"]
     assert top[0]["regle"] == ALERT_CRITICAL["rule"]["id"] and top[0]["alertes"] == 2
     assert ind["portail"]["comptes_actifs"] == 1
