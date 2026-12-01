@@ -1,6 +1,6 @@
 # Couverture du référentiel PDIS par Keryx
 
-État au 26/11/2026, version 0.9.0. Sources lues en entier : le référentiel « Prestataires de détection des incidents
+État au 01/12/2026 (portail séparé par client : ADR-0027, ADR-0037) ; première version le 26/11/2026. Sources lues en entier : le référentiel « Prestataires de détection des incidents
 de sécurité » v2.0 du 21/12/2017, et la trame d'évaluation PDIS v1.1 du 17/03/2025, qui intègre l'addendum
 n°42/ANSSI/SDE/NP (options A et B). Ces documents ne sont pas dans le dépôt ; le texte du référentiel fait foi, les
 résumés ci-dessous ne le remplacent pas.
@@ -57,16 +57,16 @@ Statuts :
 | IV.3.9.o | Écart entre sources de temps connu | Couvert | Écart d'horloge entre manager Wazuh et Keryx affiché (ADR-0028) |
 | IV.3.10.a | Seules les interconnexions listées sont permises | Partiel | VirusTotal et les webhooks d'astreinte vers un service hébergé chez un tiers ne sont pas des interconnexions permises : à laisser désactivés dans une architecture qui vise le référentiel (ils le sont par défaut) |
 | IV.3.12 | Messagerie de notification dans la zone de notification | Infrastructure | Keryx envoie en SMTP chiffré vers le relais désigné |
-| IV.3.13.a | Antivirus dans la zone d'échange, traitement des fichiers chiffrés ou non analysables, journal horodate, nom, empreinte | Couvert | ClamAV et quarantaine chiffrée ; archive chiffrée, endommagée ou illisible classée « non analysable » et isolée ; chaque passage journalisé (`antivirus.analyse`) ; `test_fichiers_non_analysables.py`. Système d'échange du portail séparé : voir ADR-0027 |
-| IV.3.13.b | Une machine par client pour le portail, le stockage des incidents et des notifications | Écart | Mode tout-en-un ; séparation décidée (ADR-0027) |
-| IV.3.13.c | Annuaire dédié aux clients ; comptes nominatifs, deux facteurs ; authentification mutuelle entre machines | Partiel | Comptes nominatifs, second facteur obligatoire, realm Keycloak `clients` ; authentification mutuelle console et portail : ADR-0027 |
+| IV.3.13.a | Antivirus dans la zone d'échange, traitement des fichiers chiffrés ou non analysables, journal horodate, nom, empreinte | Couvert | ClamAV et quarantaine chiffrée ; archive chiffrée, endommagée ou illisible classée « non analysable » et isolée ; chaque passage journalisé (`antivirus.analyse`) ; `test_fichiers_non_analysables.py`. Portail séparé : ClamAV imposé sur chaque portail, analyse aux deux bouts, dépôt isolé transmis chiffré, dépôt supprimé du portail une fois transmis (ANSSI-PA-022 R57, ADR-0037) |
+| IV.3.13.b | Une machine par client pour le portail, le stockage des incidents et des notifications | Couvert | Déploiement à portails séparés : console en zone d'analyse, un portail par client sur sa machine virtuelle, qui ne détient que la projection de son client, notifications comprises (`docs/deploiement-portail.md`, ADR-0027, ADR-0037 ; `test_projection.py`, `test_portail_synchro.py`, `97-portail-separe.mjs`). En mode tout-en-un : écart publié (`docs/deploiement-docker.md`, section 6) |
+| IV.3.13.c | Annuaire dédié aux clients ; comptes nominatifs, deux facteurs ; authentification mutuelle entre machines | Couvert | Portails séparés : comptes du client et secrets sur son seul portail, la console n'en garde aucun ; second facteur obligatoire ; authentification mutuelle console et portail en TLS 1.3 avec une autorité dédiée (ADR-0037, `test_portail_synchro.py`). Tout-en-un : realm Keycloak `clients` |
 | IV.3.13.e, f | Le client n'accède qu'au nécessaire, sans droit d'administration | Couvert | Rôle Client limité à ses tickets (`test_access.py`) |
-| IV.3.13.g | Pare-feu applicatif devant le portail | Couvert | Coraza et l'OWASP CRS 4 dans le Caddy du kit, en blocage par défaut ; suite e2e jouée au travers en CI, attaques courantes refusées (`99-pare-feu.mjs`) ; ADR-0035. Devant chaque portail séparé : ADR-0027 |
+| IV.3.13.g | Pare-feu applicatif devant le portail | Couvert | Coraza et l'OWASP CRS 4 dans le Caddy du kit, en blocage par défaut ; suite e2e jouée au travers en CI, attaques courantes refusées (`99-pare-feu.mjs`) ; ADR-0035. Devant chaque portail séparé : même kit, parcours du client joué au travers (`97-portail-separe.mjs`) |
 | IV.3.16.f | Recherches en sources ouvertes horodatées et journalisées | Partiel | Recherches VirusTotal journalisées avec l'heure ; elles devraient partir de la zone internet, pas du serveur |
 | IV.4.2.f | Recommandé : astreintes | Couvert | Astreinte et escalade (ADR-0032) |
 | IV.4.3 | Comités opérationnels et stratégiques | Organisation | Rapports périodiques et pilotage de Keryx comme supports |
 | IV.5.1.b | Capitalisation sur les incidents | Partiel | Retour d'expérience obligatoire pour les incidents graves, synthèse (mode opératoire, périmètre) ; le processus est un document du prestataire |
-| IV.5.1.e, f, g | Indicateurs opérationnels et stratégiques minimaux | Partiel | Ceux des tickets, des notifications et du portail : couverts (pilotage) ; voir le détail ci-dessous |
+| IV.5.1.e, f, g | Indicateurs opérationnels et stratégiques minimaux | Couvert | Ceux des tickets, des notifications et du portail, disponibilité des portails séparés comprise (pilotage) ; ceux des évènements et des collecteurs relèvent de Wazuh ; voir le détail ci-dessous |
 | IV.5.2.b | Restituer au client ses données sur demande | Couvert | Export complet d'un client en ZIP avec manifeste d'empreintes, sans secret (manager, `keryx export-client`) ; `test_restitution.py` |
 | IV.5.2.f | Détruire les informations du client à la fin | Couvert | `keryx destroy-client` : simulation par défaut, export préalable exigé, fichiers et données supprimés, comptes Client désactivés, journal d'audit |
 | IV.5.3.6 | Conservation : 6 mois pour les évènements ; toute la durée de la prestation pour les incidents, leur contexte et les notifications | Couvert | Contexte conservé toute la prestation par défaut ; la purge ne s'applique qu'aux clients pour lesquels l'Admin la choisit ; `test_ops.py` |
@@ -84,8 +84,11 @@ règles les plus déclenchées ; comptes et authentifications du portail.
 
 Ajoutés le 27/11/2026 : taille de la base et remplissage du disque des pièces ; réussite de l'envoi des notifications
 par mois (disponibilité du système d'envoi). La disponibilité du portail lui-même se mesure hors de Keryx, par une
-sonde extérieure sur `/healthz` chaque minute (`docs/deploiement-docker.md`, matrice des flux, ligne 21), ou plus
-tard par la console en mode portail (ADR-0027).
+sonde extérieure sur `/healthz` chaque minute (`docs/deploiement-docker.md`, matrice des flux, ligne 21).
+
+Ajoutés le 30/11/2026 pour les portails séparés (ADR-0037) : disponibilité de chaque portail vue par la console
+(part des cycles de synchronisation réussis, heure par heure), connexions réussies et échouées lues dans le journal
+rapatrié de chaque portail, comptes du portail créés et désactivés par mois.
 
 Les indicateurs d'évènements, de collecteurs et de règles relèvent de Wazuh.
 
@@ -97,7 +100,7 @@ Les indicateurs d'évènements, de collecteurs et de règles relèvent de Wazuh.
 | IV.2.1.a, d, e, f | Incidents redoutés, stratégie d'analyse, règles de classification | Organisation |
 | IV.3.1 à IV.3.5 | Appréciation des risques, PSSI, homologation, territorialité, plan de contrôle, sécurité physique | Organisation, Infrastructure |
 | IV.3.7 (sauf k) | Service de détection du service lui-même | Organisation, Infrastructure (Keryx peut y être supervisé : journal d'audit en syslog) |
-| IV.3.8.a à f | Zones de confiance, matrice des flux, chiffrement IP entre zones | Infrastructure (déploiement de référence : `docs/deploiement-docker.md`) |
+| IV.3.8.a à f | Zones de confiance, matrice des flux, chiffrement IP entre zones | Infrastructure (déploiement de référence : `docs/deploiement-docker.md`). Keryx fournit la séparation console et portails, des flux toujours ouverts depuis la zone d'analyse, l'authentification mutuelle des machines et la matrice des flux du portail (`docs/deploiement-portail.md`, section 6) ; IPsec agréé et filtrage restent à l'infrastructure |
 | IV.3.9.a, b, f, i, j, l, m | Postes et zones d'administration, zones d'échange, serveur de temps | Infrastructure |
 | IV.3.10.b à e, IV.3.11 | Filtrage qualifié, IPsec agréé, zone de mise à jour | Infrastructure |
 | IV.3.14, IV.3.15, IV.3.16 (sauf f), IV.3.17 | Enclaves chez le client, zone internet, accès nomades | Infrastructure |
@@ -116,8 +119,13 @@ secondaire et registre des notifications (IV.2.3), état du ticket modifiable pa
 (IV.5.2.b, f), accord du client pour VirusTotal (IV.1.g), verrouillage journalisé (IV.3.9.c), indicateurs de tickets,
 de notifications et du portail (IV.5.1).
 
-Restent, dans l'ordre du découpage de l'ADR-0027 :
+Corrigés du 28/11 au 01/12/2026, dans l'ordre du découpage de l'ADR-0027 :
 
-1. **Portail par client (IV.3.13.b, c)** : une machine par client, authentification mutuelle console et portail.
-2. **Pare-feu applicatif (IV.3.13.g)** : fait dans le kit (ADR-0035) ; à placer aussi devant chaque portail séparé.
-3. **Disponibilité du portail** (IV.5.1.e, g) : mesurée par la console en mode portail (ADR-0027).
+1. **Portail par client (IV.3.13.b, c)** : déploiement à portails séparés, une machine par client, authentification
+   mutuelle console et portail (ADR-0037, `docs/deploiement-portail.md`).
+2. **Pare-feu applicatif (IV.3.13.g)** : dans le kit (ADR-0035), devant Keryx et devant chaque portail séparé.
+3. **Disponibilité du portail** (IV.5.1.e, g) : mesurée par la console pour chaque portail séparé.
+
+Aucun écart du logiciel ne reste ouvert. Le mode tout-en-un, qui reste le mode par défaut, ne réalise pas le
+cloisonnement en zones : la liste des exigences qu'il ne couvre pas est publiée (`docs/deploiement-docker.md`,
+section 6).

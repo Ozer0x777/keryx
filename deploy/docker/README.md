@@ -31,6 +31,18 @@ KERYX_NON_INTERACTIF=1 KERYX_HTTPS_MODE=local KERYX_HTTP_PORT=8080 KERYX_HTTPS_P
 
 À la fin, le script affiche **une seule fois** l'identifiant, le mot de passe temporaire et le code d'activation du compte Admin, puis le bloc `<integration>` à coller dans Wazuh.
 
+## Console et portails séparés par client
+
+Le même kit installe aussi une console (zone d'analyse) et le portail séparé d'un client (une machine virtuelle par
+client, zone d'échange), joints en TLS mutuel. Certificats à préparer d'abord avec `keryx pki`, puis :
+
+```sh
+KERYX_DEPLOIEMENT=console ./install.sh                                  # sur la console
+KERYX_DEPLOIEMENT=portail KERYX_PORTAIL_CLIENT=ACME ./install.sh        # sur la machine du portail ACME
+```
+
+Procédure complète, matrice des flux et exploitation : [`docs/deploiement-portail.md`](../../docs/deploiement-portail.md).
+
 ## Sauvegarder, tout de suite
 
 1. **`deploy/docker/.env`** : il contient `KERYX_SECRET_KEY`, la clé maîtresse. Si elle est perdue, sont perdus sans recours les secrets TOTP de tous les comptes, les clés VirusTotal des analystes, les comptes de lecture des indexeurs Wazuh, les pièces du stockage objet et toutes les sauvegardes. Le copier hors de la machine, à part des sauvegardes.

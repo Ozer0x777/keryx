@@ -8,6 +8,7 @@ Toutes les variables d'environnement lues par Keryx. Le kit Docker (`deploy/dock
 | `KERYX_PORTAIL_CLIENT` | Mode `portail` seulement, et alors obligatoire : clé du client servi (`ACME`) | aucun |
 | `KERYX_SYNC_CA`, `KERYX_SYNC_CERT`, `KERYX_SYNC_KEY` | Modes `console` et `portail` : autorité interne de synchronisation, certificat et clé de l'instance (console : certificat client ; portail : certificat serveur `<clé>.portail.keryx`), créés par `keryx pki` (ADR-0037) | aucun |
 | `KERYX_SYNC_INTERVAL_S` | Console : intervalle maximal entre deux cycles de synchronisation, de 5 à 300 s (un changement en déclenche un aussitôt) ; 0 coupe la tâche de fond | 15 |
+| `KERYX_SYNC_ADRESSE`, `KERYX_SYNC_PORT_PUBLIC` | Kit Docker d'un portail : interface de la machine et port publiés pour la synchronisation (à n'ouvrir qu'à la console) | `0.0.0.0`, 8443 |
 | `KERYX_SYNC_HOST`, `KERYX_SYNC_PORT` | Portail : adresse et port de l'interface de synchronisation, en TLS mutuel (`keryx portail-serve`) | `0.0.0.0`, 8443 |
 | `KERYX_DATABASE_URL` | SQLite (tests) ou PostgreSQL, ex. `postgresql+psycopg://u:p@hôte/base` (production) | `sqlite:///./keryx.db` |
 | `KERYX_MAX_BODY_BYTES` | Taille maximale d'une requête ordinaire, contrôlée avant lecture, voir `docs/exploitation.md` | `2097152` |

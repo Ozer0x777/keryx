@@ -56,7 +56,8 @@ Mode d'emploi : [`deploy/docker/README.md`](deploy/docker/README.md). Durcisseme
 
 Ce kit tout-en-un convient aux essais, aux démonstrations et à un petit SOC non qualifié. Ce n'est pas une
 architecture qualifiable PDIS (une seule machine, pas de zones de confiance). L'architecture cible par zones est
-décrite dans la même page.
+décrite dans la même page ; le même kit installe aussi une console et un portail séparé par client
+([`docs/deploiement-portail.md`](docs/deploiement-portail.md)).
 
 ## Brancher Wazuh
 
@@ -128,6 +129,7 @@ Table complète des fonctions et de leurs exigences : [`docs/fonctions-et-exigen
 | Exploitation au quotidien | [`docs/exploitation.md`](docs/exploitation.md) |
 | Variables de configuration | [`docs/configuration.md`](docs/configuration.md) |
 | Déploiement Docker, fiche ANSSI, PDIS | [`docs/deploiement-docker.md`](docs/deploiement-docker.md) |
+| Portails séparés par client : console, un portail par client, TLS mutuel, matrice des flux | [`docs/deploiement-portail.md`](docs/deploiement-portail.md) |
 | Architecture (vue d'ensemble) | [`docs/architecture.md`](docs/architecture.md) |
 | Sécurité : garanties, menaces, argumentaire | [`docs/securite.md`](docs/securite.md) |
 | Fuzzing des entrées non fiables | [`fuzz/README.md`](fuzz/README.md) |
@@ -206,7 +208,7 @@ cd e2e && npm ci && node run.mjs        # CHROME_PATH et KERYX_PYTHON si besoin
 - Quarantaine : archive ZIP chiffrée (mot de passe « infected ») ; les pièces mises en quarantaine avant cette version restent stockées telles quelles (ADR-0019).
 - PostgreSQL 16 : la suite complète passe à chaque modification (CI), dont migrations aller-retour, ingestion concurrente, sauvegarde pg_dump / pg_restore. Non testé : haute disponibilité, réplication, très gros volumes.
 - Ingestion testée contre un vrai manager Wazuh de préproduction (188 alertes envoyées, 188 reçues, aucune perte), en plus du serveur simulé des tests. Le contexte de l'indexeur et le lien vers le tableau de bord n'ont pas été éprouvés (voir ci-dessous).
-- Déploiement Docker (ADR-0023) : essayé en mode local avec tous les profils ; le mode ACME, un vrai certificat fourni et les réglages du démon Docker (`userns-remap`, `bridge: none`, export des journaux) ne l'ont pas été. Ce n'est pas le cloisonnement en zones de PDIS IV.3.8.b, et Keryx ne sait pas encore séparer son portail client de sa console d'analyse (PDIS IV.3.13.b).
+- Déploiement Docker (ADR-0023) : essayé en mode local avec tous les profils ; le mode ACME, un vrai certificat fourni et les réglages du démon Docker (`userns-remap`, `bridge: none`, export des journaux) ne l'ont pas été. Ce n'est pas le cloisonnement en zones de PDIS IV.3.8.b. Le déploiement à portails séparés (une console, un portail par client, `docs/deploiement-portail.md`) est joué de bout en bout par la suite e2e sur une seule machine : console et portail en processus distincts, en TLS mutuel, pare-feu devant le portail. Ses fichiers Docker ont été contrôlés (configuration de compose, shellcheck), mais pas encore installés sur de vraies machines virtuelles avec filtrage et IPsec.
 - Parc d'agents Wazuh (ADR-0030) : essayé contre un vrai manager Wazuh en préproduction, en plus du faux manager des tests. Non éprouvés en conditions réelles : un très grand parc et un manager partagé entre plusieurs clients.
 - Contexte Wazuh (ADR-0021) : jamais testé contre un vrai indexeur ni un vrai tableau de bord Wazuh, seulement contre le faux indexeur des tests. À valider avant usage : champ de date, type du champ `agent.id`, motif d'index, droits du compte de lecture, certificat, modèle d'URL.
 - Recherche VirusTotal (ADR-0022) : jamais testée contre le vrai VirusTotal, seulement contre le faux serveur des tests. À valider avant usage : forme des réponses et des erreurs, forme des clés, quotas, conditions d'utilisation de l'API (à vérifier par l'exploitant). Keryx n'envoie aucun fichier à VirusTotal.

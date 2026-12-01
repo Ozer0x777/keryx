@@ -164,6 +164,10 @@ def _main(argv: list[str] | None = None) -> int:
     po = sub.add_parser("portail", help="Outils d'un portail : clé de scellement de son journal, à déclarer dans la console")
     po.add_argument("action", choices=("cle-audit",))
     sub.add_parser("portail-serve", help="Portail : sert l'interface du client et l'interface de synchronisation (TLS mutuel)")
+    dp = sub.add_parser("declarer-portail", help="Console : déclare le portail séparé d'un client")
+    dp.add_argument("client_key"); dp.add_argument("url", help="interface de synchronisation, https://…:8443")
+    dp.add_argument("adresse", help="adresse du portail pour les personnes du client")
+    dp.add_argument("--cle-audit", help="clé de scellement du journal du portail (keryx portail cle-audit)")
     sy = sub.add_parser("synchroniser", help="Console : un cycle de synchronisation de chaque portail actif")
     sy.add_argument("--complet", action="store_true", help="compare toute la projection (sinon : les changements)")
     sub.add_parser("demo", help="Crée le client DEMO et dix incidents fictifs, pour essayer Keryx sans Wazuh")
@@ -192,6 +196,43 @@ def _main(argv: list[str] | None = None) -> int:
     db = _session(settings)
     _OPEN.append(db)
     actor = f"cli:{os.environ.get('USER', 'admin')}"
+
+    if args.cmd == "declarer-portail":
+        import base64
+        import binascii
+        from urllib.parse import urlsplit
+        from .models import Portail
+        if settings.mode != "console":
+            print("À lancer sur une console (KERYX_MODE=console).", file=sys.stderr)
+            return 2
+        t = db.scalars(select(Tenant).where(Tenant.key == args.client_key.upper())).first()
+        if t is None:
+            print(f"Client inconnu : {args.client_key}", file=sys.stderr)
+            return 2
+        if db.scalars(select(Portail).where(Portail.tenant_id == t.id)).first():
+            print("Ce client a déjà un portail (le modifier dans Administration > Portails).", file=sys.stderr)
+            return 2
+        # Interface de synchronisation : HTTPS seulement. Adresse du portail : HTTPS en production ; HTTP accepté
+        # pour un essai local, comme l'adresse publique de l'instance.
+        if urlsplit(args.url).scheme != "https" or urlsplit(args.adresse).scheme not in ("https", "http"):
+            print("Adresses attendues : https://… (synchronisation) et l'adresse du portail.", file=sys.stderr)
+            return 2
+        p = Portail(tenant_id=t.id, url=args.url.rstrip("/"), adresse=args.adresse.rstrip("/"))
+        db.add(p); db.flush()
+        if args.cle_audit:
+            try:
+                cle = base64.b64decode(args.cle_audit.strip(), validate=True)
+            except (binascii.Error, ValueError):
+                cle = b""
+            if len(cle) != 32:
+                print("Clé de scellement attendue : 32 octets en base64.", file=sys.stderr)
+                return 2
+            p.cle_audit = box.encrypt(base64.b64encode(cle).decode(), f"portail_audit:{p.id}")
+        audit.record(db, actor, "portail.declare", "tenant", t.key, t.id,
+                     {"url": p.url, "adresse": p.adresse, "cle_audit": bool(p.cle_audit)})
+        db.commit()
+        print(f"Portail de {t.key} déclaré : {p.url} ({'journal vérifié' if p.cle_audit else 'journal non vérifié'}).")
+        return 0
 
     if args.cmd == "synchroniser":
         if settings.mode != "console":
@@ -229,6 +270,12 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "add-user":
+        # Console à portails séparés (ADR-0037) : un compte client n'a aucun secret dans la console. Il est créé à
+        # activer ; son code d'activation sert de mot de passe temporaire sur son portail.
+        client_console = settings.mode == "console" and args.role == "client"
+        if client_console:
+            args.activation, args.password_stdin = True, False
+            os.environ["KERYX_NEW_PASSWORD"] = os.environ.get("KERYX_NEW_PASSWORD") or "inutilise-sur-une-console"
         if args.password_stdin:
             password = sys.stdin.readline().rstrip("\r\n")
         else:
@@ -265,10 +312,12 @@ def _main(argv: list[str] | None = None) -> int:
             from datetime import timedelta
             from .ids import utcnow
             code = secrets.token_urlsafe(12)
+            from .projection import INUTILISABLE
             user = User(username=args.username, display_name=args.display_name, role=args.role,
-                        password_hash=security.hash_password(password), totp_secret="", recovery_codes=[],
-                        enrolled=False, enroll_code_hash=security.sha256(code),
-                        enroll_code_expires=utcnow() + timedelta(hours=72), tenants=tenants)
+                        password_hash=INUTILISABLE if client_console else security.hash_password(password),
+                        totp_secret="", recovery_codes=[], enrolled=False, enroll_code_hash=security.sha256(code),
+                        enroll_code_expires=utcnow() + timedelta(hours=72), activation_gen=1 if client_console else 0,
+                        tenants=tenants)
             db.add(user); db.flush()
             audit.record(db, actor, "user.create", "user", user.id, None,
                          {"role": args.role, "clients": [t.key for t in tenants], "activation": "cli"})

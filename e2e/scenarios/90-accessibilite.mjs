@@ -5,7 +5,7 @@ import { unfoldAll } from '../harness.mjs'
 const axeSource = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8')
 
 const PAGES = {
-  admin: ['/admin/comptes', '/admin/clients', '/admin/cles', '/admin/astreinte', '/admin/mitre', '/admin/revue', '/admin/audit', '/admin/systeme', '/profil'],
+  admin: ['/admin/comptes', '/admin/clients', '/admin/portails', '/admin/cles', '/admin/astreinte', '/admin/mitre', '/admin/revue', '/admin/audit', '/admin/systeme', '/profil'],
   manager: ['/tickets', '/kanban', '/parc?client=ACME', '/pilotage', '/rapports', '/tickets/ACME-1', '/tickets/ACME-1/rapport', '/tickets/ACME-1/rapport-analyse', '/tickets/ACME-1/point-situation', '/mitre', '/politique', '/audit', '/profil'],
   client: ['/tickets', '/parc', '/tickets/ACME-1'],
 }

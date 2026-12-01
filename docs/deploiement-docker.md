@@ -164,8 +164,8 @@ Un conteneur de l'image de Keryx lance `keryx backup` au démarrage puis toutes 
 | IV.3.8.c | Cloisonnement entre zones « par des mécanismes de filtrage, d'authentification et de contrôle d'accès » | Filtrage entre conteneurs seulement |
 | IV.3.10.b | Filtrer les flux aux interconnexions avec des solutions qualifiées par l'ANSSI | Aucun équipement de filtrage dans le kit |
 | IV.3.10.c | Chiffrer les flux aux interconnexions par IPsec agréé (sauf mises à jour et notifications non sensibles) | HTTPS seul entre le manager Wazuh et Keryx |
-| IV.3.13.b | « Une machine physique ou virtuelle par commanditaire » pour une instance du portail web et du stockage | Un seul Keryx sert tous les clients, portail compris |
-| IV.3.13.g | Un pare-feu applicatif devant le portail web | Couvert dans le kit : Coraza et l'OWASP CRS dans Caddy, en blocage par défaut (ADR-0035) ; à placer aussi devant chaque portail séparé (ADR-0027) |
+| IV.3.13.b | « Une machine physique ou virtuelle par commanditaire » pour une instance du portail web et du stockage | Un seul Keryx sert tous les clients, portail compris. Le déploiement à portails séparés le réalise : une console et un portail par client (`docs/deploiement-portail.md`, ADR-0027, ADR-0037) |
+| IV.3.13.g | Un pare-feu applicatif devant le portail web | Couvert dans le kit : Coraza et l'OWASP CRS dans Caddy, en blocage par défaut (ADR-0035), devant Keryx et devant chaque portail séparé |
 | IV.3.9.a, b | Administration depuis des postes dédiés, dans la zone d'administration, par des interfaces dédiées | L'administration du démon Docker passe par l'accès SSH de la machine, sans interface dédiée |
 | IV.3.6.c | Dispositif de sauvegarde dédié, dans une zone d'administration | Volume sur la même machine |
 | IV.3.11 | Mises à jour par dépôt relais dans une zone de mise à jour, filtrage par liste blanche | Les images viennent directement des registres publics |
@@ -202,12 +202,12 @@ Les mêmes images, réparties par zone. Chaque trait vertical est un équipement
 
 Ce qu'il faut pour y arriver, et que le kit ne fait pas :
 
-1. **Portail client séparable de la console d'analyse : Keryx ne sait pas le faire.** Aujourd'hui un seul processus sert l'équipe et les clients, sur une seule base. IV.3.13.b veut une instance du portail et de son stockage par commanditaire, dans une autre zone que l'analyse. Déployer un Keryx complet par client y mettrait aussi la console des analystes et multiplierait leurs écrans : ce n'est pas la réponse. **Écart d'architecture à traiter dans Keryx** (un composant portail qui ne détient que les données d'un client, alimenté depuis la zone d'analyse) ; non conçu, non codé.
+1. **Portail client séparé de la console d'analyse : fait dans Keryx (décembre 2026).** Le déploiement à portails séparés met la console dans la zone d'analyse et un portail par commanditaire dans sa zone d'échange. Chaque portail ne détient que la projection de son client et n'ouvre aucune connexion vers la console. La console le synchronise en TLS mutuel. Procédure : `docs/deploiement-portail.md` ; choix : ADR-0027 et ADR-0037. Restent au prestataire les machines virtuelles, le filtrage et le chiffrement entre zones (points 4 à 6).
 2. **Registre d'images interne et zone de mise à jour** (IV.3.11) : un registre relais qui seul télécharge, depuis une liste blanche de sources officielles (IV.3.11.c), avec contrôle d'authenticité et d'intégrité (IV.3.11.d : les images du kit sont épinglées par empreinte, c'est le point de départ). Les hôtes ne tirent que de ce registre ; `docker-compose.yml` ne change que par ses noms d'images. La construction de l'image de Keryx (paquets Debian, PyPI, npm) se fait dans cette zone, pas sur les hôtes. Les signatures ClamAV et le référentiel ATT&CK entrent par la même voie (IV.3.11.a, remarque sur les « référentiels »).
 3. **Administration du démon Docker depuis la zone d'administration** (IV.3.9.a, b) : pas de socket Docker exposé sur le réseau ; accès par SSH depuis les postes d'administration, sur une interface dédiée ; journalisation des accès et des actions (IV.3.9.c) ; comptes d'administration dédiés (IV.3.9.e). La console de Keycloak ne répond qu'à cette zone (`KERYX_ADMIN_CIDRS`).
 4. Filtrage qualifié aux interconnexions (IV.3.10.b), IPsec agréé (IV.3.10.c). Le pare-feu applicatif (IV.3.13.g) est dans le kit (ADR-0035).
 5. **Sauvegardes** dans la zone d'administration (IV.3.6.c), journaux exportés (ANSSI R16), serveur de temps de référence (IV.3.9.l).
-6. **Un annuaire réellement dédié** aux commanditaires (IV.3.13.c) : une instance de Keycloak dans la zone d'échange commanditaire, distincte de celle des opérateurs.
+6. **Un annuaire réellement dédié** aux commanditaires (IV.3.13.c) : en déploiement à portails séparés, les comptes d'un client et leurs secrets ne vivent que sur son portail, et la console n'en garde aucun secret (ADR-0037). En tout-en-un, il faut une instance de Keycloak dans la zone d'échange commanditaire, distincte de celle des opérateurs.
 
 ### VirusTotal dans un déploiement visant la qualification : `KERYX_VIRUSTOTAL_ENABLED=false`
 
