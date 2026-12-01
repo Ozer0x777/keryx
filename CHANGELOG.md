@@ -4,6 +4,15 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.14.0] : 2026-12-01
+
+**À lire avant la mise à jour** : migration 0036, appliquée par l'image au démarrage. Le mode par défaut reste
+`tout-en-un` et ne change pas de comportement : rien à faire pour une installation existante. Le portail séparé par
+client est optionnel (`KERYX_MODE=console` et `KERYX_MODE=portail`, ADR-0037) ; il se déploie par machine virtuelle
+avec `KERYX_DEPLOIEMENT=console` ou `portail` (`docs/deploiement-portail.md`). Une console demande une autorité
+interne (`keryx pki`) et la déclaration de chaque portail ; la synchronisation utilise le port 8443 du portail, à
+ouvrir de la console vers le portail seulement.
+
 ### Ajouté
 
 - Portail séparé par client (ADR-0027), étapes 1 et 5 : une fonction unique de projection client
@@ -31,6 +40,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
   l'est sans secret. Guide `docs/deploiement-portail.md` (architecture, autorité interne, installation, exploitation,
   matrice des flux, ce qui reste à l'infrastructure). Parcours du client joué de bout en bout dans la suite e2e :
   console et portail joints en TLS mutuel, activation du compte, réponse rapatriée, au travers du pare-feu.
+
+### Modifié
+
+- Dépendances mises à jour : TipTap 3.35.1 et react-router-dom 7.18.7 (interface), image de base Python et image
+  PostgreSQL 16.16 du kit (nouvelles empreintes), actions CodeQL 4.39.5, analyse d'image Grype 7.4.3 et installation
+  de cosign 4.1.4 (cosign 3.1.4 inchangé pour la signature).
 
 ### Corrigé
 
