@@ -4,6 +4,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.15.0] : 2026-12-02
+
 **À lire avant la mise à jour** : un portail séparé installé en 0.14.0 passe de SQLite à PostgreSQL. Recopier sa
 base avant de redémarrer Keryx, avec `keryx copier-base` (`docs/deploiement-portail.md`, section 5) : sans cette
 étape, le portail repart vide. La console et le mode tout-en-un ne sont pas concernés. Migration 0037, appliquée par
