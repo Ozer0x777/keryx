@@ -58,8 +58,8 @@ function Portail({ p, reload }) {
         <details className="small">
           <summary>{tr('Réinitialiser après une réinstallation')}</summary>
           <form onSubmit={reinitialiser} className="stack">
-            <p className="muted">{tr('À faire seulement si le portail a été réinstallé sur une base neuve : la console lui renvoie tout ce que voit le client. Le journal de l’ancienne installation reste dans la console. Les comptes du client devront être réactivés.')}</p>
-            <label>{tr('Clé de scellement du portail réinstallé (facultative)')}<input name="cle_audit" maxLength={100} autoComplete="off" className="mono" /></label>
+            <p className="muted">{tr('À faire seulement si le portail a été réinstallé sur une base neuve : la console lui renvoie tout ce que voit le client. Le journal de l’ancienne installation reste dans la console. Les comptes du client devront être réactivés avec un nouveau code d’activation.')}</p>
+            <label>{tr('Clé de scellement du portail réinstallé (à donner si sa clé secrète a changé, sinon son journal sera signalé rompu)')}<input name="cle_audit" maxLength={100} autoComplete="off" className="mono" /></label>
             <label>{tr('Répéter la clé du client pour confirmer')}<input name="confirmer" required maxLength={16} autoComplete="off" placeholder={p.client} /></label>
             <div><button type="submit" className="danger">{tr('Réinitialiser le portail')}</button></div>
           </form>

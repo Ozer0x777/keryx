@@ -119,11 +119,13 @@ portail. Une désactivation ferme aussitôt ses sessions.
 - **Perte d'un portail.** Restaurer sa sauvegarde si elle existe : rien d'autre à faire. Sinon, tout ce que voit le
   client se reconstruit depuis la console. Réinstaller le portail (section 4), puis, dans la console, Administration >
   Portails > « Réinitialiser après une réinstallation » (ou `keryx reinitialiser-portail ACME --confirm ACME
-  --cle-audit <clé>`), avec la clé de scellement du nouveau portail. La console oublie ce qu'elle avait envoyé et
-  renvoie toute la projection du client, pièces comprises. Le journal de l'ancienne installation reste dans la
-  console ; celui de la nouvelle est copié et vérifié à part. Les comptes du client sont à réactiver (nouveau code
-  d'activation, Administration > Comptes) : leurs secrets n'existaient que sur l'ancien portail, et les saisies que
-  la console n'avait pas encore rapatriées sont perdues.
+  --cle-audit <clé>`), avec la clé de scellement du nouveau portail : sans elle, si la clé secrète du portail a
+  changé, son journal est signalé rompu dès la première entrée. La console renvoie toute la projection du client,
+  pièces comprises, avec des numéros de version supérieurs : une réinitialisation faite par erreur sur un portail en
+  place est sans danger. Le journal de l'ancienne installation reste dans la console ; celui de la nouvelle est copié
+  et vérifié à part. Les comptes du client sont à réactiver avec un nouveau code d'activation (Administration >
+  Comptes) : leurs secrets n'existaient que sur l'ancien portail, et les codes d'activation en cours sont annulés.
+  Les saisies que la console n'avait pas encore rapatriées sont perdues.
 - **Mises à jour.** Console et portails se mettent à jour avec la même version de Keryx. Mettre à jour la console en
   dernier : le protocole de synchronisation est versionné (`/sync/v1`).
 - **Portail installé en 0.14.0 (base SQLite).** Depuis la 0.15.0, le portail utilise PostgreSQL (ADR-0038). Après la

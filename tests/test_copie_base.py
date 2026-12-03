@@ -107,3 +107,18 @@ def test_commande_copier_base(source, cible, monkeypatch, capsys):
     finally:
         c.close()
     assert cli_main(["copier-base", source]) == 2                  # deuxième passage : cible non vide, refus
+
+
+def test_base_injoignable_message_clair_sans_mot_de_passe(cible, monkeypatch, capsys):
+    """Une base injoignable ou une URL invalide donne un message, pas une trace Python, et jamais l'URL (mot de passe)."""
+    url = "postgresql+psycopg://keryx:motdepasse-secret@127.0.0.1:1/keryx"
+    with pytest.raises(copie_base.CopieError, match="joignables"):
+        copie_base.copier(url, cible)
+    with pytest.raises(copie_base.CopieError, match="source invalide"):
+        copie_base.copier("pas-une-url://", cible)
+    monkeypatch.setenv("KERYX_DATABASE_URL", cible)
+    monkeypatch.setenv("KERYX_SECRET_KEY", SECRET_KEY)
+    monkeypatch.setenv("KERYX_AUTO_CREATE_SCHEMA", "false")
+    assert cli_main(["copier-base", url]) == 2
+    err = capsys.readouterr().err
+    assert "joignables" in err and "motdepasse-secret" not in err

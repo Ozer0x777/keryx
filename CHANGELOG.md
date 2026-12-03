@@ -4,6 +4,22 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+### Sécurité
+
+- Reprise d'un portail réinstallé (0.15.0) : un code d'activation déjà utilisé sur l'ancien portail redevenait
+  valable sur le nouveau jusqu'à son échéance (72 h), car la console le lui renvoyait. La réinitialisation efface
+  désormais les codes d'activation en cours des comptes du client ; un nouveau code est à demander (PDIS IV.3.13.c).
+
+### Corrigé
+
+- Une réinitialisation faite sur un portail encore en place (erreur, portail restauré, second clic) le figeait : les
+  numéros de version repartaient de 1, le portail ignorait tout envoi, désactivation d'un compte et retraits compris,
+  et la console le croyait à jour. Les numéros sont gardés et seuls les contenus déjà envoyés sont oubliés.
+- `keryx copier-base` : une base injoignable ou une URL invalide donne un message clair au lieu d'une trace Python,
+  sans jamais afficher l'URL (qui peut contenir un mot de passe).
+- Écran « Réinitialiser après une réinstallation » : la clé de scellement est à donner si la clé secrète du portail a
+  changé, sinon son journal est signalé rompu.
+
 ## [0.15.0] : 2026-12-02
 
 **À lire avant la mise à jour** : un portail séparé installé en 0.14.0 passe de SQLite à PostgreSQL. Recopier sa

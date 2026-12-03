@@ -56,6 +56,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Retour en 0036 : seul le journal de la première installation de chaque portail est gardé ; ceux des
+    # installations suivantes (portail réinitialisé) sont supprimés. Sauvegarder la base avant.
     _remplacer(['tenant_id', 'seq'], generation=False, pk='pk_audit_portails_seq', filtre="WHERE generation = 1")
     with op.batch_alter_table('portails') as b:
         b.drop_column('generation')
