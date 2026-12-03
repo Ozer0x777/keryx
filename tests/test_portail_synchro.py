@@ -28,6 +28,8 @@ from keryx.models import (
     Notification,
     Portail,
     Saisie,
+    SyncRecu,
+    SyncVersion,
     Tenant,
     Ticket,
     TicketEvent,
@@ -581,6 +583,61 @@ def test_reprise_d_un_portail_reinstalle_sur_une_base_neuve(tmp_path, banc, aler
             import gc
             gc.collect()
             supprimer()
+
+
+def test_reprise_n_accepte_plus_un_code_d_activation_deja_utilise(tmp_path, banc, alert):
+    """Le code d'activation utilisé sur l'ancien portail n'y était effacé que localement : renvoyé tel quel au portail
+    réinstallé, il redevenait valable jusqu'à son échéance. La réinitialisation l'efface dans la console."""
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    admin = login(banc.console, banc.db, "admin")
+    code = admin.post("/api/v1/admin/users/client_acme/reset-2fa").json()["enrollment_code"]
+    assert banc.cycle()["ok"]
+    c = TestClient(banc.portail)
+    assert c.post("/api/v1/auth/login", json={"username": "client_acme", "password": code}).status_code == 200
+    secret = c.post("/api/v1/auth/enroll/start", json={"activation_code": code}).json()["totp_secret"]
+    assert c.post("/api/v1/auth/enroll/finish",
+                  json={"code": pyotp.TOTP(secret).now(), "new_password": PASSWORD + "-portail"}).status_code == 200
+    url, supprimer = _base_portail(tmp_path, "code")
+    try:
+        banc.remplacer_portail(url)
+        assert admin.post("/api/v1/admin/portails/ACME/reinitialiser", json={"confirmer": "ACME"}).status_code == 200
+        banc.db.rollback()
+        assert banc.cycle()["ok"]
+        assert banc.pdb.scalars(select(User).where(User.username == "client_acme")).first() is not None
+        r = TestClient(banc.portail).post("/api/v1/auth/login", json={"username": "client_acme", "password": code})
+        assert r.status_code == 401
+        # Un nouveau code, lui, active le compte sur le portail réinstallé.
+        banc.activer(admin=admin).get("/api/v1/tickets")
+    finally:
+        banc.pdb.close()
+        if supprimer:
+            import gc
+            gc.collect()
+            supprimer()
+
+
+def test_reinitialiser_un_portail_en_place_ne_le_fige_pas(banc, alert):
+    """Réinitialisation d'un portail qui n'a pas été réinstallé (erreur, portail restauré, second clic) : les numéros
+    de version sont gardés, donc le portail accepte la suite. Avant, ils repartaient de 1 : le portail ignorait tout,
+    désactivation d'un compte comprise, et la console le croyait à jour."""
+    ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    admin = login(banc.console, banc.db, "admin")
+    assert banc.cycle()["ok"]
+    for nom in ("A", "B", "C"):                       # le compte a déjà été envoyé plusieurs fois
+        assert admin.patch("/api/v1/admin/users/client_acme", json={"display_name": nom}).status_code == 200
+        banc.db.rollback()
+        assert banc.cycle()["ok"]
+    assert admin.post("/api/v1/admin/portails/ACME/reinitialiser", json={"confirmer": "ACME"}).status_code == 200
+    assert admin.post("/api/v1/admin/portails/ACME/reinitialiser", json={"confirmer": "ACME"}).status_code == 200
+    banc.db.rollback()
+    assert admin.patch("/api/v1/admin/users/client_acme", json={"active": False}).status_code == 200
+    banc.db.rollback()
+    assert banc.cycle(complet=True)["ok"]
+    compte = banc.pdb.scalars(select(User).where(User.username == "client_acme")).first()
+    assert compte.active is False
+    console = banc.db.scalars(select(User).where(User.username == "client_acme")).first()
+    assert banc.pdb.get(SyncRecu, ("compte", console.id)).version == banc.db.get(
+        SyncVersion, (console.tenants[0].id, "compte", console.id)).version
 
 
 def test_commande_reinitialiser_portail(banc, monkeypatch, capsys):

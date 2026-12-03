@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 import httpx
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from . import audit, pki, projection
@@ -594,12 +594,22 @@ def reinitialiser(db: DbSession, p: Portail) -> list[str]:
     n'existaient que sur l'ancien portail : rend les comptes à réactiver (nouveau code d'activation).
     [PDIS IV.3.6, IV.3.13.c ; ADR-0037]"""
     tenant = db.get(Tenant, p.tenant_id)
-    db.execute(delete(SyncVersion).where(SyncVersion.tenant_id == p.tenant_id))
+    # Les numéros de version sont gardés, seules les empreintes sont oubliées : tout est renvoyé avec un numéro
+    # supérieur, qu'un portail neuf accepte comme un portail encore en place (réinitialisation par erreur, portail
+    # restauré, second clic). Effacer les versions ferait repartir les numéros de 1 : un portail en place ignorerait
+    # alors tout envoi, désactivation d'un compte et retraits compris, et la console le croirait à jour.
+    db.execute(update(SyncVersion).where(SyncVersion.tenant_id == p.tenant_id)
+               .values(empreinte=None, contenu=None))
     p.generation = (p.generation or 1) + 1
     p.reconcilie_at = None
     p.audit_rompu_seq = None
     p.derniere_erreur = None
-    return sorted(u.username for u in projection.comptes_du_client(db, tenant.id) if u.active)
+    comptes = list(projection.comptes_du_client(db, tenant.id))
+    for u in comptes:
+        # Un code d'activation déjà utilisé sur l'ancien portail n'y était effacé que localement : renvoyé à un
+        # portail neuf, il redeviendrait valable jusqu'à son échéance. Un nouveau code est à demander (IV.3.13.c).
+        u.enroll_code_hash = u.enroll_code_expires = None
+    return sorted(u.username for u in comptes if u.active)
 
 
 def etat_portail(db: DbSession, p: Portail) -> dict:
