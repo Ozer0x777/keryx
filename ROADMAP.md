@@ -3,7 +3,7 @@
 *In English: planned work for the next twelve months, in priority order. No date is promised; security fixes always
 come first (`SECURITY.md`).*
 
-État au 02/12/2026, version 0.15.0 publiée : le portail séparé par client est livré, sur PostgreSQL depuis la
+État au 04/12/2026, version 0.15.1 publiée : le portail séparé par client est livré, sur PostgreSQL depuis la
 0.15.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une préproduction Wazuh réelle
 (188 alertes reçues sur 188, 63 tickets). Une idée nouvelle se propose en issue ; un choix technique passe par un
 ADR (`GOVERNANCE.md`).
@@ -38,9 +38,9 @@ Fait dans la 0.14.0 (ADR-0027 et ADR-0037) : projection client unique, modes `co
 synchronisation en TLS mutuel à l'initiative de la console, saisies du client rapatriées, comptes activés sur le
 portail sans secret dans la console, journal du portail rapatrié et vérifié, disponibilité, kit par machine virtuelle
 et matrice des flux (`docs/deploiement-portail.md`). Dans la 0.15.0 : base PostgreSQL du portail (ADR-0038) et
-reprise d'un portail réinstallé. Le pare-feu applicatif était fait dans la 0.13.0. Reste à l'essayer sur de vraies
-machines virtuelles, avec le filtrage et l'IPsec de l'infrastructure, quand un déploiement visant la qualification se
-présente. Le mode tout-en-un reste le produit principal.
+reprise d'un portail réinstallé, corrigée dans la 0.15.1. Le pare-feu applicatif était fait dans la 0.13.0. Reste à
+l'essayer sur de vraies machines virtuelles, avec le filtrage et l'IPsec de l'infrastructure, quand un déploiement
+visant la qualification se présente. Le mode tout-en-un reste le produit principal.
 
 ## Souhaité, selon les moyens
 

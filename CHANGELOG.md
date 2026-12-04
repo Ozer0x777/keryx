@@ -4,6 +4,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.15.1] : 2026-12-04
+
+**À lire avant la mise à jour** : aucune migration de base. Seul le portail séparé par client est concerné. Après la
+mise à jour, réinitialiser un portail réinstallé efface les codes d'activation en cours des comptes de son client :
+demander un nouveau code pour chaque compte à activer. Le mode tout-en-un n'est pas touché.
+
 ### Sécurité
 
 - Reprise d'un portail réinstallé (0.15.0) : un code d'activation déjà utilisé sur l'ancien portail redevenait
