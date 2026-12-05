@@ -16,6 +16,7 @@ from .conftest import login
 from .fake_indexer import FakeIndexer
 from .fake_indexer import PASSWORD as IDX_PASSWORD
 from .fake_indexer import USER as IDX_USER
+from .fake_wazuh_api import NOW as WAZUH_NOW
 from .fake_wazuh_api import PASSWORD, USER, FakeWazuhApi
 
 
@@ -96,9 +97,10 @@ def test_releve_etats_versions_et_vue_equipe(papp, db, world, wapi):
     assert {v["version"]: v["count"] for v in p["versions"]}["4.12.0"] == 3
     # Le dernier contact sert de « déconnecté depuis » à la première observation
     since = agents["002"]["status_since"]
-    # comparaison à la minute près, pas au préfixe de l'heure : le test échouait s'il tournait juste après hh:00
-    ecart = datetime.fromisoformat(since) - (utcnow() - timedelta(hours=50))
-    assert abs(ecart) < timedelta(minutes=5), (since, ecart)
+    # comparé à l'heure de référence du faux manager (figée à l'import du module), pas à l'heure courante : la suite
+    # sur PostgreSQL peut atteindre ce test plus de cinq minutes après l'import, et le test échouait alors
+    ecart = datetime.fromisoformat(since) - (WAZUH_NOW - timedelta(hours=50))
+    assert abs(ecart) < timedelta(seconds=2), (since, ecart)
     # Requête émise : jeton, filtre de groupe, champs choisis ; jamais d'écriture vers Wazuh
     assert all(x["method"] in ("GET", "POST") for x in wapi.requests)
     assert all(x["path"].split("?")[0] in ("/security/user/authenticate", "/", "/agents") for x in wapi.requests)
