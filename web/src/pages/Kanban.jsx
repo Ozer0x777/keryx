@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../App.jsx'
 import { api } from '../api.js'
 import { Severity, Tlp } from '../components/Badges.jsx'
+import Board from '../components/Board.jsx'
 import { useConfirm } from '../components/Confirm.jsx'
 import { t as tr } from '../i18n.js'
 import { KANBAN_COLUMNS, STATUS, TRANSITIONS } from '../labels.js'
@@ -29,7 +30,6 @@ export default function Kanban() {
   const [message, setMessage] = useState('')       // succès : zone live en tête de tableau
   const [loadError, setLoadError] = useState('')
   const [refused, setRefused] = useState(null)     // { ref, text } : refus affiché sur la carte concernée
-  const [dragging, setDragging] = useState(null)
   const [ask, dialog] = useConfirm()
 
   // Une requête par colonne : chaque colonne montre ses cartes les plus récentes et son vrai total, quel que soit
@@ -90,51 +90,37 @@ export default function Kanban() {
       {loadError && <p className="error" role="alert">{loadError}</p>}
       <p className="live" role="status" aria-live="polite">{message}</p>
       {dialog}
-      <div className="kanban">
-        {columns.map((col) => (
-          <section key={col.status} className={`column${dragging ? ' droppable' : ''}`} aria-label={STATUS[col.status].label}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => { e.preventDefault(); if (dragging) move(dragging, col.status); setDragging(null) }}>
-            <header className="column-head">
-              <span className="dot" aria-hidden="true" style={{ background: STATUS[col.status].color }} />
-              <h2>{STATUS[col.status].label}</h2>
-              <span className="count">{col.total ?? '…'}</span>
-            </header>
-            <p className="muted small">{STATUS[col.status].phase}</p>
-            <div className="column-cards">
-            {col.cards.map((t) => (
-              <article key={t.ref} className="kcard" draggable onDragStart={() => setDragging(t)} onDragEnd={() => setDragging(null)}>
-                {/* Trois lignes fixes : référence et criticité, titre, client et assigné ; puis les marques utiles. */}
-                <div className="kcard-top"><span className="mono ref">{t.ref}</span><Severity value={t.gravite || t.criticite_initiale} /></div>
-                <Link to={`/tickets/${encodeURIComponent(t.ref)}`} className="kcard-title">{t.title}</Link>
-                <div className="kcard-meta"><span>{t.client}</span><span>{t.assignee || tr('non assigné')}</span></div>
-                <div className="kcard-tags">
-                  <Tlp value={t.tlp} />
-                  {t.mitre[0] && <span className="mono chip">{t.mitre[0]}</span>}
-                  {t.status === 'faux_positif' && <span className="pill">{tr("Faux positif")}</span>}
-                  {t.rex_en_attente && <span className="pill warn">{tr("REX")}</span>}
-                  {t.overdue && <span className="pill danger">{tr("En retard")}</span>}
-                </div>
-                <label className="sr-only" htmlFor={`mv-${t.ref}`}>{tr('Changer le statut de {ref}', { ref: t.ref })}</label>
-                <select id={`mv-${t.ref}`} className="move" value="" onChange={(e) => move(t, e.target.value)}>
-                  <option value="">{tr("Déplacer…")}</option>
-                  {(TRANSITIONS[t.status] || []).map((s) => <option key={s} value={s}>{STATUS[s].label}</option>)}
-                </select>
-                {refused?.ref === t.ref && <p className="error action-status" role="alert">{refused.text}</p>}
-              </article>
-            ))}
+      <Board
+        columns={columns.map((col) => ({ key: col.status, label: STATUS[col.status].label, color: STATUS[col.status].color, hint: STATUS[col.status].phase, cards: col.cards, total: col.total }))}
+        cardKey={(t) => t.ref}
+        cardLabel={(t) => t.ref}
+        targets={(t) => TRANSITIONS[t.status] || []}
+        onMove={move}
+        refused={refused && { key: refused.ref, text: refused.text }}
+        renderCard={(t) => (
+          <>
+            {/* Trois lignes fixes : référence et criticité, titre, client et assigné ; puis les marques utiles. */}
+            <div className="kcard-top"><span className="mono ref">{t.ref}</span><Severity value={t.gravite || t.criticite_initiale} /></div>
+            <Link to={`/tickets/${encodeURIComponent(t.ref)}`} className="kcard-title">{t.title}</Link>
+            <div className="kcard-meta"><span>{t.client}</span><span>{t.assignee || tr('non assigné')}</span></div>
+            <div className="kcard-tags">
+              <Tlp value={t.tlp} />
+              {t.mitre[0] && <span className="mono chip">{t.mitre[0]}</span>}
+              {t.status === 'faux_positif' && <span className="pill">{tr("Faux positif")}</span>}
+              {t.rex_en_attente && <span className="pill warn">{tr("REX")}</span>}
+              {t.overdue && <span className="pill danger">{tr("En retard")}</span>}
             </div>
-            {col.total !== null && col.total > col.cards.length && (
-              <div className="row wrap gap more">
-                {perColumn < 200 && <button type="button" className="link small" onClick={() => setPerColumn(Math.min(200, perColumn + 50))}>{tr('Afficher 50 de plus')}</button>}
-                <Link className="small" to={`/tickets?${new URLSearchParams({ status: columnStatuses(col.status), ...filtre })}`}>
-                  {tr('Voir les {n} autres dans la liste', { n: col.total - col.cards.length })}
-                </Link>
-              </div>
-            )}
-          </section>
-        ))}
-      </div>
+          </>
+        )}
+        footer={(col) => col.total !== null && col.total > col.cards.length && (
+          <div className="row wrap gap more">
+            {perColumn < 200 && <button type="button" className="link small" onClick={() => setPerColumn(Math.min(200, perColumn + 50))}>{tr('Afficher 50 de plus')}</button>}
+            <Link className="small" to={`/tickets?${new URLSearchParams({ status: columnStatuses(col.key), ...filtre })}`}>
+              {tr('Voir les {n} autres dans la liste', { n: col.total - col.cards.length })}
+            </Link>
+          </div>
+        )}
+      />
     </>
   )
 }

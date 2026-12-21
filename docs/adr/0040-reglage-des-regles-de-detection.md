@@ -41,8 +41,14 @@
        limite pas à un fichier (ressource `*:*:*`), un compte qui peut écrire le fichier de Keryx peut éteindre une
        détection pour tous les clients du manager. Wazuh 4.x seulement. Amende l'ADR-0030 (lecture seule) pour ces
        seuls clients.
-     - **Keryx, à l'ingestion** (lot 6) : exception propre à un client, avec date de fin obligatoire et compteur des
-       alertes écartées. Voir le point à trancher n° 1.
+     - **Keryx, à l'ingestion** (lot 6) : exception propre à un client. **Décision du mainteneur (21/12/2026) :
+       l'alerte est écartée mais gardée.** Elle ne crée ni ticket ni notification, mais elle est conservée (même
+       empreinte, même rétention qu'une alerte brute), rattachée au réglage et consultable sur sa fiche ; un analyste
+       peut en faire un ticket. Validation par une autre personne que l'auteur, date de fin obligatoire (90 jours au
+       plus, renouvelable), compteur visible des alertes écartées, jamais d'effet sur une alerte de criticité Élevée
+       ou Critique. Écartés : la suppression sans trace (PDIS IV.2.1.aa, un vrai incident pourrait disparaître) et le
+       ticket clos d'office en faux positif (notifications envoyées au client pour du bruit, registre et taux de
+       faux positifs faussés). C'est un pansement en attendant le réglage dans Wazuh, que la carte rappelle.
   5. **Manager partagé** : la syntaxe 4.x n'a pas de condition sur le groupe d'agents. Sur un manager déclaré
      partagé, ni remplacement de règle (`overwrite="yes"`) ni désactivation : seules des règles filles qui visent des
      agents nommés du parc du client. Plage d'identifiants 110000 à 119999 réservée à Keryx, allouée par manager.
@@ -74,8 +80,6 @@
 - **Essais** : aucun exemple XML n'a encore été exécuté ; à essayer sur la préproduction (Wazuh 4.14.10) avant le
   lot 5, et consigner ici. À vérifier aussi : l'absence de condition sur le groupe d'agents, la forme du champ
   `location` à passer à `PUT /logtest`, l'effet d'une règle fille de niveau 0 sur les corrélations de la règle mère.
-- **À trancher par le mainteneur** :
-  1. Keryx peut-il écarter lui-même des alertes, sans créer de ticket (exception à l'ingestion, lot 6) ? Variante :
-     créer le ticket et le clore automatiquement en faux positif.
-  2. Date prévue du passage à Wazuh 5 : elle fixe l'effort à mettre dans les lots 5 et 8.
+- **Wazuh 5** : prochaine grosse mise à jour du SOC (décision du mainteneur, 21/12/2026). Les lots 5 et 8 seront revus
+  pour viser Wazuh 5 d'après l'étude d'impact en cours ; les lots 2 à 4, 6 et 7 ne dépendent pas de la version.
 - **Tests** : `tests/test_regles.py`, `tests/test_migrations.py` (remplissage du catalogue), `e2e/scenarios/99-regles.mjs`.
