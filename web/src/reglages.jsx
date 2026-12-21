@@ -1,0 +1,60 @@
+import { t } from './i18n.js'
+
+// Réglages des règles de détection (ADR-0040) : libellés et circuit, miroir de keryx/reglages.py (le serveur décide).
+export const STATUTS = {
+  a_examiner: { get label() { return t('À examiner') }, color: '#1F5FD1', get hint() { return t('Bruit repéré, réglage à préparer') } },
+  propose: { get label() { return t('Proposé') }, color: '#B7791F', get hint() { return t('En attente de validation par un manager') } },
+  valide: { get label() { return t('Validé') }, color: '#5B3FC4', get hint() { return t('À déployer dans Wazuh') } },
+  deploye: { get label() { return t('Déployé') }, color: '#2F855A', get hint() { return t('En service, effet à vérifier') } },
+  verifie: { get label() { return t('Vérifié') }, color: '#1E6B45', get hint() { return t("Effet constaté sur le bruit") } },
+  abandonne: { get label() { return t('Abandonné') }, color: '#8D97A5', get hint() { return t('Clos sans déploiement') } },
+}
+export const COLONNES = ['a_examiner', 'propose', 'valide', 'deploye', 'verifie', 'abandonne']
+export const TRANSITIONS = {
+  a_examiner: ['propose', 'abandonne'],
+  propose: ['valide', 'a_examiner', 'abandonne'],
+  valide: ['deploye', 'abandonne'],
+  deploye: ['verifie', 'valide'],
+  verifie: [],
+  abandonne: [],
+}
+export const TYPES = {
+  get exception() { return t('Exception ciblée') }, get niveau() { return t('Changement de niveau') },
+  get desactivation() { return t('Désactivation') }, get nouvelle_regle() { return t('Nouvelle règle') },
+}
+export const ORIGINES = {
+  get faux_positifs() { return t('Faux positifs') }, get demande_client() { return t('Demande du client') },
+  get veille() { return t('Veille') }, get seuil() { return t('Seuil de faux positifs') }, get autre() { return t('Autre') },
+}
+export const NIVEAUX = ['informational', 'low', 'medium', 'high', 'critical']
+export const MOTIF_MIN = 20
+
+// Libellé d'une transition, vu depuis l'état courant (« valide » depuis « déployé » est un retrait).
+export function libelleTransition(de, vers) {
+  if (de === 'deploye' && vers === 'valide') return t('Retirer (repasser en « Validé »)')
+  if (de === 'propose' && vers === 'a_examiner') return t('Renvoyer pour reprise')
+  return { propose: t('Proposer'), valide: t('Valider'), deploye: t('Déclarer déployé'), verifie: t('Déclarer vérifié'), abandonne: t('Abandonner') }[vers] || vers
+}
+
+// Dialogue d'une transition : champs demandés par le serveur (motif d'un renvoi, d'un retrait ou d'un abandon ;
+// version du jeu de règles au déploiement). Rend true si le statut a changé.
+export async function demanderTransition(ask, api, r, vers) {
+  const retrait = r.statut === 'deploye' && vers === 'valide'
+  const fields = []
+  if (vers === 'a_examiner' || vers === 'abandonne' || retrait) {
+    fields.push({ name: 'motif', type: 'textarea', label: t('Motif'), minLength: 10, maxLength: 2000 })
+  }
+  if (vers === 'deploye' && r.application === 'wazuh_manuel') {
+    fields.push({ name: 'version_regles', label: t('Version du jeu de règles déployée chez le client'), minLength: 1, maxLength: 120,
+      hint: t('Reportée sur chaque nouveau ticket du client (PDIS IV.2.1.w).') })
+  }
+  const out = await ask({
+    title: t('{a} le réglage {ref} ?', { a: libelleTransition(r.statut, vers), ref: r.ref }),
+    body: <p>{vers === 'deploye' ? t("Déclarez le déploiement une fois le réglage en service dans Wazuh : Keryx n'écrit rien dans Wazuh.")
+      : vers === 'valide' && !retrait ? t('La validation est faite par un manager autre que celui qui a proposé le réglage.')
+        : t('Le changement est inscrit à l\'historique du réglage et au journal d\'audit.')}</p>,
+    fields, confirm: libelleTransition(r.statut, vers), danger: vers === 'abandonne' || retrait,
+    action: (values) => api(`/reglages/${encodeURIComponent(r.ref)}/statut`, { method: 'POST', json: { statut: vers, ...values } }),
+  })
+  return out ? out.result : null
+}

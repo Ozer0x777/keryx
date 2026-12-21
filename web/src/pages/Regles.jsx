@@ -13,6 +13,16 @@ const FENETRES = [7, 30, 90, 180, 365]
 const TRIS = [['fp', 'Taux de faux positifs'], ['alertes', 'Alertes'], ['tickets', 'Tickets'], ['derniere', 'Dernière alerte'], ['regle', 'Client et règle']]
 const PAR_PAGE = 100
 
+// Onglets communs au catalogue et au Kanban des réglages.
+export function ReglesOnglets({ actif }) {
+  return (
+    <div className="segmented" role="group" aria-label={tr('Vue des règles')}>
+      <Link to="/regles" className={actif === 'catalogue' ? 'on' : undefined} aria-current={actif === 'catalogue' ? 'page' : undefined}>{tr('Catalogue')}</Link>
+      <Link to="/regles/reglages" className={actif === 'reglages' ? 'on' : undefined} aria-current={actif === 'reglages' ? 'page' : undefined}>{tr('Réglages')}</Link>
+    </div>
+  )
+}
+
 const pct = (v) => (v == null ? '—' : `${v.toLocaleString()} %`)
 
 export default function Regles() {
@@ -48,8 +58,11 @@ export default function Regles() {
   return (
     <div className="page">
       <header className="page-head">
-        <h1>{tr('Règles de détection')}</h1>
-        <p className="muted">{tr('Règles Wazuh vues chez vos clients, avec leur bruit sur les {n} derniers jours. Le taux de faux positifs se calcule sur les tickets qualifiés.', { n: fenetre })}</p>
+        <div>
+          <h1>{tr('Règles de détection')}</h1>
+          <p className="muted">{tr('Règles Wazuh vues chez vos clients, avec leur bruit sur les {n} derniers jours. Le taux de faux positifs se calcule sur les tickets qualifiés.', { n: fenetre })}</p>
+        </div>
+        <ReglesOnglets actif="catalogue" />
       </header>
       <form className="row wrap gap filters" role="search" onSubmit={(e) => { e.preventDefault(); setParam({ q: qDraft.trim() }) }}>
         {me.clients.length > 1 && <label className="filter">{tr('Client')}<select value={client} onChange={(e) => setParam({ client: e.target.value, regle: '' })}>
@@ -134,6 +147,7 @@ function RegleDetail({ id, fenetre, onClose }) {
         <button type="button" className="link" onClick={onClose}>{tr('Fermer')}</button>
       </div>
       <h2>{d.description || d.rule_id}</h2>
+      <p><Link className="btn-link" to={`/regles/reglages/nouveau?client=${encodeURIComponent(d.client)}&regle=${encodeURIComponent(d.rule_id)}`}>{tr('Proposer un réglage')}</Link></p>
       <p className="mono small muted">{(d.groupes || []).join(', ') || '—'}</p>
       <dl className="kv">
         <dt>{tr('Niveau Wazuh')}</dt><dd>{d.niveau ?? '—'}</dd>

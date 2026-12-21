@@ -61,6 +61,18 @@ la place des alertes.
 - Un manager 5 ne produit que le nouveau format. Keryx verra les deux formats tant qu'un client reste en 4.x.
 - Les anciens index restent en consultation : un ticket ancien doit continuer à lire l'ancien indexeur.
 
+## Support de Wazuh 4 et 5 en même temps (décision du mainteneur, 21/12/2026)
+
+Keryx gère les deux versions à la fois, avec une détection automatique :
+
+- **Ingestion : le format de l'alerte fait foi.** Une alerte 4.x porte `rule.id` et un niveau numérique, un finding
+  5.x porte `wazuh.rule.id` (UUID) et un niveau en mots. Chaque alerte est lue par le bon lecteur, sans réglage, y
+  compris pendant la bascule d'un client.
+- **Le reste : la version du manager.** Indexeur, parc et générateur de règles ne reçoivent pas d'alerte : ils suivent
+  la version lue par le relevé du parc (`GET /`, déjà enregistrée par client dans `Tenant.wazuh_manager_version`).
+- **Garde-fous** : sans API du manager branchée, Keryx prend la version des dernières alertes reçues ; un choix manuel
+  « Wazuh 4 / Wazuh 5 » dans la Politique du client prime sur la détection, pour les cas ambigus.
+
 ## Plan proposé
 
 1. **Petites corrections, faisables tout de suite** (S) : `node_name` demandé seulement en 4.x ; identifiants de

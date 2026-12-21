@@ -58,6 +58,9 @@ from .models import (
     Portail,
     PortailMesure,
     RawAlert,
+    Reglage,
+    ReglageEvent,
+    ReglagePreuve,
     RegleClient,
     SyncVersion,
     Template,
@@ -246,6 +249,10 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
         ("notifications", Notification, Notification.tenant_id == tenant.id),
         ("boites_de_reception", InboxItem, InboxItem.ticket_ref.in_(refs)),
         ("horodatages", Timestamp, Timestamp.tenant_id == tenant.id),
+        # Réglages des règles (ADR-0040) : internes, jamais exportés ; avant les tickets qu'ils citent en preuve.
+        ("reglages_preuves", ReglagePreuve, ReglagePreuve.reglage_id.in_(select(Reglage.id).where(Reglage.tenant_id == tenant.id))),
+        ("reglages_historique", ReglageEvent, ReglageEvent.reglage_id.in_(select(Reglage.id).where(Reglage.tenant_id == tenant.id))),
+        ("reglages", Reglage, Reglage.tenant_id == tenant.id),
         ("tickets", Ticket, Ticket.tenant_id == tenant.id),
         ("regles", RegleClient, RegleClient.tenant_id == tenant.id),     # catalogue interne (ADR-0040), jamais exporté
         ("parc_evenements", WazuhAgentEvent, WazuhAgentEvent.tenant_id == tenant.id),

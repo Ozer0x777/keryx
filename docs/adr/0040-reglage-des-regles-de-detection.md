@@ -1,6 +1,7 @@
 # ADR-0040 : Catalogue et réglage des règles de détection Wazuh
 
-- **Statut** : lot 1 (catalogue et indicateurs) implémenté sur la branche `feature/regles-wazuh` (21/12/2026). Lots
+- **Statut** : lots 1 (catalogue et indicateurs), 2 (composant Kanban commun) et 3 (réglages : API, Kanban, fiche)
+  implémentés sur la branche `feature/regles-wazuh` (21/12/2026). Lots
   suivants acceptés par le mainteneur le 21/12/2026, à implémenter. Deux points restent à trancher (voir la fin).
 - **Contexte** : les mêmes faux positifs reviennent d'une semaine à l'autre et rien dans Keryx ne montre quelle règle
   les produit. Keryx ne tient ni la liste des règles de détection par client ni le bulletin d'état des règles que
@@ -54,7 +55,16 @@
      agents nommés du parc du client. Plage d'identifiants 110000 à 119999 réservée à Keryx, allouée par manager.
   6. **Interface** : entrée « Règles » du menu de l'équipe, après « Parc Wazuh ». Le Kanban des réglages réutilisera
      un composant de tableau commun sorti de la page Kanban des tickets.
-- **Lots** : 1. catalogue et indicateurs (fait) ; 2. composant Kanban commun ; 3. réglages (API, Kanban, fiche) ;
+- **Lot 3, tel qu'implémenté** : tables `reglages` (référence `CLIENT-Rn` par client), `reglage_preuves` (tickets du même
+  client et de la même règle) et `reglage_events` (historique). Transitions : à examiner vers proposé (motif d'au
+  moins 20 caractères et conditions complètes) ou abandonné ; proposé vers validé (manager autre que celui qui a
+  proposé), à examiner (renvoi, motif) ou abandonné ; validé vers déployé (version du jeu de règles déclarée, reportée
+  sur le client) ou abandonné ; déployé vers vérifié (manager) ou validé (retrait, manager, motif). Un analyste
+  n'abandonne que son réglage encore à examiner. Seul un réglage à examiner se modifie. Niveaux visés exprimés dans
+  l'échelle de Wazuh 5 (`informational` à `critical`). Conditions typées : noms d'agents, adresses ou réseaux IP,
+  champs `nom=valeur` sans caractère de contrôle. Chaque action est inscrite à l'historique et au journal d'audit
+  (`reglage.*`, détails masqués à l'Admin). Application limitée à « Wazuh, à la main » jusqu'aux lots 6 et 8.
+- **Lots** : 1. catalogue et indicateurs (fait) ; 2. composant Kanban commun (fait) ; 3. réglages : API, Kanban, fiche (fait) ;
   4. entrée automatique et seuils ; 5. générateur XML 4.x et export du fichier du client ; 6. exception appliquée par
   Keryx ; 7. vérification avant et après, bulletin d'état des règles et registre exportable ; 8. envoi par Keryx à
   Wazuh (managers dédiés, Wazuh 4.x).
@@ -82,4 +92,5 @@
   `location` à passer à `PUT /logtest`, l'effet d'une règle fille de niveau 0 sur les corrélations de la règle mère.
 - **Wazuh 5** : prochaine grosse mise à jour du SOC (décision du mainteneur, 21/12/2026). Les lots 5 et 8 seront revus
   pour viser Wazuh 5 d'après l'étude d'impact (`docs/memo-wazuh5.md`) ; les lots 2 à 4, 6 et 7 ne dépendent pas de la version.
-- **Tests** : `tests/test_regles.py`, `tests/test_migrations.py` (remplissage du catalogue), `e2e/scenarios/99-regles.mjs`.
+- **Tests** : `tests/test_regles.py`, `tests/test_reglages.py`, `tests/test_migrations.py` (remplissage du catalogue),
+  `e2e/scenarios/99-regles.mjs` (catalogue, proposition par un analyste, validation et déploiement par le manager).

@@ -1,5 +1,5 @@
-"""catalogue des règles de détection par client (ADR-0040) : table regles_client remplie à partir des tickets
-existants, index des tickets par règle et par date
+"""catalogue et réglage des règles de détection par client (ADR-0040) : table regles_client remplie à partir des
+tickets existants, index des tickets par règle et par date ; réglages, leurs preuves et leur historique
 
 Revision ID: 0039
 Revises: 0038
@@ -68,8 +68,77 @@ def upgrade() -> None:
         bind.execute(regles.insert(), lignes[i:i + 500])
     log.info("0039 : %d règles inscrites au catalogue à partir des tickets existants", len(lignes))
 
+    op.create_table(
+        'reglages',
+        sa.Column('id', sa.String(length=36), nullable=False),
+        sa.Column('tenant_id', sa.String(length=36), nullable=False),
+        sa.Column('seq', sa.Integer(), nullable=False),
+        sa.Column('ref', sa.String(length=40), nullable=False),
+        sa.Column('rule_id', sa.String(length=64), nullable=True),
+        sa.Column('type', sa.String(length=16), nullable=False),
+        sa.Column('application', sa.String(length=16), nullable=False),
+        sa.Column('origine', sa.String(length=16), nullable=False),
+        sa.Column('statut', sa.String(length=16), nullable=False),
+        sa.Column('motif', sa.Text(), nullable=False),
+        sa.Column('definition', sa.JSON(), nullable=False),
+        sa.Column('demande_client_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('version_regles', sa.String(length=120), nullable=True),
+        sa.Column('cree_par', sa.String(length=64), nullable=False),
+        sa.Column('propose_par', sa.String(length=64), nullable=True),
+        sa.Column('propose_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('valide_par', sa.String(length=64), nullable=True),
+        sa.Column('valide_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('deploye_par', sa.String(length=64), nullable=True),
+        sa.Column('deploye_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('verifie_par', sa.String(length=64), nullable=True),
+        sa.Column('verifie_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('clos_par', sa.String(length=64), nullable=True),
+        sa.Column('clos_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(['tenant_id'], ['tenants.id']),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('ref'),
+        sa.UniqueConstraint('tenant_id', 'seq', name='uq_reglage_seq'),
+    )
+    with op.batch_alter_table('reglages', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_reglages_tenant_id'), ['tenant_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_reglages_statut'), ['statut'], unique=False)
+        batch_op.create_index('ix_reglage_regle', ['tenant_id', 'rule_id', 'statut'], unique=False)
+    op.create_table(
+        'reglage_preuves',
+        sa.Column('id', sa.String(length=36), nullable=False),
+        sa.Column('reglage_id', sa.String(length=36), nullable=False),
+        sa.Column('ticket_id', sa.String(length=36), nullable=False),
+        sa.Column('ajoute_par', sa.String(length=64), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(['reglage_id'], ['reglages.id'], ondelete='CASCADE'),
+        sa.ForeignKeyConstraint(['ticket_id'], ['tickets.id']),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('reglage_id', 'ticket_id', name='uq_reglage_preuve'),
+    )
+    with op.batch_alter_table('reglage_preuves', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_reglage_preuves_reglage_id'), ['reglage_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_reglage_preuves_ticket_id'), ['ticket_id'], unique=False)
+    op.create_table(
+        'reglage_events',
+        sa.Column('id', sa.String(length=36), nullable=False),
+        sa.Column('reglage_id', sa.String(length=36), nullable=False),
+        sa.Column('actor', sa.String(length=64), nullable=False),
+        sa.Column('action', sa.String(length=40), nullable=False),
+        sa.Column('details', sa.JSON(), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+        sa.ForeignKeyConstraint(['reglage_id'], ['reglages.id'], ondelete='CASCADE'),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    with op.batch_alter_table('reglage_events', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_reglage_events_reglage_id'), ['reglage_id'], unique=False)
+
 
 def downgrade() -> None:
+    op.drop_table('reglage_events')
+    op.drop_table('reglage_preuves')
+    op.drop_table('reglages')
     with op.batch_alter_table('tickets', schema=None) as batch_op:
         batch_op.drop_index('ix_ticket_regle_periode')
     with op.batch_alter_table('regles_client', schema=None) as batch_op:

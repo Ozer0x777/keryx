@@ -165,7 +165,7 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--surface);
 .chip { display: inline-block; padding: 1px 7px; border-radius: 4px; background: var(--accent-bg); color: var(--accent-dark); font-size: 12px; text-decoration: none; }
 
 /* Kanban */
-.kanban { display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 12px; overflow-x: auto; align-items: start; }
+.kanban { display: grid; grid-template-columns: repeat(var(--kanban-cols, 5), minmax(220px, 1fr)); gap: 12px; overflow-x: auto; align-items: start; }
 .column { background: var(--surface-sunken); border-radius: var(--radius); padding: 10px; min-height: 200px; }
 .column.droppable { outline: 2px dashed var(--accent); }
 .column-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 8px; }
@@ -173,7 +173,7 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--surface);
 .kcard { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 8px; cursor: grab; }
 .kcard-title { font-weight: 600; margin: 4px 0 8px; display: block; color: var(--text); text-decoration: none; }
 .kcard .move { margin-top: 8px; width: 100%; min-height: 36px; font-size: 13px; }
-.kcard-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.kcard-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; font-size: 12px; color: var(--muted); }
 .kcard-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
 .kcard-meta span:last-child { text-align: right; }
 .kcard-tags { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; }
@@ -239,6 +239,16 @@ label.check input { flex: none; }
 .regle-detail ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
 table.grid tr.selected td { background: var(--surface-3); }
 .grid td .pill + .pill { margin-left: 4px; }
+/* Réglages des règles (ADR-0040) : formulaire sur deux colonnes, fiche en trois blocs. */
+.reglage-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
+.reglage-form label { display: flex; flex-direction: column; gap: 4px; }
+.reglage-form label.check { flex-direction: row; align-items: center; min-height: 44px; }
+.reglage-form .wide { grid-column: 1 / -1; }
+.reglage-form fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; display: grid; gap: 8px; }
+.reglage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; margin-top: 12px; }
+.pre-wrap { white-space: pre-wrap; }
+.etat-reglage { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 10px; }
+.etat-reglage .dot { width: 8px; height: 8px; border-radius: 50%; }
 .pill .dot { width: 7px; height: 7px; margin-right: 6px; background: currentColor; vertical-align: 1px; }
 .grid tr.selected td { background: var(--accent-bg); }
 .danger-text { color: var(--danger); }
@@ -465,10 +475,10 @@ form.row { align-items: flex-end; }
 .filters input[type=search] { min-width: 260px; width: 100%; }
 select.narrow-select { max-width: 260px; }
 /* Kanban : titre aligné à gauche entre le point et le compteur ; cinq colonnes visibles sans rognage */
-.kanban { grid-template-columns: repeat(5, minmax(190px, 1fr)); max-width: 100%; }
+.kanban { grid-template-columns: repeat(var(--kanban-cols, 5), minmax(170px, 1fr)); max-width: 100%; }
 /* Téléphone : une colonne à la fois, qu'on fait glisser dans le tableau (la page, elle, ne défile pas de côté). */
 @media (max-width: 800px) {
-  .kanban { grid-template-columns: repeat(5, 85%); scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+  .kanban { grid-template-columns: repeat(var(--kanban-cols, 5), 85%); scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
   .kanban .column { scroll-snap-align: start; }
 }
 .column-head { justify-content: flex-start; gap: 8px; }

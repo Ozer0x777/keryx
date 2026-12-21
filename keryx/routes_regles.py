@@ -6,18 +6,56 @@ inexistant. L'Admin et le Client n'y ont pas accès. Keryx n'agit pas sur Wazuh 
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Literal
 
 from fastapi import Depends, HTTPException, Path, Query
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import regles
-from .ids import rfc3339, utcnow
-from .models import RegleClient, Ticket, User
+from . import audit, regles, reglages
+from .db import verrouiller_ligne
+from .ids import as_utc, rfc3339, utcnow
+from .models import Reglage, ReglageEvent, ReglagePreuve, RegleClient, Tenant, Ticket, User
 
 REGLE = r"^[A-Za-z0-9_.-]{1,32}$"     # même forme que la criticité imposée par règle (routes_politique.py)
 MAX_TICKETS_DETAIL = 50
+REF_TICKET = r"^[A-Z0-9]{1,16}-[0-9]{1,9}$"
+
+
+class ReglageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client: str = Field(max_length=16)
+    rule_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+    type: Literal["exception", "niveau", "desactivation", "nouvelle_regle"]
+    application: Literal["wazuh_manuel"] = "wazuh_manuel"
+    origine: Literal["faux_positifs", "demande_client", "veille", "seuil", "autre"]
+    motif: str = Field(default="", max_length=5000)
+    definition: reglages.Definition = Field(default_factory=reglages.Definition)
+    tickets: list[str] = Field(default_factory=list, max_length=100)
+    demande_client_at: datetime | None = None
+
+
+class ReglagePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["exception", "niveau", "desactivation", "nouvelle_regle"] | None = None
+    origine: Literal["faux_positifs", "demande_client", "veille", "seuil", "autre"] | None = None
+    motif: str | None = Field(default=None, max_length=5000)
+    definition: reglages.Definition | None = None
+    demande_client_at: datetime | None = None
+
+
+class StatutIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    statut: Literal["a_examiner", "propose", "valide", "deploye", "verifie", "abandonne"]
+    motif: str | None = Field(default=None, max_length=2000)
+    version_regles: str | None = Field(default=None, max_length=120)
+
+
+class PreuvesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tickets: list[str] = Field(min_length=1, max_length=100)
 
 
 def register(app, ctx) -> None:
@@ -79,3 +117,226 @@ def register(app, ctx) -> None:
                 "tickets_recents": [{"ref": t.ref, "titre": t.title, "statut": t.status, "verdict": t.verdict,
                                      "criticite": t.gravite or t.criticite_initiale, "agent": t.agent_name,
                                      "cree_le": rfc3339(t.created_at)} for t in recents]}
+
+    # ------------------------------------------------------------------ réglages (ADR-0040, lot 3)
+    commit = ctx.commit
+
+    def charger(user: User, ref: str, db: DbSession, verrou: bool = False) -> tuple[Reglage, Tenant]:
+        """Réglage d'un client de l'équipe ; un réglage d'un autre client répond comme un réglage inexistant."""
+        siens = {t.id: t for t in user.tenants}
+        r = db.scalars(select(Reglage).where(Reglage.ref == ref.upper())).first()
+        if r is None or r.tenant_id not in siens:
+            raise HTTPException(404, "Réglage inconnu.")
+        if verrou:
+            r = verrouiller_ligne(db, Reglage, r.id)
+        return r, siens[r.tenant_id]
+
+    def preuves_valides(db: DbSession, tenant: Tenant, rule_id: str | None, refs: list[str]) -> list[Ticket]:
+        refs = sorted({x.strip().upper() for x in refs})
+        tickets = db.scalars(select(Ticket).where(Ticket.ref.in_(refs), Ticket.tenant_id == tenant.id)).all() if refs else []
+        trouves = {t.ref: t for t in tickets}
+        manquants = [x for x in refs if x not in trouves]
+        if manquants:
+            raise HTTPException(422, f"Tickets inconnus pour ce client : {', '.join(manquants[:10])}.")
+        autres = [t.ref for t in tickets if rule_id and t.rule_id != rule_id]
+        if autres:
+            raise HTTPException(422, f"Ces tickets ne viennent pas de la règle {rule_id} : {', '.join(autres[:10])}.")
+        return tickets
+
+    def evenement(db: DbSession, r: Reglage, actor: str, action: str, details: dict) -> None:
+        db.add(ReglageEvent(reglage_id=r.id, actor=actor, action=action, details=details))
+        audit.record(db, actor, f"reglage.{action}", "reglage", r.ref, r.tenant_id, details)
+
+    def resume(r: Reglage, tenant: Tenant, description: str | None, nb_preuves: int) -> dict:
+        return {"ref": r.ref, "client": tenant.key, "rule_id": r.rule_id, "regle_description": description,
+                "type": r.type, "application": r.application, "origine": r.origine, "statut": r.statut,
+                "motif": r.motif, "cree_par": r.cree_par, "propose_par": r.propose_par, "valide_par": r.valide_par,
+                "deploye_at": rfc3339(r.deploye_at) if r.deploye_at else None, "preuves": nb_preuves,
+                "created_at": rfc3339(r.created_at), "updated_at": rfc3339(r.updated_at)}
+
+    def descriptions(db: DbSession, items: list[Reglage]) -> dict:
+        cles = {(r.tenant_id, r.rule_id) for r in items if r.rule_id}
+        if not cles:
+            return {}
+        rows = db.scalars(select(RegleClient).where(RegleClient.tenant_id.in_({c[0] for c in cles}),
+                                                    RegleClient.rule_id.in_({c[1] for c in cles})))
+        return {(x.tenant_id, x.rule_id): x.description for x in rows}
+
+    def vue_complete(db: DbSession, r: Reglage, tenant: Tenant) -> dict:
+        preuves = db.execute(select(Ticket, ReglagePreuve).join(ReglagePreuve, ReglagePreuve.ticket_id == Ticket.id)
+                             .where(ReglagePreuve.reglage_id == r.id).order_by(Ticket.created_at.desc())).all()
+        events = db.scalars(select(ReglageEvent).where(ReglageEvent.reglage_id == r.id)
+                            .order_by(ReglageEvent.created_at, ReglageEvent.id)).all()
+        return {**resume(r, tenant, descriptions(db, [r]).get((r.tenant_id, r.rule_id)), len(preuves)),
+                "definition": r.definition or {}, "version_regles": r.version_regles,
+                "demande_client_at": rfc3339(r.demande_client_at) if r.demande_client_at else None,
+                "transitions": list(reglages.TRANSITIONS[r.statut]),
+                "dates": {k: rfc3339(getattr(r, f"{k}_at")) if getattr(r, f"{k}_at") else None
+                          for k in ("propose", "valide", "deploye", "verifie", "clos")},
+                "deploye_par": r.deploye_par, "verifie_par": r.verifie_par, "clos_par": r.clos_par,
+                "liste_preuves": [{"ref": t.ref, "titre": t.title, "statut": t.status, "verdict": t.verdict,
+                                   "agent": t.agent_name, "cree_le": rfc3339(t.created_at), "ajoute_par": p.ajoute_par}
+                                  for t, p in preuves],
+                "historique": [{"at": rfc3339(e.created_at), "par": e.actor, "action": e.action, "details": e.details}
+                               for e in events]}
+
+    @app.get("/api/v1/reglages")
+    def lister_reglages(client: str | None = Query(default=None, max_length=16),
+                        statut: str | None = Query(default=None, max_length=120),
+                        rule_id: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$"),
+                        limit: int = Query(default=50, ge=1, le=200), offset: int = Query(default=0, ge=0),
+                        user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Réglages des clients de l'équipe, les plus récemment modifiés d'abord (une requête par colonne du Kanban)."""
+        require_role(user, "analyst", "manager")
+        tenants = perimetre(user, client)
+        cond = [Reglage.tenant_id.in_(list(tenants))]
+        if statut:
+            voulus = [s for s in statut.split(",") if s]
+            if any(s not in reglages.STATUTS for s in voulus):
+                raise HTTPException(422, f"Statut attendu parmi : {', '.join(reglages.STATUTS)}.")
+            cond.append(Reglage.statut.in_(voulus))
+        if rule_id:
+            cond.append(Reglage.rule_id == rule_id)
+        total = db.scalar(select(func.count()).select_from(Reglage).where(*cond))
+        items = db.scalars(select(Reglage).where(*cond).order_by(Reglage.updated_at.desc(), Reglage.seq.desc())
+                           .limit(limit).offset(offset)).all()
+        nb = dict(db.execute(select(ReglagePreuve.reglage_id, func.count()).where(
+            ReglagePreuve.reglage_id.in_([r.id for r in items])).group_by(ReglagePreuve.reglage_id)).all()) if items else {}
+        desc = descriptions(db, items)
+        return {"total": total, "items": [resume(r, tenants[r.tenant_id], desc.get((r.tenant_id, r.rule_id)), nb.get(r.id, 0))
+                                          for r in items]}
+
+    @app.post("/api/v1/reglages", status_code=201)
+    def creer_reglage(body: ReglageIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Ouvre un réglage « à examiner » sur une règle connue du client (ou une nouvelle règle)."""
+        require_role(user, "analyst", "manager")
+        (tid, tenant), = perimetre(user, body.client).items()
+        if body.type != "nouvelle_regle":
+            if not body.rule_id:
+                raise HTTPException(422, "Indiquer la règle à régler.")
+            if db.scalars(select(RegleClient.id).where(RegleClient.tenant_id == tid,
+                                                       RegleClient.rule_id == body.rule_id)).first() is None:
+                raise HTTPException(422, "Règle inconnue pour ce client : elle doit avoir déjà produit une alerte.")
+        tickets = preuves_valides(db, tenant, body.rule_id, body.tickets)
+        # Numéro du réglage sous le verrou du client (même verrou que l'ingestion).
+        db.execute(select(Tenant.id).where(Tenant.id == tid).with_for_update(key_share=True))
+        seq = (db.scalar(select(func.max(Reglage.seq)).where(Reglage.tenant_id == tid)) or 0) + 1
+        now = utcnow()
+        demande = body.demande_client_at or (now if body.origine == "demande_client" else None)
+        r = Reglage(tenant_id=tid, seq=seq, ref=f"{tenant.key}-R{seq}", rule_id=body.rule_id, type=body.type,
+                    application=body.application, origine=body.origine, statut="a_examiner", motif=body.motif.strip(),
+                    definition=body.definition.model_dump(exclude_none=True), demande_client_at=demande,
+                    cree_par=user.username, created_at=now, updated_at=now)
+        db.add(r)
+        db.flush()
+        for t in tickets:
+            db.add(ReglagePreuve(reglage_id=r.id, ticket_id=t.id, ajoute_par=user.username))
+        evenement(db, r, user.username, "create", {"rule_id": r.rule_id, "type": r.type, "origine": r.origine,
+                                                   "preuves": [t.ref for t in tickets]})
+        commit(db)
+        return vue_complete(db, r, tenant)
+
+    @app.get("/api/v1/reglages/{ref}")
+    def lire_reglage(ref: str = Path(max_length=40), user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        require_role(user, "analyst", "manager")
+        r, tenant = charger(user, ref, db)
+        return vue_complete(db, r, tenant)
+
+    @app.patch("/api/v1/reglages/{ref}")
+    def modifier_reglage(body: ReglagePatch, ref: str = Path(max_length=40), user: User = Depends(current_user),
+                         db: DbSession = Depends(get_db)):
+        """Modifie un réglage encore « à examiner » (un réglage proposé est d'abord renvoyé par un manager)."""
+        require_role(user, "analyst", "manager")
+        r, tenant = charger(user, ref, db, verrou=True)
+        if r.statut != "a_examiner":
+            raise HTTPException(409, "Seul un réglage « à examiner » se modifie ; un réglage proposé doit d'abord être renvoyé.")
+        changes = {}
+        for champ in ("type", "origine", "motif", "demande_client_at"):
+            v = getattr(body, champ)
+            if v is not None:
+                v = v.strip() if isinstance(v, str) else v
+                if v != getattr(r, champ):
+                    setattr(r, champ, v)
+                    changes[champ] = v if champ != "demande_client_at" else rfc3339(as_utc(v))
+        if body.definition is not None:
+            d = body.definition.model_dump(exclude_none=True)
+            if d != (r.definition or {}):
+                r.definition = d
+                changes["definition"] = d
+        if changes:
+            r.updated_at = utcnow()
+            evenement(db, r, user.username, "update", changes)
+            commit(db)
+        return vue_complete(db, r, tenant)
+
+    @app.post("/api/v1/reglages/{ref}/statut")
+    def changer_statut(body: StatutIn, ref: str = Path(max_length=40), user: User = Depends(current_user),
+                       db: DbSession = Depends(get_db)):
+        require_role(user, "analyst", "manager")
+        r, tenant = charger(user, ref, db, verrou=True)
+        refus = reglages.controle_transition(r, body.statut, user, body.motif, body.version_regles)
+        if refus:
+            raise HTTPException(409, refus)
+        avant, now, qui = r.statut, utcnow(), user.username
+        details: dict = {"de": avant, "vers": body.statut}
+        if body.motif and body.motif.strip():
+            details["motif"] = body.motif.strip()
+        if body.statut == "propose":
+            r.propose_par, r.propose_at = qui, now
+        elif body.statut == "valide" and avant == "propose":
+            r.valide_par, r.valide_at = qui, now
+        elif body.statut == "valide":            # retrait d'un réglage déployé
+            r.deploye_par, r.deploye_at = None, None
+        elif body.statut == "a_examiner":        # renvoi : la proposition est à refaire
+            r.propose_par, r.propose_at = None, None
+        elif body.statut == "deploye":
+            r.deploye_par, r.deploye_at = qui, now
+            if r.application == "wazuh_manuel":
+                version = body.version_regles.strip()
+                r.version_regles = version
+                t = db.get(Tenant, tenant.id)
+                details["version_regles"] = {"avant": t.version_regles, "apres": version}
+                # La version déclarée devient celle du client : chaque nouveau ticket la porte (PDIS IV.2.1.w).
+                t.version_regles = version
+        elif body.statut == "verifie":
+            r.verifie_par, r.verifie_at = qui, now
+        elif body.statut == "abandonne":
+            r.clos_par, r.clos_at = qui, now
+        r.statut, r.updated_at = body.statut, now
+        evenement(db, r, qui, "statut", details)
+        commit(db)
+        return vue_complete(db, r, tenant)
+
+    @app.post("/api/v1/reglages/{ref}/preuves")
+    def ajouter_preuves(body: PreuvesIn, ref: str = Path(max_length=40), user: User = Depends(current_user),
+                        db: DbSession = Depends(get_db)):
+        require_role(user, "analyst", "manager")
+        r, tenant = charger(user, ref, db, verrou=True)
+        if r.statut in reglages.TERMINAUX:
+            raise HTTPException(409, "Réglage clos : les preuves ne changent plus.")
+        deja = set(db.scalars(select(ReglagePreuve.ticket_id).where(ReglagePreuve.reglage_id == r.id)))
+        nouveaux = [t for t in preuves_valides(db, tenant, r.rule_id, body.tickets) if t.id not in deja]
+        for t in nouveaux:
+            db.add(ReglagePreuve(reglage_id=r.id, ticket_id=t.id, ajoute_par=user.username))
+        if nouveaux:
+            r.updated_at = utcnow()
+            evenement(db, r, user.username, "preuve_ajout", {"tickets": [t.ref for t in nouveaux]})
+            commit(db)
+        return vue_complete(db, r, tenant)
+
+    @app.delete("/api/v1/reglages/{ref}/preuves/{ticket}")
+    def retirer_preuve(ref: str = Path(max_length=40), ticket: str = Path(pattern=REF_TICKET),
+                       user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        require_role(user, "analyst", "manager")
+        r, tenant = charger(user, ref, db, verrou=True)
+        if r.statut in reglages.TERMINAUX:
+            raise HTTPException(409, "Réglage clos : les preuves ne changent plus.")
+        p = db.execute(select(ReglagePreuve).join(Ticket, Ticket.id == ReglagePreuve.ticket_id).where(
+            ReglagePreuve.reglage_id == r.id, Ticket.ref == ticket)).scalars().first()
+        if p is None:
+            raise HTTPException(404, "Ce ticket n'est pas une preuve de ce réglage.")
+        db.delete(p)
+        r.updated_at = utcnow()
+        evenement(db, r, user.username, "preuve_retrait", {"ticket": ticket})
+        commit(db)
+        return vue_complete(db, r, tenant)

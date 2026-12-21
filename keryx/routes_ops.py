@@ -20,9 +20,10 @@ from .models import CRISIS_KINDS, AuditEntry, CrisisEntry, MitreMapping, MitreTe
 
 MAX_STIX_BYTES = 80 * 1024 * 1024
 # Actions dont les détails touchent au contenu d'un ticket : masqués à l'Admin. « antivirus. » porte le nom et
-# l'empreinte d'une pièce, « analyse_llm. » ce que l'analyse automatique a relevé, « portail.saisie » une saisie du client.
+# l'empreinte d'une pièce, « analyse_llm. » ce que l'analyse automatique a relevé, « portail.saisie » une saisie du client,
+# « reglage. » le motif d'un réglage de règle et les tickets cités en preuve (ADR-0040).
 CONTENT_ACTIONS = ("ticket.", "attachment.", "report.", "registry.", "template.", "antivirus.", "analyse_llm.",
-                   "portail.saisie")
+                   "portail.saisie", "reglage.")
 
 
 class CrisisToggleIn(BaseModel):

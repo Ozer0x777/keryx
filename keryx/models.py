@@ -580,6 +580,63 @@ class RegleClient(Base):
     alertes_total: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
+class Reglage(Base):
+    """Réglage d'une règle de détection chez un client (ADR-0040) : intention décrite indépendamment du format des
+    règles Wazuh, circuit à six états suivi sur un Kanban, validé par un manager autre que l'auteur. Historique des
+    créations, modifications et retraits de règles [PDIS IV.2.1.i, j, n ; IV.5.1.e, f]. Interne à l'équipe."""
+    __tablename__ = "reglages"
+    __table_args__ = (UniqueConstraint("tenant_id", "seq", name="uq_reglage_seq"),
+                      Index("ix_reglage_regle", "tenant_id", "rule_id", "statut"))
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    ref: Mapped[str] = mapped_column(String(40), unique=True)          # ACME-R12
+    rule_id: Mapped[str | None] = mapped_column(String(64), nullable=True)   # vide : nouvelle règle
+    type: Mapped[str] = mapped_column(String(16))           # exception | niveau | desactivation | nouvelle_regle
+    application: Mapped[str] = mapped_column(String(16))    # wazuh_manuel (lot 3) ; keryx, wazuh_api plus tard
+    origine: Mapped[str] = mapped_column(String(16))        # faux_positifs | demande_client | veille | seuil | autre
+    statut: Mapped[str] = mapped_column(String(16), default="a_examiner", index=True)
+    motif: Mapped[str] = mapped_column(Text, default="")
+    definition: Mapped[dict] = mapped_column(JSON, default=dict)   # conditions typées, voir keryx/reglages.py
+    demande_client_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # IV.5.1.f
+    version_regles: Mapped[str | None] = mapped_column(String(120), nullable=True)   # déclarée au déploiement
+    cree_par: Mapped[str] = mapped_column(String(64))
+    propose_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    propose_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    valide_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    valide_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deploye_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    deploye_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verifie_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    verifie_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    clos_par: Mapped[str | None] = mapped_column(String(64), nullable=True)      # abandon
+    clos_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ReglagePreuve(Base):
+    """Ticket du même client et de la même règle qui justifie un réglage (faux positif répété, par exemple)."""
+    __tablename__ = "reglage_preuves"
+    __table_args__ = (UniqueConstraint("reglage_id", "ticket_id", name="uq_reglage_preuve"),)
+    id: Mapped[str] = _id()
+    reglage_id: Mapped[str] = mapped_column(ForeignKey("reglages.id", ondelete="CASCADE"), index=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id"), index=True)
+    ajoute_par: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ReglageEvent(Base):
+    """Historique d'un réglage (création, modification, changement d'état, preuves), affiché sur sa fiche."""
+    __tablename__ = "reglage_events"
+    id: Mapped[str] = _id()
+    reglage_id: Mapped[str] = mapped_column(ForeignKey("reglages.id", ondelete="CASCADE"), index=True)
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(40))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class WazuhAgentEvent(Base):
     """Historique des changements d'état d'un agent, conservé sans limite (décision du mainteneur, 24/11/2026).
     Une ligne par changement constaté par Keryx, pas par relevé. [ADR-0030]"""

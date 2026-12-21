@@ -13,7 +13,7 @@ export default function Board({ columns, cardKey, cardLabel, renderCard, targets
   const [dragging, setDragging] = useState(null)
   const nom = (k) => columns.find((c) => c.key === k)?.label || k
   return (
-    <div className="kanban">
+    <div className="kanban" style={{ '--kanban-cols': columns.length }}>
       {columns.map((col) => (
         <section key={col.key} className={`column${dragging ? ' droppable' : ''}`} aria-label={col.label}
           onDragOver={(e) => e.preventDefault()}
