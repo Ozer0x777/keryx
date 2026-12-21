@@ -81,5 +81,5 @@
   lot 5, et consigner ici. À vérifier aussi : l'absence de condition sur le groupe d'agents, la forme du champ
   `location` à passer à `PUT /logtest`, l'effet d'une règle fille de niveau 0 sur les corrélations de la règle mère.
 - **Wazuh 5** : prochaine grosse mise à jour du SOC (décision du mainteneur, 21/12/2026). Les lots 5 et 8 seront revus
-  pour viser Wazuh 5 d'après l'étude d'impact en cours ; les lots 2 à 4, 6 et 7 ne dépendent pas de la version.
+  pour viser Wazuh 5 d'après l'étude d'impact (`docs/memo-wazuh5.md`) ; les lots 2 à 4, 6 et 7 ne dépendent pas de la version.
 - **Tests** : `tests/test_regles.py`, `tests/test_migrations.py` (remplissage du catalogue), `e2e/scenarios/99-regles.mjs`.
