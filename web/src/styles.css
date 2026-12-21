@@ -165,7 +165,7 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--surface);
 .chip { display: inline-block; padding: 1px 7px; border-radius: 4px; background: var(--accent-bg); color: var(--accent-dark); font-size: 12px; text-decoration: none; }
 
 /* Kanban */
-.kanban { display: grid; grid-template-columns: repeat(var(--kanban-cols, 5), minmax(220px, 1fr)); gap: 12px; overflow-x: auto; align-items: start; }
+.kanban { position: relative; display: grid; grid-template-columns: repeat(var(--kanban-cols, 5), minmax(220px, 1fr)); gap: 12px; overflow-x: auto; align-items: start; }
 .column { background: var(--surface-sunken); border-radius: var(--radius); padding: 10px; min-height: 200px; }
 .column.droppable { outline: 2px dashed var(--accent); }
 .column-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 8px; }
