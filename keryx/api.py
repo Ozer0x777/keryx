@@ -34,7 +34,7 @@ from starlette.background import BackgroundTask
 
 from . import attachments as att
 from . import astreinte, audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
-from . import analyse_llm, modes, projection, recherche, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, wazuh_context
+from . import analyse_llm, modes, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, wazuh_context
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
 from .config import Settings
@@ -250,7 +250,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Zone d'échange (ADR-0027) : les notifications partent de la console par la zone de notification (PDIS
         # IV.3.12), jamais du portail ; aucune lecture de Wazuh, aucun service externe, aucun SSO (comptes du client
         # dans l'annuaire du portail, IV.3.13.c) ; aucune tâche de fond hors synchronisation.
-        settings = dataclasses.replace(settings, smtp_host=None, astreinte_tick_s=0, wazuh_agents_poll_s=0,
+        settings = dataclasses.replace(settings, smtp_host=None, astreinte_tick_s=0, wazuh_agents_poll_s=0, reglages_seuil_s=0,
                                        virustotal_enabled=False, oidc_providers=None, oidc_enforce=False)
     box = security.SecretBox(settings.secret_key)
     audit.configure(settings.secret_key)
@@ -1151,7 +1151,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if sous_plancher:
             event(db, t, user, "tlp_sous_plancher", sous_plancher)
         commit(db)
-        return {"ref": t.ref, "verdict": t.verdict, "gravite": t.gravite, "rex_required": t.rex_required}
+        out = {"ref": t.ref, "verdict": t.verdict, "gravite": t.gravite, "rex_required": t.rex_required}
+        if "verdict" in sent:
+            # Seuil de faux positifs (ADR-0040, lot 4) : dans une seconde transaction, verrou du client d'abord (même
+            # ordre que l'ingestion). Un échec ici n'annule pas la qualification, déjà enregistrée.
+            try:
+                out["reglages_ouverts"] = [r.ref for r in reglages.examiner_seuil(db, t.tenant_id, [t.rule_id])]
+                commit(db)
+            except Exception:
+                db.rollback()
+                log.exception("Seuil de faux positifs après qualification de %s", out["ref"])
+        return out
 
     @app.post("/api/v1/tickets/{ref}/status")
     def change_status(ref: str, body: StatusIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
@@ -1656,6 +1666,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 except Exception:
                     log.exception("Astreinte : escalade et relance")
         threading.Thread(target=_astreinte_loop, name="astreinte", daemon=True).start()
+
+    # ---------------------------------------------------------------- seuil de faux positifs des règles (ADR-0040)
+    if settings.reglages_seuil_s > 0:
+        def _seuil_loop() -> None:  # pragma: no cover - tâche de fond
+            while True:
+                time.sleep(settings.reglages_seuil_s)
+                try:
+                    reglages.balayer(SessionLocal)
+                except Exception:
+                    log.exception("Seuil de faux positifs des règles")
+        threading.Thread(target=_seuil_loop, name="seuil-reglages", daemon=True).start()
 
     # ---------------------------------------------------------------- relevé du parc d'agents Wazuh (ADR-0030)
     if settings.wazuh_agents_poll_s > 0:

@@ -172,3 +172,87 @@ def test_preuves_et_destruction(app, db, world, alert, settings):
     assert (simu["reglages"], simu["reglages_preuves"]) == (1, 2) and simu["reglages_historique"] >= 3
     restitution.destroy_client(db, settings, acme, "admin", dry_run=False, sans_export=True)
     db.commit()
+
+
+# ---------------------------------------------------------------- lot 4 : seuil de faux positifs
+def _qualifier(c, ref, verdict):
+    r = c.post(f"/api/v1/tickets/{ref}/qualification", json={"verdict": verdict})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _seuil(c, client="ACME", **seuil):
+    return c.put(f"/api/v1/politique/{client}", json={"seuil_reglage": {"actif": True, "taux_fp": 50, "min_qualifies": 4,
+                                                                         "fenetre_j": 30, **seuil}})
+
+
+def test_seuil_ouvre_un_reglage_a_examiner(app, db, world, alert):
+    refs = _tickets(app, world, alert, n=6)
+    m, a = login(app, db, "manager"), login(app, db, "analyst_acme")
+    assert m.get("/api/v1/politique").json()["items"][0]["seuil_reglage"] == {
+        "actif": True, "taux_fp": 50, "min_qualifies": 10, "fenetre_j": 30}                 # valeurs par défaut
+    assert _seuil(m).json()["reglages_ouverts"] == []                                       # aucun ticket qualifié
+    for ref in refs[:3]:
+        assert _qualifier(a, ref, "faux_positif")["reglages_ouverts"] == []                 # 3 qualifiés < 4
+    r = _qualifier(a, refs[3], "vrai_positif_non_avere")                                    # 4 qualifiés, 75 %
+    assert r["reglages_ouverts"] == ["ACME-R1"]
+    g = a.get("/api/v1/reglages/ACME-R1").json()
+    assert (g["origine"], g["statut"], g["cree_par"], g["type"]) == ("seuil", "a_examiner", "keryx", "exception")
+    assert sorted(p["ref"] for p in g["liste_preuves"]) == sorted(refs[:3])                  # les faux positifs
+    assert "75 % de faux positifs (3 sur 4" in g["motif"]
+    assert g["historique"][0]["details"]["auto"] is True and g["historique"][0]["par"] == "keryx"
+    # Pas de second réglage tant que le premier est en cours.
+    assert _qualifier(a, refs[4], "faux_positif")["reglages_ouverts"] == []
+    # Les conditions restent à décrire par l'équipe avant de proposer.
+    assert _statut(a, "ACME-R1", "propose").status_code == 409
+    # Abandonné : pas rouvert pendant la fenêtre qui suit.
+    assert _statut(m, "ACME-R1", "abandonne", motif="Bruit accepté par le client.").status_code == 200
+    assert _qualifier(a, refs[5], "faux_positif")["reglages_ouverts"] == []
+    db.rollback()
+    actions = db.scalars(select(AuditEntry.actor).where(AuditEntry.object_id == "ACME-R1",
+                                                        AuditEntry.action == "reglage.create")).all()
+    assert actions == ["keryx"]
+
+
+def test_seuil_par_client_desactivable_et_cloisonne(app, db, world, alert):
+    refs = _tickets(app, world, alert, n=4)
+    deltas = _tickets(app, world, alert, client="DELTA", n=4)
+    m = login(app, db, "manager")
+    assert _seuil(m, actif=False).status_code == 200
+    assert _seuil(m, client="DELTA", taux_fp=101).status_code == 422
+    assert _seuil(m, client="DELTA", fenetre_j=0).status_code == 422
+    assert login(app, db, "analyst_acme").put("/api/v1/politique/ACME", json={"seuil_reglage": None}).status_code == 403
+    a, d = login(app, db, "analyst_acme"), login(app, db, "analyst_delta")
+    for ref in refs:
+        assert _qualifier(a, ref, "faux_positif")["reglages_ouverts"] == []                 # coupé chez ACME
+    for ref in deltas:
+        _qualifier(d, ref, "faux_positif")                                                  # DELTA : défaut, 10 au moins
+    assert d.get("/api/v1/reglages").json()["items"] == []
+    # Seuil abaissé chez DELTA : ses règles sont réexaminées aussitôt, ACME n'est pas touché.
+    r = _seuil(m, client="DELTA")
+    assert r.status_code == 200 and r.json()["reglages_ouverts"] == ["DELTA-R1"]
+    assert [x["ref"] for x in a.get("/api/v1/reglages").json()["items"]] == []
+    assert a.get("/api/v1/reglages/DELTA-R1").status_code == 404
+    # Réactivé chez ACME : le réexamen ouvre le réglage d'ACME.
+    assert _seuil(m).json()["reglages_ouverts"] == ["ACME-R1"]
+    db.rollback()
+    trace = db.scalars(select(AuditEntry).where(AuditEntry.action == "client.politique",
+                                                AuditEntry.object_id == "DELTA")).all()[-1]
+    assert trace.details["seuil_reglage"]["min_qualifies"] == 4
+
+
+def test_balayage_des_seuils(app, db, world, alert):
+    from sqlalchemy.orm import sessionmaker
+
+    from keryx import reglages
+    refs = _tickets(app, world, alert, n=4)
+    a = login(app, db, "analyst_acme")
+    for ref in refs:
+        _qualifier(a, ref, "faux_positif")
+    db.rollback()
+    acme = db.get(Tenant, world["tenants"]["ACME"].id)
+    acme.seuil_reglage = {"actif": True, "taux_fp": 50, "min_qualifies": 4, "fenetre_j": 30}
+    db.commit()
+    fabrique = sessionmaker(bind=db.get_bind())
+    assert reglages.balayer(fabrique) == 1
+    assert reglages.balayer(fabrique) == 0                                                   # pas de doublon

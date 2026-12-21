@@ -87,6 +87,8 @@ class Tenant(Base):
     # client, et version du jeu de règles de détection en service (reportée sur chaque ticket créé).
     niveau_classification_defaut: Mapped[str | None] = mapped_column(String(40), nullable=True)
     version_regles: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Seuil de faux positifs qui ouvre seul un réglage « à examiner » (ADR-0040, lot 4) ; vide : valeurs par défaut.
+    seuil_reglage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Stratégie de notification (PDIS IV.2.3.b, d) : criticité minimale par contact (adresse -> criticité ; absent :
     # toutes) réglée par l'Admin avec les contacts ; moyen secondaire (un canal déclaré par l'Admin, choisi par le
     # manager), utilisé quand le courriel échoue, et date de son dernier essai réussi (au moins tous les six mois).

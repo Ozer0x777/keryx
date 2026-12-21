@@ -133,9 +133,13 @@ def upgrade() -> None:
     )
     with op.batch_alter_table('reglage_events', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_reglage_events_reglage_id'), ['reglage_id'], unique=False)
+    with op.batch_alter_table('tenants', schema=None) as batch_op:
+        batch_op.add_column(sa.Column('seuil_reglage', sa.JSON(), nullable=True))
 
 
 def downgrade() -> None:
+    with op.batch_alter_table('tenants', schema=None) as batch_op:
+        batch_op.drop_column('seuil_reglage')
     op.drop_table('reglage_events')
     op.drop_table('reglage_preuves')
     op.drop_table('reglages')

@@ -1,5 +1,5 @@
-"""Réglage des règles de détection (ADR-0040, lot 3) : description du réglage indépendante du format des règles
-Wazuh, circuit à six états, contrôle des transitions.
+"""Réglage des règles de détection (ADR-0040, lots 3 et 4) : description du réglage indépendante du format des
+règles Wazuh, circuit à six états, contrôle des transitions, ouverture automatique au-delà d'un seuil de faux positifs.
 
 [PDIS IV.2.1.i, j, n : historique des règles créées, modifiées ou retirées et motif ; IV.5.1.e : origine de la
 demande ; IV.5.1.f : délai de mise à jour après une demande du client ; IV.3.8.g : cloisonnement] La validation est
@@ -9,10 +9,20 @@ ce stade : le déploiement est déclaré par l'équipe.
 from __future__ import annotations
 
 import ipaddress
+import logging
 import re
+from datetime import datetime, timedelta
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session as DbSession
+
+from . import audit, regles
+from .ids import as_utc, utcnow
+from .models import Reglage, ReglageEvent, ReglagePreuve, Tenant, Ticket
+
+log = logging.getLogger("keryx.reglages")
 
 TYPES = ("exception", "niveau", "desactivation", "nouvelle_regle")
 APPLICATIONS = ("wazuh_manuel",)          # « keryx » (lot 6) et « wazuh_api » (lot 8) viendront ensuite
@@ -126,3 +136,113 @@ def controle_transition(r, cible: str, user, motif: str | None, version: str | N
     elif cible == "verifie" and not manager:
         return "Seul un manager déclare un réglage vérifié."
     return None
+
+
+# ---------------------------------------------------------------- création et historique
+def evenement(db: DbSession, r: Reglage, actor: str, action: str, details: dict) -> None:
+    """Historique du réglage et journal d'audit (détails masqués à l'Admin : préfixe « reglage. »)."""
+    db.add(ReglageEvent(reglage_id=r.id, actor=actor, action=action, details=details))
+    audit.record(db, actor, f"reglage.{action}", "reglage", r.ref, r.tenant_id, details)
+
+
+def nouveau(db: DbSession, tenant: Tenant, *, rule_id: str | None, type: str, origine: str, motif: str,
+            definition: dict, cree_par: str, tickets: list[Ticket], application: str = "wazuh_manuel",
+            demande_client_at: datetime | None = None, details: dict | None = None) -> Reglage:
+    """Ouvre un réglage « à examiner ». Le numéro (`ACME-R3`) est pris sous le verrou du client, le même que celui de
+    l'ingestion : deux créations simultanées n'obtiennent pas le même numéro."""
+    db.execute(select(Tenant.id).where(Tenant.id == tenant.id).with_for_update(key_share=True))
+    seq = (db.scalar(select(func.max(Reglage.seq)).where(Reglage.tenant_id == tenant.id)) or 0) + 1
+    now = utcnow()
+    r = Reglage(tenant_id=tenant.id, seq=seq, ref=f"{tenant.key}-R{seq}", rule_id=rule_id, type=type,
+                application=application, origine=origine, statut="a_examiner", motif=motif, definition=definition,
+                demande_client_at=demande_client_at, cree_par=cree_par, created_at=now, updated_at=now)
+    db.add(r)
+    db.flush()
+    for t in tickets:
+        db.add(ReglagePreuve(reglage_id=r.id, ticket_id=t.id, ajoute_par=cree_par))
+    evenement(db, r, cree_par, "create", {"rule_id": rule_id, "type": type, "origine": origine,
+                                          "preuves": [t.ref for t in tickets], **(details or {})})
+    return r
+
+
+# ---------------------------------------------------------------- seuil de faux positifs (lot 4)
+# Choix du projet (ADR-0040) : 50 % de faux positifs sur au moins 10 tickets qualifiés en 30 jours, réglable par client.
+SEUIL_DEFAUT = {"actif": True, "taux_fp": 50, "min_qualifies": 10, "fenetre_j": 30}
+ACTEUR_AUTO = "keryx"
+PREUVES_AUTO_MAX = 50
+
+
+class SeuilIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    actif: bool = True
+    taux_fp: int = Field(default=50, ge=1, le=100)
+    min_qualifies: int = Field(default=10, ge=1, le=1000)
+    fenetre_j: int = Field(default=30, ge=1, le=366)
+
+
+def seuil(t: Tenant) -> dict:
+    return {**SEUIL_DEFAUT, **(t.seuil_reglage or {})}
+
+
+def examiner_seuil(db: DbSession, tenant_id: str, rule_ids: list[str] | None = None,
+                   now: datetime | None = None) -> list[Reglage]:
+    """Ouvre un réglage « à examiner » (origine « seuil », auteur Keryx) pour chaque règle du client dont le taux de
+    faux positifs atteint le seuil sur la fenêtre, avec au moins le nombre de tickets qualifiés demandé.
+
+    Pas de second réglage tant qu'un réglage est en cours sur la règle, ni pendant la fenêtre qui suit un réglage
+    vérifié ou abandonné (un abandon n'est pas rouvert dès la qualification suivante). Rien n'est appliqué : le réglage
+    suit le circuit habituel (conditions décrites par l'équipe, validation par un manager autre que l'auteur).
+
+    À appeler dans sa propre transaction : le verrou du client est pris d'abord, avant toute ligne de ticket, dans le
+    même ordre que l'ingestion."""
+    db.execute(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update(key_share=True))
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        return []
+    s = seuil(tenant)
+    if not s["actif"]:
+        return []
+    now = now or utcnow()
+    debut = now - timedelta(days=s["fenetre_j"])
+    une = rule_ids[0] if rule_ids and len(rule_ids) == 1 else None
+    ind = regles.indicateurs(db, {tenant.id: tenant}, debut, now + timedelta(seconds=1), rule_id=une)
+    crees = []
+    for (_, rid), x in sorted(ind.items()):
+        if rule_ids and rid not in rule_ids:
+            continue
+        if x["qualifies"] < s["min_qualifies"] or (x["taux_fp"] or 0) < s["taux_fp"]:
+            continue
+        existants = db.scalars(select(Reglage).where(Reglage.tenant_id == tenant.id, Reglage.rule_id == rid)).all()
+        if any(r.statut not in TERMINAUX for r in existants):
+            continue
+        if any(fin is not None and as_utc(fin) > debut for r in existants for fin in (r.verifie_at, r.clos_at)):
+            continue
+        preuves = db.scalars(select(Ticket).where(
+            Ticket.tenant_id == tenant.id, Ticket.rule_id == rid, Ticket.verdict == "faux_positif",
+            Ticket.created_at >= debut).order_by(Ticket.created_at.desc()).limit(PREUVES_AUTO_MAX)).all()
+        motif = (f"Seuil franchi : {x['taux_fp']:g} % de faux positifs ({x['faux_positifs']} sur {x['qualifies']} "
+                 f"tickets qualifiés) sur {s['fenetre_j']} jours, pour un seuil de {s['taux_fp']} % sur au moins "
+                 f"{s['min_qualifies']} tickets qualifiés. Réglage ouvert par Keryx : décrire les conditions et "
+                 "compléter le motif avant de le proposer.")
+        crees.append(nouveau(db, tenant, rule_id=rid, type="exception", origine="seuil", motif=motif, definition={},
+                             cree_par=ACTEUR_AUTO, tickets=list(preuves),
+                             details={"auto": True, "taux_fp": x["taux_fp"], "faux_positifs": x["faux_positifs"],
+                                      "qualifies": x["qualifies"], "averes_180j": x["averes_180j"], "seuil": s}))
+    return crees
+
+
+def balayer(session_factory) -> int:
+    """Tâche de fond : repasse tous les clients (un taux peut franchir le seuil quand d'anciens vrais positifs sortent
+    de la fenêtre). Un client par transaction ; une erreur sur l'un n'arrête pas les autres."""
+    with session_factory() as db:
+        ids = db.scalars(select(Tenant.id)).all()
+    n = 0
+    for tid in ids:
+        with session_factory() as db:
+            try:
+                n += len(examiner_seuil(db, tid))
+                db.commit()
+            except Exception:  # pragma: no cover - journalisé, le balayage continue
+                db.rollback()
+                log.exception("Seuil de faux positifs : client %s", tid)
+    return n

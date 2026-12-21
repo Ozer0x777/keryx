@@ -285,6 +285,7 @@ table.grid tr.selected td { background: var(--surface-3); }
 .section-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .alert-extra { margin-top: 14px; border-top: 1px solid var(--border); }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .gravity { padding: 8px 0 12px; }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
 .kv dt { color: var(--muted); font-size: 12px; font-weight: 600; }

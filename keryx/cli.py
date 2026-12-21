@@ -353,7 +353,8 @@ def _main(argv: list[str] | None = None) -> int:
         from .api import create_app
         from .models import Portail
         app = create_app(__import__("dataclasses").replace(settings, sync_interval_s=0, wazuh_agents_poll_s=0,
-                                                          astreinte_tick_s=0, notify_retry_interval_s=0))
+                                                          astreinte_tick_s=0, notify_retry_interval_s=0,
+                                                          reglages_seuil_s=0))
         code = 0
         for p in db.scalars(select(Portail).where(Portail.actif.is_(True))).all():
             r = synchro.synchroniser(app, app.state.SessionLocal, app.state.settings, app.state.box, p.id,

@@ -24,12 +24,14 @@ function Client({ c, canaux, onSaved, onDirty }) {
   const [essai, setEssai] = useState(c.notif_secours)
   const [essaiStatus, trackEssai, setEssaiStatus] = useActionStatus()
   const [bat, setBat] = useState({ active: c.battement.active, periode_min: c.battement.periode_min, delai_min: c.battement.delai_min })
+  const [seuil, setSeuil] = useState(c.seuil_reglage)
   const [status, track, setStatus] = useActionStatus()
   const changed = plancher !== (c.tlp_plancher || '') || rapport !== Boolean(c.acquittement_rapport)
     || niveau !== c.niveau_classification_defaut || versionRegles !== (c.version_regles || '')
     || secours !== (c.notif_secours.canal_id || '') || vt !== Boolean(c.virustotal_autorise)
     || JSON.stringify(ast) !== JSON.stringify(c.astreinte)
     || bat.active !== c.battement.active || bat.periode_min !== c.battement.periode_min || bat.delai_min !== c.battement.delai_min
+    || JSON.stringify(seuil) !== JSON.stringify(c.seuil_reglage)
   useEffect(() => { onDirty?.(changed) }, [changed, onDirty])
   const set = (patch) => setAst((a) => ({ ...a, ...patch }))
   const crit = (x, on) => set({ criticites: CRITICITES.filter((k) => (k === x ? on : ast.criticites.includes(k))) })
@@ -41,6 +43,7 @@ function Client({ c, canaux, onSaved, onDirty }) {
       astreinte_active: ast.active, astreinte_criticites: ast.criticites, astreinte_delais: ast.delais,
       astreinte_canal_id: ast.canal_id || null, escalade_canal_id: ast.escalade_canal_id || null,
       battement_active: bat.active, battement_periode_min: bat.periode_min, battement_delai_min: bat.delai_min,
+      seuil_reglage: seuil,
     }
     const r = await track(() => api(`/politique/${encodeURIComponent(c.key)}`, { method: 'PUT', json }))
     if (!r) return
@@ -48,9 +51,11 @@ function Client({ c, canaux, onSaved, onDirty }) {
     setAst(r.astreinte)
     setEssai(r.notif_secours)
     setBat({ active: r.battement.active, periode_min: r.battement.periode_min, delai_min: r.battement.delai_min })
-    setStatus({ ok: r.tickets_releves.length
-      ? tr('Enregistré : {n} ticket(s) ouvert(s) relevé(s) au plancher.', { n: r.tickets_releves.length })
-      : tr('Enregistré.') })
+    setSeuil(r.seuil_reglage)
+    const msgs = []
+    if (r.tickets_releves.length) msgs.push(tr('{n} ticket(s) ouvert(s) relevé(s) au plancher.', { n: r.tickets_releves.length }))
+    if (r.reglages_ouverts?.length) msgs.push(tr('{n} réglage(s) de règle ouvert(s) par le seuil : {refs}.', { n: r.reglages_ouverts.length, refs: r.reglages_ouverts.join(', ') }))
+    setStatus({ ok: msgs.length ? `${tr('Enregistré.')} ${msgs.join(' ')}` : tr('Enregistré.') })
   }
   const id = (x) => `${x}-${c.key}`
   return (
@@ -147,6 +152,19 @@ function Client({ c, canaux, onSaved, onDirty }) {
               : c.battement.dernier ? tr('Dernier battement : {d} ({s}).', { d: formatUtc(c.battement.dernier), s: c.battement.source || '?' }) : tr('Aucun battement reçu pour l’instant.')}
           </p>
         )}
+
+        <h3>{tr('Réglage des règles de détection')}</h3>
+        <label className="check"><input type="checkbox" checked={seuil.actif} onChange={(e) => setSeuil({ ...seuil, actif: e.target.checked })} />{' '}
+          {tr('Ouvrir seul un réglage « à examiner » quand une règle devient trop bruyante')}</label>
+        <div className="grid3">
+          <label>{tr('Taux de faux positifs (%)')}
+            <input type="number" min={1} max={100} value={seuil.taux_fp} disabled={!seuil.actif} aria-describedby={id('seuil')} onChange={(e) => setSeuil({ ...seuil, taux_fp: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} /></label>
+          <label>{tr('Tickets qualifiés, au moins')}
+            <input type="number" min={1} max={1000} value={seuil.min_qualifies} disabled={!seuil.actif} aria-describedby={id('seuil')} onChange={(e) => setSeuil({ ...seuil, min_qualifies: Math.min(1000, Math.max(1, Number(e.target.value) || 1)) })} /></label>
+          <label>{tr('Sur les derniers (jours)')}
+            <input type="number" min={1} max={366} value={seuil.fenetre_j} disabled={!seuil.actif} aria-describedby={id('seuil')} onChange={(e) => setSeuil({ ...seuil, fenetre_j: Math.min(366, Math.max(1, Number(e.target.value) || 1)) })} /></label>
+        </div>
+        <p className="field-hint" id={id('seuil')}>{tr("Taux calculé sur les tickets qualifiés de la règle. Le réglage ouvert reste à décrire et à faire valider par un manager : rien n'est appliqué d'office. Pas de second réglage tant qu'un autre est en cours sur la même règle, ni pendant la fenêtre qui suit un réglage clos. Choix du projet : 50 % sur au moins 10 tickets en 30 jours.")}</p>
 
         <h3>{tr('Accords du client')}</h3>
         <label className="check"><input type="checkbox" checked={vt} onChange={(e) => setVt(e.target.checked)} />{' '}

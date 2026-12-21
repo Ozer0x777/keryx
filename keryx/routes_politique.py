@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit
+from . import audit, reglages
 from .ids import rfc3339, utcnow
 from .astreinte import CRITICITES, DELAIS_DEFAUT
 from .models import NIVEAUX_CLASSIFICATION, TLP, OnCallChannel, Tenant, Ticket, TicketEvent, User, tlp_rang
@@ -48,6 +48,8 @@ class PolitiqueIn(BaseModel):
     battement_active: bool | None = None
     battement_periode_min: int | None = Field(default=None, ge=1, le=60)
     battement_delai_min: int | None = Field(default=None, ge=2, le=1440)
+    # Seuil de faux positifs qui ouvre seul un réglage de règle (ADR-0040, lot 4) ; null : valeurs par défaut.
+    seuil_reglage: reglages.SeuilIn | None = None
 
 
 ESSAI_SECOURS_JOURS = 182      # PDIS IV.2.3.b : moyen secondaire testé au minimum tous les six mois
@@ -81,7 +83,7 @@ def register(app, ctx) -> None:
                               "criticites": list(t.astreinte_criticites or ["Critique"]),
                               "delais": {**DELAIS_DEFAUT, **(t.astreinte_delais or {})},
                               "canal_id": t.astreinte_canal_id, "escalade_canal_id": t.escalade_canal_id},
-                "battement": battement_vue(t)}
+                "battement": battement_vue(t), "seuil_reglage": reglages.seuil(t)}
 
     @app.get("/api/v1/politique")
     def politiques(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
@@ -255,6 +257,14 @@ def register(app, ctx) -> None:
             if any(v not in CRITICITES for v in regles.values()):
                 raise HTTPException(422, f"Criticité attendue parmi : {', '.join(CRITICITES)}.")
             trace_astreinte["criticite_regles"] = tenant.criticite_regles = regles or None
+        seuil_change = False
+        if "seuil_reglage" in sent:
+            nouveau_seuil = body.seuil_reglage.model_dump() if body.seuil_reglage else None
+            if (nouveau_seuil or reglages.SEUIL_DEFAUT) != reglages.seuil(tenant):
+                seuil_change = True
+                trace_astreinte["seuil_reglage_avant"] = reglages.seuil(tenant)
+                tenant.seuil_reglage = nouveau_seuil
+                trace_astreinte["seuil_reglage"] = reglages.seuil(tenant)
         if body.virustotal_autorise is not None and body.virustotal_autorise != bool(tenant.virustotal_autorise):
             trace_astreinte["virustotal_autorise"] = tenant.virustotal_autorise = body.virustotal_autorise
         if "notif_secours_canal_id" in sent and body.notif_secours_canal_id != tenant.notif_secours_canal_id:
@@ -276,4 +286,9 @@ def register(app, ctx) -> None:
                       "acquittement_rapport_avant": rapport_avant,
                       "acquittement_rapport": bool(tenant.acquittement_rapport), **trace_astreinte})
         commit(db)
-        return {**vue(tenant), "tickets_releves": releves}
+        ouverts = []
+        if seuil_change:
+            # Nouveau seuil : les règles du client sont réexaminées aussitôt, dans une seconde transaction.
+            ouverts = [r.ref for r in reglages.examiner_seuil(db, tenant.id)]
+            commit(db)
+        return {**vue(tenant), "tickets_releves": releves, "reglages_ouverts": ouverts}

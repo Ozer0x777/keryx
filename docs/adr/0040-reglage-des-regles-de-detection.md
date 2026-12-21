@@ -1,7 +1,7 @@
 # ADR-0040 : Catalogue et réglage des règles de détection Wazuh
 
-- **Statut** : lots 1 (catalogue et indicateurs), 2 (composant Kanban commun) et 3 (réglages : API, Kanban, fiche)
-  implémentés sur la branche `feature/regles-wazuh` (21/12/2026). Lots
+- **Statut** : lots 1 (catalogue et indicateurs), 2 (composant Kanban commun), 3 (réglages : API, Kanban, fiche) et 4
+  (entrée automatique et seuils) implémentés sur la branche `feature/regles-wazuh` (21/12/2026). Lots
   suivants acceptés par le mainteneur le 21/12/2026, à implémenter. Deux points restent à trancher (voir la fin).
 - **Contexte** : les mêmes faux positifs reviennent d'une semaine à l'autre et rien dans Keryx ne montre quelle règle
   les produit. Keryx ne tient ni la liste des règles de détection par client ni le bulletin d'état des règles que
@@ -64,8 +64,18 @@
   l'échelle de Wazuh 5 (`informational` à `critical`). Conditions typées : noms d'agents, adresses ou réseaux IP,
   champs `nom=valeur` sans caractère de contrôle. Chaque action est inscrite à l'historique et au journal d'audit
   (`reglage.*`, détails masqués à l'Admin). Application limitée à « Wazuh, à la main » jusqu'aux lots 6 et 8.
+- **Lot 4, tel qu'implémenté** : seuil par client dans la Politique (`tenants.seuil_reglage` : actif, taux de faux
+  positifs de 1 à 100 %, tickets qualifiés de 1 à 1000, fenêtre de 1 à 366 jours ; vide : 50 %, 10, 30 jours, actif).
+  Quand une règle l'atteint, Keryx (auteur `keryx`) ouvre un réglage « à examiner », origine « seuil », type exception
+  sans condition, avec le constat chiffré en motif et les faux positifs de la fenêtre en preuve (50 au plus). Les
+  conditions restent à décrire par l'équipe : le réglage ne peut pas être proposé en l'état. Pas de second réglage tant
+  qu'un réglage est en cours sur la règle, ni pendant la fenêtre qui suit un réglage vérifié ou abandonné (un abandon
+  n'est pas rouvert à la qualification suivante). Réexamen : de la règle du ticket à chaque verdict, de toutes les règles
+  du client au changement de seuil, de tous les clients par une tâche de fond (`KERYX_REGLAGES_SEUIL_S`, une heure).
+  Le réexamen se fait dans une transaction à part, verrou du client pris d'abord comme à l'ingestion : un échec
+  n'annule pas la qualification déjà enregistrée.
 - **Lots** : 1. catalogue et indicateurs (fait) ; 2. composant Kanban commun (fait) ; 3. réglages : API, Kanban, fiche (fait) ;
-  4. entrée automatique et seuils ; 5. générateur XML 4.x et export du fichier du client ; 6. exception appliquée par
+  4. entrée automatique et seuils (fait) ; 5. générateur XML 4.x et export du fichier du client ; 6. exception appliquée par
   Keryx ; 7. vérification avant et après, bulletin d'état des règles et registre exportable ; 8. envoi par Keryx à
   Wazuh (managers dédiés, Wazuh 4.x).
 - **Exigences** (PDIS v2.0, lu le 21/12/2026) :

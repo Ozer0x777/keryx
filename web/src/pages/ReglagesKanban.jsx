@@ -76,7 +76,7 @@ export default function ReglagesKanban() {
             <Link to={`/regles/reglages/${encodeURIComponent(r.ref)}`} className="kcard-title">
               {r.rule_id ? `${r.rule_id} · ${r.regle_description || ''}` : tr('Nouvelle règle')}
             </Link>
-            <div className="kcard-meta"><span>{r.client}</span><span>{r.propose_par || r.cree_par}</span></div>
+            <div className="kcard-meta"><span>{r.client}</span><span>{(r.propose_par || r.cree_par) === 'keryx' ? 'Keryx' : (r.propose_par || r.cree_par)}</span></div>
             <div className="kcard-tags">
               <span className="pill">{ORIGINES[r.origine]}</span>
               {r.preuves > 0 && <span className="pill">{tr('{n} preuve(s)', { n: r.preuves })}</span>}

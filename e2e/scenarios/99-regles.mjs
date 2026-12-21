@@ -59,4 +59,33 @@ export default async ({ BASE, check, login, stack }) => {
   if (process.env.E2E_SHOTS) await m2.screenshot({ path: `${process.env.E2E_SHOTS}/reglage-fiche.png`, fullPage: true })
   check(m2.errors.length === 0, `aucune erreur JavaScript côté manager (${m2.errors.join(' ; ')})`)
   await m2.context().close()
+
+  // Seuil de faux positifs (lot 4) : abaissé dans la Politique, il ouvre seul un réglage « à examiner ».
+  const bruit = []
+  for (let i = 1; i <= 3; i++) {
+    const r = await send({ timestamp: new Date().toISOString().replace('Z', '+0000'), id: `e2e-seuil.${i}`,
+      rule: { id: '100778', level: 10, description: 'E2E : seuil de bruit', groups: ['e2e_regles'] },
+      agent: { id: `8${i}`, name: `e2e-seuil-${i}` } })
+    bruit.push(r.ticket)
+  }
+  for (const ref of bruit) sql(stack, "UPDATE tickets SET verdict = 'faux_positif', qualified_at = created_at WHERE ref = ?", ref)
+  const m3 = await login('manager')
+  await m3.goto(`${BASE}/politique`)
+  const acme = m3.locator('section[aria-label="Acme Industrie"]')
+  await acme.getByLabel('Tickets qualifiés, au moins').fill('3')
+  await acme.getByRole('button', { name: 'Enregistrer' }).click()
+  check(await eventually(async () => /réglage\(s\) de règle ouvert\(s\) par le seuil/.test(await acme.innerText())), 'seuil abaissé : réglage ouvert par Keryx annoncé')
+  await m3.goto(`${BASE}/regles/reglages?client=ACME`)
+  const aExaminer = m3.locator('section[aria-label="À examiner"]')
+  check(await eventually(async () => { const t = await aExaminer.innerText(); return /100778/.test(t) && /Keryx/.test(t) }), 'carte « à examiner » ouverte par Keryx sur la règle bruyante')
+  await aExaminer.getByRole('link', { name: /100778/ }).click()
+  check(await eventually(async () => /100 % de faux positifs \(3 sur 3/.test(await m3.locator('body').innerText())), 'motif chiffré et preuves reprises sur la fiche')
+  await m3.goto(`${BASE}/politique`)
+  if (process.env.E2E_SHOTS) await acme.getByLabel('Tickets qualifiés, au moins').screenshot({ path: `${process.env.E2E_SHOTS}/politique-seuil-champ.png` }).catch(() => {})
+  if (process.env.E2E_SHOTS) { await acme.locator('h3', { hasText: 'Réglage des règles de détection' }).scrollIntoViewIfNeeded(); await m3.screenshot({ path: `${process.env.E2E_SHOTS}/politique-seuil.png` }) }
+  await acme.getByLabel('Tickets qualifiés, au moins').fill('10')
+  await acme.getByRole('button', { name: 'Enregistrer' }).click()
+  check(await eventually(async () => /Enregistré/.test(await acme.innerText())), 'seuil remis à sa valeur par défaut')
+  check(m3.errors.length === 0, `aucune erreur JavaScript (seuil) (${m3.errors.join(' ; ')})`)
+  await m3.context().close()
 }

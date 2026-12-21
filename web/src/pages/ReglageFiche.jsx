@@ -78,7 +78,7 @@ export default function ReglageFiche() {
             <dl className="kv">
               <dt>{tr('Origine')}</dt><dd>{ORIGINES[r.origine]}{r.demande_client_at ? ` · ${tr('demande du {d}', { d: formatUtc(r.demande_client_at) })}` : ''}</dd>
               <dt>{tr('Application')}</dt><dd>{tr('Dans Wazuh, déployé à la main')}</dd>
-              <dt>{tr('Créé par')}</dt><dd>{r.cree_par} · {formatUtc(r.created_at)}</dd>
+              <dt>{tr('Créé par')}</dt><dd>{r.cree_par === 'keryx' ? tr('Keryx, seuil de faux positifs franchi') : r.cree_par} · {formatUtc(r.created_at)}</dd>
               {r.propose_par && <><dt>{tr('Proposé par')}</dt><dd>{r.propose_par} · {formatUtc(r.dates.propose)}</dd></>}
               {r.valide_par && <><dt>{tr('Validé par')}</dt><dd>{r.valide_par} · {formatUtc(r.dates.valide)}</dd></>}
               {r.dates.deploye && <><dt>{tr('Déployé')}</dt><dd>{r.deploye_par} · {formatUtc(r.dates.deploye)} · <span className="mono">{r.version_regles}</span></dd></>}
@@ -111,7 +111,7 @@ export default function ReglageFiche() {
             <h2>{tr('Historique')}</h2>
             <ol className="plain-list">
               {r.historique.map((h, i) => (
-                <li key={i}><span className="mono small muted">{formatUtc(h.at)}</span> {h.par} · {tr(ACTIONS[h.action] || h.action)}
+                <li key={i}><span className="mono small muted">{formatUtc(h.at)}</span> {h.par === 'keryx' ? 'Keryx' : h.par} · {tr(ACTIONS[h.action] || h.action)}
                   {h.details?.vers && <> : {STATUTS[h.details.de]?.label} → {STATUTS[h.details.vers]?.label}</>}
                   {h.details?.motif && <span className="muted small"> · « {h.details.motif} »</span>}</li>
               ))}

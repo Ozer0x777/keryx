@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, regles, reglages
+from . import regles, reglages
 from .db import verrouiller_ligne
 from .ids import as_utc, rfc3339, utcnow
 from .models import Reglage, ReglageEvent, ReglagePreuve, RegleClient, Tenant, Ticket, User
@@ -143,9 +143,7 @@ def register(app, ctx) -> None:
             raise HTTPException(422, f"Ces tickets ne viennent pas de la règle {rule_id} : {', '.join(autres[:10])}.")
         return tickets
 
-    def evenement(db: DbSession, r: Reglage, actor: str, action: str, details: dict) -> None:
-        db.add(ReglageEvent(reglage_id=r.id, actor=actor, action=action, details=details))
-        audit.record(db, actor, f"reglage.{action}", "reglage", r.ref, r.tenant_id, details)
+    evenement = reglages.evenement
 
     def resume(r: Reglage, tenant: Tenant, description: str | None, nb_preuves: int) -> dict:
         return {"ref": r.ref, "client": tenant.key, "rule_id": r.rule_id, "regle_description": description,
@@ -218,21 +216,11 @@ def register(app, ctx) -> None:
                                                        RegleClient.rule_id == body.rule_id)).first() is None:
                 raise HTTPException(422, "Règle inconnue pour ce client : elle doit avoir déjà produit une alerte.")
         tickets = preuves_valides(db, tenant, body.rule_id, body.tickets)
-        # Numéro du réglage sous le verrou du client (même verrou que l'ingestion).
-        db.execute(select(Tenant.id).where(Tenant.id == tid).with_for_update(key_share=True))
-        seq = (db.scalar(select(func.max(Reglage.seq)).where(Reglage.tenant_id == tid)) or 0) + 1
-        now = utcnow()
-        demande = body.demande_client_at or (now if body.origine == "demande_client" else None)
-        r = Reglage(tenant_id=tid, seq=seq, ref=f"{tenant.key}-R{seq}", rule_id=body.rule_id, type=body.type,
-                    application=body.application, origine=body.origine, statut="a_examiner", motif=body.motif.strip(),
-                    definition=body.definition.model_dump(exclude_none=True), demande_client_at=demande,
-                    cree_par=user.username, created_at=now, updated_at=now)
-        db.add(r)
-        db.flush()
-        for t in tickets:
-            db.add(ReglagePreuve(reglage_id=r.id, ticket_id=t.id, ajoute_par=user.username))
-        evenement(db, r, user.username, "create", {"rule_id": r.rule_id, "type": r.type, "origine": r.origine,
-                                                   "preuves": [t.ref for t in tickets]})
+        demande = body.demande_client_at or (utcnow() if body.origine == "demande_client" else None)
+        r = reglages.nouveau(db, tenant, rule_id=body.rule_id, type=body.type, origine=body.origine,
+                             motif=body.motif.strip(), definition=body.definition.model_dump(exclude_none=True),
+                             cree_par=user.username, tickets=tickets, application=body.application,
+                             demande_client_at=demande)
         commit(db)
         return vue_complete(db, r, tenant)
 

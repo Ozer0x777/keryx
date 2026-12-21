@@ -89,6 +89,9 @@ class Settings:
     # Astreinte (ADR-0032) : période de la tâche d'escalade et de relance (0 : coupée) ; autorité des webhooks internes
     # (fichier PEM qui remplace le magasin du système) ; boucle locale acceptée pour les essais seulement.
     astreinte_tick_s: int = field(default_factory=lambda: _int("KERYX_ASTREINTE_TICK_S", 60))
+    # Réglage des règles (ADR-0040, lot 4) : période du balayage des seuils de faux positifs (0 : coupé ; la
+    # qualification d'un ticket déclenche de toute façon l'examen de sa règle).
+    reglages_seuil_s: int = field(default_factory=lambda: _int("KERYX_REGLAGES_SEUIL_S", 3600))
     astreinte_ca_file: str | None = field(default_factory=lambda: os.environ.get("KERYX_ASTREINTE_CA_FILE") or None)
     astreinte_allow_loopback: bool = field(default_factory=lambda: _bool("KERYX_ASTREINTE_ALLOW_LOOPBACK", False))
     notify_max_attempts: int = 5
