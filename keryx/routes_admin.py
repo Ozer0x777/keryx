@@ -24,8 +24,8 @@ from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .ids import as_utc, rfc3339, utcnow
 from .mitre import valid_technique
-from .models import (ROLES, ApiKey, MitreMapping, Notification, Session, Tenant, Ticket, User, WazuhAgent,
-                     WebAuthnCredential)
+from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, MitreMapping, Notification, Session, Tenant, Ticket,
+                     User, WazuhAgent, WebAuthnCredential)
 
 SILENT_KEY_HOURS = 24
 
@@ -153,7 +153,22 @@ def register(app, ctx) -> None:
         return {"username": u.username, "display_name": u.display_name, "role": u.role, "email": u.email,
                 "active": u.active, "enrolled": u.enrolled, "sso": bool(u.oidc_sub), "clients": [t.key for t in u.tenants],
                 "last_login_at": rfc3339(u.last_login_at), "recovery_codes_left": len(u.recovery_codes or []),
-                "locked": bool(u.locked_until and as_utc(u.locked_until) > utcnow())}
+                "locked": bool(u.locked_until and as_utc(u.locked_until) > utcnow()),
+                "compte_de_service": compte_de_service(u)}
+
+    def compte_de_service(u: User) -> bool:
+        return u.role == ROLE_SERVICE_LLM or u.username.lower() == NOM_SERVICE_LLM
+
+    def refuser_compte_de_service(db: DbSession, acteur: User, u: User, operation: str) -> None:
+        """Le compte auteur des analyses automatiques (ADR-0039) n'a ni mot de passe, ni second facteur, ni session, et
+        n'écrit que des commentaires internes. Lui donner un rôle, un secret ou un client ferait signer de son nom des
+        écrits d'une personne : aucune route d'administration ne le modifie. Le refus est tracé."""
+        if compte_de_service(u):
+            audit.record(db, acteur.username, "user.compte_de_service_refuse", "user", u.id, None, {"operation": operation})
+            commit(db)
+            raise HTTPException(409, "Compte de service de l'analyse automatique : il ne peut être ni modifié, ni "
+                                     "désactivé, ni doté d'un mot de passe ou d'un second facteur. Pour arrêter "
+                                     "l'analyse automatique, régler KERYX_LLM_ACTIF=false.")
 
     def drop_webauthn(db: DbSession, u: User) -> None:
         db.execute(delete(WebAuthnCredential).where(WebAuthnCredential.user_id == u.id))
@@ -225,6 +240,8 @@ def register(app, ctx) -> None:
         require_role(user, "admin")
         tenants = tenants_by_keys(db, body.clients)
         check_role_clients(body.role, tenants)
+        if body.username.lower() == NOM_SERVICE_LLM:
+            raise HTTPException(409, "Cet identifiant est réservé au compte de service de l'analyse automatique.")
         if db.scalars(select(User).where(User.username == body.username)).first():
             raise HTTPException(409, "Cet identifiant existe déjà.")
         u = User(username=body.username, display_name=body.display_name, role=body.role, email=body.email,
@@ -243,6 +260,7 @@ def register(app, ctx) -> None:
                     db: DbSession = Depends(get_db)):
         require_role(user, "admin")
         u = get_user(db, username)
+        refuser_compte_de_service(db, user, u, "modification")
         sent = body.model_fields_set
         # Le courriel d'un compte n'est jamais modifiable : c'est la clé de liaison de son identité SSO (la liaison se
         # fait sur le courriel vérifié). Le changer, l'ajouter ou l'effacer permettrait de rattacher le compte à une
@@ -286,6 +304,7 @@ def register(app, ctx) -> None:
         """Réinitialisation de la 2FA, réservée à l'Admin et tracée [plan : exigences fonctionnelles]."""
         require_role(user, "admin")
         u = get_user(db, username)
+        refuser_compte_de_service(db, user, u, "reinitialisation_2fa")
         require_enrollment(u)
         drop_webauthn(db, u)  # une réinitialisation de la 2FA retire aussi les clés de sécurité
         u.failed_attempts, u.locked_until = 0, None
@@ -300,6 +319,7 @@ def register(app, ctx) -> None:
                              db: DbSession = Depends(get_db)):
         require_role(user, "admin")
         u = get_user(db, username)
+        refuser_compte_de_service(db, user, u, "reinitialisation_mot_de_passe")
         u.password_hash = security.hash_password(body.password)
         u.failed_attempts, u.locked_until = 0, None
         drop_sessions(db, u)

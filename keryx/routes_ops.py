@@ -19,7 +19,10 @@ from .ids import rfc3339, utcnow
 from .models import CRISIS_KINDS, AuditEntry, CrisisEntry, MitreMapping, MitreTechnique, SystemSetting, Tenant, Ticket, User
 
 MAX_STIX_BYTES = 80 * 1024 * 1024
-CONTENT_ACTIONS = ("ticket.", "attachment.", "report.", "registry.", "template.")
+# Actions dont les détails touchent au contenu d'un ticket : masqués à l'Admin. « antivirus. » porte le nom et
+# l'empreinte d'une pièce, « analyse_llm. » ce que l'analyse automatique a relevé, « portail.saisie » une saisie du client.
+CONTENT_ACTIONS = ("ticket.", "attachment.", "report.", "registry.", "template.", "antivirus.", "analyse_llm.",
+                   "portail.saisie")
 
 
 class CrisisToggleIn(BaseModel):

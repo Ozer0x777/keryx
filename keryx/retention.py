@@ -4,20 +4,26 @@ Un client dont le contexte se conserve toute la prestation (PDIS IV.5.3.6, régl
 Seules les alertes brutes de tickets CLOS plus anciennes que la durée du client sont supprimées. Le ticket, son
 registre des actions et ses pièces (dont la destruction suit le cycle de vie tracé, PRIS VI.2.4) sont conservés.
 Chaque purge est inscrite dans le journal d'audit avec le nombre d'alertes supprimées et la date limite.
+
+Analyse automatique (ADR-0039) : le texte envoyé au modèle (`analyses_llm.prompt`) et les logs collés par l'équipe
+(`logs_analyse.contenu`) recopient le contenu des alertes. Ils suivent la même règle, pour les mêmes tickets : leur
+texte est remplacé par une mention. La ligne reste (version, modèle, durée, nom et empreinte du log), ainsi que
+l'empreinte du texte envoyé, déjà inscrite au journal d'audit.
 """
 from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from . import audit
 from .config import MIN_RETENTION_MONTHS, Settings
-from .models import TERMINAL_STATUSES, Observable, RawAlert, SystemSetting, Tenant, Ticket
+from .models import TERMINAL_STATUSES, AnalyseLlm, LogAnalyse, Observable, RawAlert, SystemSetting, Tenant, Ticket
 
 SETTING_KEY = "retention_months"
+MENTION_PURGE = "[contenu retiré à l'échéance de la durée de conservation des alertes brutes]"
 
 
 def default_months(db: DbSession, settings: Settings) -> tuple[int, str]:
@@ -35,7 +41,8 @@ def run(db: DbSession, settings: Settings, now: datetime, actor: str, dry_run: b
     default, _ = default_months(db, settings)
     for tenant in db.scalars(select(Tenant).order_by(Tenant.key)).all():
         if tenant.conserver_contexte:
-            report.append({"client": tenant.key, "months": None, "before": None, "alerts": 0, "conserve": True})
+            report.append({"client": tenant.key, "months": None, "before": None, "alerts": 0, "prompts": 0, "logs": 0,
+                           "conserve": True})
             continue
         months = max(MIN_RETENTION_MONTHS, tenant.retention_months or default)
         cutoff = now - timedelta(days=30 * months)
@@ -43,13 +50,30 @@ def run(db: DbSession, settings: Settings, now: datetime, actor: str, dry_run: b
                                       Ticket.closed_at.is_not(None), Ticket.closed_at < cutoff)
         cond = (RawAlert.tenant_id == tenant.id, RawAlert.ticket_id.in_(ids), RawAlert.received_at < cutoff)
         count = db.scalar(select(func.count()).select_from(RawAlert).where(*cond)) or 0
-        if count and not dry_run:
-            db.execute(delete(RawAlert).where(*cond))
-            # Les éléments relevés dans ces alertes suivent la même durée.
-            db.execute(delete(Observable).where(Observable.tenant_id == tenant.id, Observable.ticket_id.in_(ids))
-                       .execution_options(synchronize_session=False))
+        # Copies du contenu des alertes gardées par l'analyse automatique, pour les mêmes tickets. Comptées à part des
+        # alertes : un ticket dont les alertes sont déjà parties (purge antérieure) est traité aussi.
+        c_prompts = (AnalyseLlm.tenant_id == tenant.id, AnalyseLlm.ticket_id.in_(ids), AnalyseLlm.created_at < cutoff,
+                     AnalyseLlm.prompt.is_not(None), AnalyseLlm.prompt != MENTION_PURGE)
+        c_logs = (LogAnalyse.tenant_id == tenant.id, LogAnalyse.ticket_id.in_(ids), LogAnalyse.created_at < cutoff,
+                  LogAnalyse.contenu != MENTION_PURGE)
+        prompts = db.scalar(select(func.count()).select_from(AnalyseLlm).where(*c_prompts)) or 0
+        logs = db.scalar(select(func.count()).select_from(LogAnalyse).where(*c_logs)) or 0
+        if (count or prompts or logs) and not dry_run:
+            if count:
+                db.execute(delete(RawAlert).where(*cond))
+                # Les éléments relevés dans ces alertes suivent la même durée.
+                db.execute(delete(Observable).where(Observable.tenant_id == tenant.id, Observable.ticket_id.in_(ids))
+                           .execution_options(synchronize_session=False))
+            if prompts:
+                db.execute(update(AnalyseLlm).where(*c_prompts).values(prompt=MENTION_PURGE)
+                           .execution_options(synchronize_session=False))
+            if logs:
+                db.execute(update(LogAnalyse).where(*c_logs).values(contenu=MENTION_PURGE)
+                           .execution_options(synchronize_session=False))
             audit.record(db, actor, "retention.purge", "tenant", tenant.key, tenant.id,
-                         {"alertes_supprimees": count, "avant_le": cutoff.date().isoformat(), "mois": months})
+                         {"alertes_supprimees": count, "avant_le": cutoff.date().isoformat(), "mois": months,
+                          **({"textes_envoyes_au_modele_effaces": prompts, "logs_ajoutes_effaces": logs}
+                             if prompts or logs else {})})
         report.append({"client": tenant.key, "months": months, "before": cutoff.date().isoformat(), "alerts": count,
-                       "conserve": False})
+                       "prompts": prompts, "logs": logs, "conserve": False})
     return report

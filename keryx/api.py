@@ -34,11 +34,11 @@ from starlette.background import BackgroundTask
 
 from . import attachments as att
 from . import astreinte, audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
-from . import modes, projection, recherche, routes_portails, synchro, synchro_portail, wazuh_context
+from . import analyse_llm, modes, projection, recherche, routes_llm, routes_portails, synchro, synchro_portail, wazuh_context
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
 from .config import Settings
-from .db import Base, make_engine, make_session_factory
+from .db import Base, make_engine, make_session_factory, verrouiller_ligne
 from . import __version__
 from .ids import as_utc, bounded_input_date, rfc3339, utcnow
 from .iodef import SEVERITE as IODEF_SEVERITE_MAP
@@ -57,7 +57,7 @@ from .sanitize import clean_html
 from .sla import state as sla_state
 from .severity import DOMMAGES, IMPORTANCES, gravite, is_rex_required, propose_dommages
 from .models import TERMINAL_STATUSES as TERMINAL
-from .workflow import TransitionError, _visible_text, check_transition, rex_pending
+from .workflow import TransitionError, _visible_text, check_transition, est_reouverture, rex_pending
 
 SESSION_COOKIE = "keryx_session"
 CSRF_COOKIE = "keryx_csrf"
@@ -268,6 +268,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     login_user_limiter = limiter("login_user", settings.login_user_limit, 300)
     ingest_fail_limiter = limiter("ingest_fail", 20, 60)
     ingest_limiter = limiter("ingest", 600, 60)
+    # Dépôts de pièces par minute et par utilisateur : chaque dépôt coûte une analyse antivirus et un contrôle d'archive.
+    depot_piece_limiter = limiter("depot_piece", settings.depot_piece_user_limit, 60)
 
     # Pas d'interface Swagger : elle charge ses scripts depuis un CDN (aucun service externe).
     app = FastAPI(title="Keryx", version=__version__, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
@@ -368,6 +370,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if not x_csrf_token or not security.hmac_equal(x_csrf_token, s.csrf_token):
                 raise HTTPException(403, "Jeton CSRF manquant ou invalide.")
+        else:
+            db.info["lecture_seule"] = True   # une lecture ne verrouille pas le ticket (voir load_ticket)
         user = db.get(User, s.user_id)
         if user is None or not user.active or not modes.role_admis(settings.mode, user.role):
             raise HTTPException(401, "Compte inactif.")
@@ -381,7 +385,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return []
         return [t.id for t in user.tenants]
 
-    def load_ticket(db: DbSession, user: User, ref: str) -> Ticket:
+    def load_ticket(db: DbSession, user: User, ref: str, verrou: bool = True) -> Ticket:
+        """Ticket de cette référence, s'il est dans le périmètre de l'utilisateur. Pour une écriture (toute requête
+        autre que GET, HEAD ou OPTIONS, et les saisies du portail rejouées), la ligne est verrouillée jusqu'à la fin de
+        la transaction et relue : les contrôles qui suivent (ticket ouvert, transition, verdict) portent sur l'état
+        laissé par l'écriture précédente, jamais sur une lecture périmée. Le cloisonnement est vérifié avant le verrou :
+        on n'attend jamais sur le ticket d'un autre client. verrou=False : l'appelant verrouille lui-même plus tard
+        (verrouiller_ticket)."""
         if user.role == "admin":
             audit.record(db, user.username, "ticket.access_denied", "ticket", ref[:32], None, {"role": "admin"})
             commit(db)
@@ -391,6 +401,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if t is None or t.tenant_id not in visible_tenant_ids(user):
             audit.record(db, user.username, "ticket.access_denied", "ticket", ref[:32], None, {})
             commit(db)
+            raise HTTPException(404, "Ticket introuvable.")
+        if verrou and not db.info.get("lecture_seule"):
+            verrouiller_ticket(db, t)
+        return t
+
+    def verrouiller_ticket(db: DbSession, t: Ticket) -> Ticket:
+        """Verrou de ligne du ticket (PostgreSQL), toujours pris avant le verrou du journal d'audit."""
+        if verrouiller_ligne(db, Ticket, t.id) is None:   # supprimé entre-temps (destruction des données du client)
             raise HTTPException(404, "Ticket introuvable.")
         return t
 
@@ -670,7 +688,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # « virustotal » : interrupteur d'instance ET rôle de l'équipe (ADR-0022) ; faux pour le client et l'Admin,
                 # l'interface ne leur montre alors rien de cette fonction.
                 "features": {"timestamping": bool(settings.tsa_url),
-                             "virustotal": bool(settings.virustotal_enabled and user.role in ("analyst", "manager"))},
+                             "virustotal": bool(settings.virustotal_enabled and user.role in ("analyst", "manager")),
+                             "analyse_llm": bool(settings.llm_actif and user.role in ("analyst", "manager"))},
                 # Session ouverte par SSO : la double authentification est alors celle du fournisseur d'identité, que
                 # Keryx ne constate pas lui-même (l'interface n'affiche « 2FA active » que pour une session locale).
                 "sso": bool(s and s.sso_provider),
@@ -978,7 +997,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ids = {c.author_id for c in comments}
         authors = {u.id: u for u in db.scalars(select(User).where(User.id.in_(ids)))} if ids else {}
         return [{"id": c.id, "author": authors[c.author_id].display_name if c.author_id in authors else "?",
-                 "body_html": c.body_html, "visible_client": c.visible_client, "created_at": rfc3339(c.created_at)}
+                 "body_html": c.body_html, "visible_client": c.visible_client, "created_at": rfc3339(c.created_at),
+                 "source": c.source}
                 for c in comments]
 
     def event_views(events: list) -> list[dict]:
@@ -1144,17 +1164,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         reason = (body.reason or "").strip()
         if body.status == "faux_positif" and len(reason) < MIN_REASON:
             raise HTTPException(422, f"Un motif d'au moins {MIN_REASON} caractères est obligatoire pour clore en faux positif.")
+        # Réouverture d'un ticket clos (ADR-0027, décision 6) : réservée à l'équipe, motif obligatoire.
+        reouverture = est_reouverture(t.status, body.status)
+        if reouverture and len(reason) < MIN_REASON:
+            raise HTTPException(422, f"Un motif d'au moins {MIN_REASON} caractères est obligatoire pour rouvrir un ticket clos.")
         old, t.status = t.status, body.status
         t.updated_at = utcnow()
+        demandee, ancien_verdict = False, None
+        if reouverture:
+            t.closed_at = None
+            # Requalification obligatoire : sans cela un ticket rouvert se reclorait sur son ancien verdict, sans
+            # réexamen. La gravité, les dommages et la synthèse sont gardés ; l'ancien verdict reste au registre interne.
+            ancien_verdict, t.verdict, t.qualified_at = t.verdict, None, None
+            demandee = t.demande_client == "reouverture"
+            if demandee:
+                t.demande_client = None          # demande de réouverture du client acceptée (PDIS IV.2.3.l)
+            inbox.prevenir_clients(db, t, "reponse_soc", actor=user.display_name)
         if body.status in ("faux_positif", "cloture"):
             t.closed_at = t.updated_at
             inbox.prevenir_clients(db, t, "incident_resolu", actor=None)
             if t.demande_client == "cloture":
                 t.demande_client = None          # demande de clôture du client acceptée (PDIS IV.2.3.l)
         # Le client voit le changement de statut, jamais le motif : il est consigné à part, en interne.
-        event(db, t, user, "statut", {"from": old, "to": body.status}, visible_client=True)
+        event(db, t, user, "statut", {"from": old, "to": body.status, **({"reouverture": True} if reouverture else {})},
+              visible_client=True)
         if body.status == "faux_positif":
             event(db, t, user, "motif_faux_positif", {"motif": reason})
+        if reouverture:
+            event(db, t, user, "motif_reouverture", {"motif": reason, "demande_du_client": demandee,
+                                                     "ancien_verdict": ancien_verdict})
         commit(db)
         return {"ref": t.ref, "status": t.status, "rex_required": t.rex_required}
 
@@ -1391,7 +1429,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                           sensitivity: str | None = Form(None), visible_client: bool = Form(False),
                           embedded: bool = Form(False),
                           user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        t = load_ticket(db, user, ref)
+        # Limite de débit par utilisateur, avant tout travail. Le rejeu d'une saisie du portail (synchro.rejouer) en est
+        # dispensé : le dépôt a déjà été compté sur le portail, et un rattrapage après une coupure ne doit pas échouer.
+        if not getattr(request.state, "rejeu_portail", False) and not depot_piece_limiter.allow(user.id, db):
+            raise HTTPException(429, "Trop de dépôts de pièces en peu de temps : réessayer dans une minute.")
+        # Pas de verrou ici : il est pris après l'analyse antivirus, pour ne pas faire attendre les autres écritures
+        # du ticket (ni l'ingestion du client) pendant l'analyse du fichier.
+        t = load_ticket(db, user, ref, verrou=False)
         require_open(t)  # chaîne de possession figée sur un ticket clos [ISO/IEC 27037]
         collected_at = input_date(collected_at, "Date de collecte")
         if embedded:
@@ -1415,7 +1459,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except att.AttachmentRejected as exc:
             raise HTTPException(413 if "volumineux" in str(exc) else 422, str(exc))
         status, detail = analyser(db, t, user, att.safe_filename(file.filename or "fichier"), prepared.content, prepared.kind,
-                                  prepared.sha256)
+                                  prepared.sha256, verrou=True)
         quarantined = att.isole(status)
         try:
             storage = att.store(settings, prepared.content, quarantined)
@@ -1429,14 +1473,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             att.destroy(settings, storage, quarantined)  # pas de fichier orphelin si la base échoue
             raise
 
-    def analyser(db, t, user, nom: str, content: bytes, kind: str, sha256: str) -> tuple[str, str | None]:
+    def analyser(db, t, user, nom: str, content: bytes, kind: str, sha256: str, verrou: bool = False) -> tuple[str, str | None]:
         """Antivirus, puis détection des fichiers qu'il ne peut pas analyser ; chaque passage est journalisé avec
-        l'horodate, le nom et l'empreinte du fichier (PDIS IV.3.13.a)."""
+        l'horodate, le nom et l'empreinte du fichier (PDIS IV.3.13.a). verrou : le ticket, chargé sans verrou, est
+        verrouillé après l'analyse et avant le journal ; une clôture survenue pendant l'analyse refuse le dépôt."""
         status, detail = att.scan(content, settings)
         if status != "quarantaine":
             motif = att.non_analysable(content, kind)
             if motif:
                 status, detail = "non_analysable", motif
+        if verrou and not db.info.get("lecture_seule"):
+            verrouiller_ticket(db, t)
+            require_open(t)
         audit.record(db, user.username, "antivirus.analyse", "ticket", t.ref, t.tenant_id,
                      {"fichier": nom[:200], "sha256": sha256, "resultat": status, **({"detail": detail} if detail else {})})
         return status, detail
@@ -1620,6 +1668,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     log.exception("Relevé du parc d'agents Wazuh")
         threading.Thread(target=_parc_loop, name="parc-wazuh", daemon=True).start()
 
+    # ---------------------------------------------------------------- analyse par le modèle local (ADR-0039)
+    if settings.llm_actif and settings.llm_poll_s > 0 and settings.mode != modes.PORTAIL:
+        def _llm_loop() -> None:  # pragma: no cover - tâche de fond
+            analyse_llm.boucle(SessionLocal, settings)
+        threading.Thread(target=_llm_loop, name="analyse-llm", daemon=True).start()
+
     # ---------------------------------------------------------------- portail séparé : saisies du client (ADR-0037)
     def saisie(db: DbSession, user: User, op: str, t: Ticket, params: dict) -> None:
         """Portail : la saisie du client est inscrite dans la file que la console vient chercher. Sans effet ailleurs.
@@ -1648,6 +1702,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     routes_wazuh.register(app, ctx)
     routes_parc.register(app, ctx)
     routes_virustotal.register(app, ctx)
+    routes_llm.register(app, ctx)
     routes_politique.register(app, ctx)
     routes_astreinte.register(app, ctx)
     routes_suivi_client.register(app, ctx)

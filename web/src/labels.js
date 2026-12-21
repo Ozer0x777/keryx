@@ -1,3 +1,4 @@
+import { utcClock } from './dates.js'
 import { t } from './i18n.js'
 
 // Libellés et cycle de vie (miroir de keryx/workflow.py — le serveur reste l'autorité).
@@ -46,4 +47,10 @@ export function formatUtc(iso) {
     if (!Number.isNaN(d.getTime())) return d.toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' })
   }
   return iso.replace('T', ' ').slice(0, 16) + ' UTC'
+}
+
+// Heure des retours d'action (« Publié à 14:02 ») : UTC pour l'équipe, heure du navigateur pour le client, comme les dates.
+export function heureAction(d = new Date()) {
+  if (modeDates === 'local') return d.toLocaleTimeString(document.documentElement.lang || undefined, { timeStyle: 'short' })
+  return utcClock(d)
 }

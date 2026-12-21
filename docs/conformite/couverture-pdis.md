@@ -67,7 +67,7 @@ Statuts :
 | IV.4.3 | Comités opérationnels et stratégiques | Organisation | Rapports périodiques et pilotage de Keryx comme supports |
 | IV.5.1.b | Capitalisation sur les incidents | Partiel | Retour d'expérience obligatoire pour les incidents graves, synthèse (mode opératoire, périmètre) ; le processus est un document du prestataire |
 | IV.5.1.e, f, g | Indicateurs opérationnels et stratégiques minimaux | Couvert | Ceux des tickets, des notifications et du portail, disponibilité des portails séparés comprise (pilotage) ; ceux des évènements et des collecteurs relèvent de Wazuh ; voir le détail ci-dessous |
-| IV.5.2.b | Restituer au client ses données sur demande | Couvert | Export complet d'un client en ZIP avec manifeste d'empreintes, sans secret (manager, `keryx export-client`) ; `test_restitution.py` |
+| IV.5.2.b | Restituer au client ses données sur demande | Couvert | Export d'un client en ZIP avec manifeste d'empreintes (manager, `keryx export-client`) : ce que le client voit dans l'API et sur son portail (projection client), ses alertes brutes et son journal d'audit filtré ; ni secret, ni écrit de travail de l'équipe (ADR-0039, décision 11) ; `test_restitution.py`, `test_revue5_restitution.py` |
 | IV.5.2.f | Détruire les informations du client à la fin | Couvert | `keryx destroy-client` : simulation par défaut, export préalable exigé, fichiers et données supprimés, comptes Client désactivés, journal d'audit |
 | IV.5.3.6 | Conservation : 6 mois pour les évènements ; toute la durée de la prestation pour les incidents, leur contexte et les notifications | Couvert | Contexte conservé toute la prestation par défaut ; la purge ne s'applique qu'aux clients pour lesquels l'Admin la choisit ; `test_ops.py` |
 

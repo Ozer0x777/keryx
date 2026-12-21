@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
+import { refsAvecReponse } from '../fiche.js'
 import { t, t as tr } from '../i18n.js'
 import { formatUtc } from '../labels.js'
 
@@ -15,7 +16,17 @@ export default function NotificationBell() {
   const ref = useRef(null)
   const navigate = useNavigate()
 
-  const count = useCallback(() => api('/notifications/count').then((r) => setUnread(r.unread)).catch(() => {}), [])
+  // Quand le nombre de non lues augmente, les tickets qui ont reçu une réponse sont annoncés à la page ouverte
+  // (événement « keryx:reponse ») : la fiche concernée se relit sans toucher aux saisies en cours.
+  const dernier = useRef(null)
+  const count = useCallback(() => api('/notifications/count').then(async (r) => {
+    setUnread(r.unread)
+    const avant = dernier.current
+    dernier.current = r.unread
+    if (avant === null || r.unread <= avant) return
+    const refs = refsAvecReponse((await api('/notifications')).items, r.unread - avant)
+    if (refs.length) window.dispatchEvent(new CustomEvent('keryx:reponse', { detail: { refs } }))
+  }).catch(() => {}), [])
   useEffect(() => { count(); const t = setInterval(count, 60000); return () => clearInterval(t) }, [count])
   useEffect(() => {
     if (!open) return undefined

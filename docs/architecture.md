@@ -70,7 +70,7 @@ et le cloisonnement par client dans la couche d'accès aux données. Le détail 
 | Caddy vers Keryx | Requêtes HTTP | Adresse du proxy seule de confiance (`FORWARDED_ALLOW_IPS`), taille des corps bornée avant l'application |
 | Utilisateur vers données | Lecture et écriture des tickets | Session, double authentification, rôle, cloisonnement par client dans la couche d'accès |
 | Keryx vers services externes | Requêtes sortantes | TLS vérifié par défaut, aucune redirection suivie, délais bornés, secrets chiffrés au repos |
-| Contenu fourni (alertes, pièces, HTML) | Données non fiables | HTML assaini côté serveur, images ré-encodées, archives jamais décompressées, antivirus, échappement à l'affichage |
+| Contenu fourni (alertes, pièces, HTML) | Données non fiables | HTML assaini côté serveur, images ré-encodées, archives jamais extraites sur disque (lues en mémoire avec un budget de décompression), antivirus, échappement à l'affichage |
 
 L'argumentaire de sécurité complet est dans `docs/securite.md`.
 

@@ -1,10 +1,23 @@
-"""Réversibilité d'un client (PDIS IV.5.2.b et f) : restitution de toutes ses données, puis destruction complète.
+"""Réversibilité d'un client (PDIS IV.5.2.b et f) : restitution de ses données, puis destruction complète.
 
-Export : une archive ZIP avec, pour le client, ses tickets et tout leur contexte (registre des actions, commentaires,
-alertes brutes, pièces et chaîne de possession, liens, registre de crise, actions demandées au client, recherches
-d'empreintes), ses notifications, son parc d'agents Wazuh, ses modèles, ses horodatages et ses entrées du journal
-d'audit, plus un manifeste qui donne l'empreinte SHA-256 de chaque fichier. Les secrets (identifiants des
-connecteurs, clés d'API) ne sont jamais exportés.
+Export : une archive ZIP remise au client. Elle ne contient que ce que le client voit déjà dans l'API et sur son
+portail : ses fichiers sont construits à partir de la projection client (`projection.py`, ADR-0027), ligne par ligne
+(`visible`) et colonne par colonne (`COLONNES`). S'y trouvent donc sa fiche client (réglages Wazuh réduits à des valeurs
+témoins), ses tickets, les commentaires et les événements du registre qui lui sont visibles, les pièces qui lui sont
+visibles et leurs horodatages, les mesures d'endiguement, les actions qui lui sont demandées, les éléments relevés, son
+parc d'agents Wazuh, les notifications qui lui ont été adressées et les personnes nommées dans ces lignes. S'y ajoutent
+deux fichiers hors projection : ses alertes brutes, qui viennent de son système et lui appartiennent, et les entrées du
+journal d'audit qui le concernent, filtrées par `_journal`. Un manifeste donne l'empreinte SHA-256 de chaque fichier.
+
+N'y figurent pas (ADR-0039, décision 11) : les colonnes du ticket réservées à l'équipe (bloc PRIS, synthèse et retour
+d'expérience, classification ISI, acquittement, astreinte, escalade), les commentaires internes, ceux de l'analyse
+automatique et les retours d'évaluation, les événements internes du registre, les pièces non visibles du client et
+leur contenu, la chaîne de possession, les recherches d'empreintes sur VirusTotal, les notifications d'astreinte et
+d'escalade, les liens entre tickets, le registre de crise, les modèles de l'équipe, les tables de l'analyse
+automatique (texte envoyé au modèle, logs collés, évaluations), ni aucun secret (identifiants des connecteurs, clés
+d'API). Le contenu d'une pièce visible n'est joint que si le client peut le télécharger (ni quarantaine, ni preuve
+externe, ni pièce restituée ou détruite). Toutes ces données sont en revanche détruites avec le client, et comptées
+dans la simulation comme au journal d'audit.
 
 Destruction : suppression de toutes les données du client, fichiers des pièces compris ; ses comptes Client sont
 désactivés. Elle exige un export préalable inscrit au journal d'audit. Le journal d'audit, chaîné, est conservé : il
@@ -18,15 +31,16 @@ import json
 import zipfile
 from datetime import date, datetime
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import __version__, audit
+from . import __version__, audit, projection
 from . import attachments as att
 from .config import Settings
 from .ids import rfc3339, utcnow
 from .models import (
     ActionClient,
+    AnalyseLlm,
     ApiKey,
     Attachment,
     AuditEntry,
@@ -34,8 +48,10 @@ from .models import (
     Comment,
     CrisisEntry,
     CustodyEvent,
+    EvaluationLlm,
     HashLookup,
     InboxItem,
+    LogAnalyse,
     MesureEndiguement,
     Notification,
     Observable,
@@ -56,6 +72,18 @@ from .models import (
 )
 
 _SECRET = ("password", "secret", "_enc", "token", "key_hash", "api_key", "_pem")
+SOURCE_CLIENT = "humain"            # seule origine de commentaire remise au client : ni « llm », ni « retour »
+# Entrées du journal d'audit non remises : analyse automatique, recherches VirusTotal (empreinte cherchée, même en
+# échec) et astreinte de l'équipe. La projection client les exclut ; le journal ne doit pas les redonner.
+AUDIT_INTERNE = ("analyse_llm.", "ticket.virustotal_", "astreinte.")
+# Fichier de l'archive pour chaque type d'objet de la projection client. Les comptes du client (code d'activation
+# haché) et la cloche de l'interface ne sont pas des données à restituer : ils n'ont pas de fichier.
+FICHIERS = {
+    "ticket": "tickets.json", "personne": "personnes.json", "commentaire": "commentaires.json",
+    "evenement": "evenements.json", "piece": "pieces.json", "horodatage": "horodatages.json",
+    "mesure": "mesures-endiguement.json", "action": "actions-client.json", "releve": "elements-releves.json",
+    "agent": "parc-agents.json", "agent_etat": "parc-evenements.json", "notification": "notifications.json",
+}
 
 
 def _ser(v):
@@ -76,31 +104,63 @@ def _rows(db: DbSession, model, *cond) -> list[dict]:
     return [_row(o) for o in db.scalars(select(model).where(*cond))]
 
 
+def _journal(db: DbSession, tenant: Tenant, refs: dict[str, str], pieces_visibles: dict[str, str]) -> list[dict]:
+    """Entrées du journal d'audit remises au client. Chaque action sur un ticket y est inscrite sous « ticket.<action> »
+    avec les détails de l'événement : celles qui recopient un événement interne (motif de faux positif, logs ajoutés,
+    évaluation d'une analyse…) ne sont pas remises, comme l'événement lui-même. Si une même action a été, sur le même
+    ticket, tantôt interne tantôt visible, l'entrée reste mais sans ses détails. Les entrées de l'analyse automatique,
+    des recherches VirusTotal et de l'astreinte ne sont pas remises non plus, ni celles qui portent sur une pièce que
+    le client ne voit pas (téléchargement et son motif, lecture de la chaîne de possession, analyse antivirus qui en
+    donne le nom et l'empreinte). `pieces_visibles` : identifiant et empreinte des pièces visibles du client."""
+    internes, visibles = set(), set()
+    empreintes = set(pieces_visibles.values())
+    for ticket_id, action, visible in db.execute(select(TicketEvent.ticket_id, TicketEvent.action, TicketEvent.visible_client)
+                                                 .where(TicketEvent.ticket_id.in_(list(refs)))):
+        (visibles if visible else internes).add((refs[ticket_id], action))
+    out = []
+    for e in db.scalars(select(AuditEntry).where(AuditEntry.tenant_id == tenant.id).order_by(AuditEntry.seq)):
+        if e.action.startswith(AUDIT_INTERNE):
+            continue
+        if e.object_type == "attachment" and e.object_id not in pieces_visibles:
+            continue
+        if e.action == "antivirus.analyse" and (e.details or {}).get("sha256") not in empreintes:
+            continue
+        ligne = _row(e)
+        if e.object_type == "ticket" and e.action.startswith("ticket."):
+            cle = (e.object_id, e.action[len("ticket."):])
+            if cle in internes and cle not in visibles:
+                continue
+            if cle in internes:
+                ligne["details"] = {"masque": True}
+        out.append(ligne)
+    return out
+
+
 def export_client(db: DbSession, settings: Settings, tenant: Tenant, out) -> dict:
     """Écrit l'archive du client dans `out` (fichier binaire). Renvoie les comptes par nature de donnée."""
-    tickets = db.scalars(select(Ticket).where(Ticket.tenant_id == tenant.id).order_by(Ticket.seq)).all()
-    ids = [t.id for t in tickets]
-    pieces = db.scalars(select(Attachment).where(Attachment.tenant_id == tenant.id)).all()
+    # Tout vient de la projection client : mêmes lignes et mêmes colonnes que ce que le client lit dans l'API et sur
+    # son portail. Ce que la projection exclut (colonnes internes du ticket, pièces non visibles, notifications
+    # d'astreinte…) ne peut donc pas entrer ici par oubli.
+    projete: dict[str, list[dict]] = {nom: [] for nom in FICHIERS.values()}
+    client = {}
+    for kind, _, ligne in projection.objets(db, tenant):
+        if kind == "client":
+            client = ligne
+        elif kind in FICHIERS:
+            projete[FICHIERS[kind]].append(ligne)
+    refs = {t["id"]: t["ref"] for t in projete["tickets.json"]}
+    # La projection ne porte pas l'origine d'un commentaire : ceux de l'analyse automatique et les retours d'évaluation
+    # sont écartés ici, même si l'un d'eux était un jour marqué visible.
+    ecartes = set(db.scalars(select(Comment.id).where(Comment.ticket_id.in_(list(refs)), Comment.source != SOURCE_CLIENT)))
+    projete["commentaires.json"] = [c for c in projete["commentaires.json"] if c["id"] not in ecartes]
+    visibles = {p["id"]: p["sha256"] for p in projete["pieces.json"]}
+    pieces = [a for a in db.scalars(select(Attachment).where(Attachment.tenant_id == tenant.id)) if a.id in visibles]
     data = {
-        "client.json": _row(tenant),
-        "tickets.json": [_row(t) for t in tickets],
-        "evenements.json": _rows(db, TicketEvent, TicketEvent.ticket_id.in_(ids)),
-        "commentaires.json": _rows(db, Comment, Comment.ticket_id.in_(ids)),
+        "client.json": client,
+        **projete,
+        # Hors projection, mais au client : les alertes viennent de son système ; le journal est filtré par _journal.
         "alertes-brutes.json": _rows(db, RawAlert, RawAlert.tenant_id == tenant.id),
-        "pieces.json": [_row(a) for a in pieces],
-        "chaine-de-possession.json": _rows(db, CustodyEvent, CustodyEvent.attachment_id.in_([a.id for a in pieces])),
-        "liens.json": _rows(db, TicketLink, TicketLink.tenant_id == tenant.id),
-        "crise.json": _rows(db, CrisisEntry, CrisisEntry.tenant_id == tenant.id),
-        "mesures-endiguement.json": _rows(db, MesureEndiguement, MesureEndiguement.tenant_id == tenant.id),
-        "elements-releves.json": _rows(db, Observable, Observable.tenant_id == tenant.id),
-        "actions-client.json": _rows(db, ActionClient, ActionClient.tenant_id == tenant.id),
-        "recherches-empreintes.json": _rows(db, HashLookup, HashLookup.tenant_id == tenant.id),
-        "notifications.json": _rows(db, Notification, Notification.tenant_id == tenant.id),
-        "parc-agents.json": _rows(db, WazuhAgent, WazuhAgent.tenant_id == tenant.id),
-        "parc-evenements.json": _rows(db, WazuhAgentEvent, WazuhAgentEvent.tenant_id == tenant.id),
-        "modeles.json": _rows(db, Template, Template.tenant_id == tenant.id),
-        "horodatages.json": _rows(db, Timestamp, Timestamp.tenant_id == tenant.id),
-        "journal-audit.json": _rows(db, AuditEntry, AuditEntry.tenant_id == tenant.id),
+        "journal-audit.json": _journal(db, tenant, refs, visibles),
     }
     manifeste = {"client": tenant.key, "nom": tenant.name, "genere_le": rfc3339(utcnow()), "keryx": __version__,
                  "fichiers": {}, "comptes": {k: (len(v) if isinstance(v, list) else 1) for k, v in data.items()}}
@@ -111,15 +171,16 @@ def export_client(db: DbSession, settings: Settings, tenant: Tenant, out) -> dic
             manifeste["fichiers"][name] = hashlib.sha256(raw).hexdigest()
         manquantes = []
         for a in pieces:
-            if not a.storage_name:
-                continue                                   # preuve externe : conservée hors de Keryx
-            quarantaine = att.isole(a.scan_status)
+            # Même règle que le téléchargement par le client : ni preuve externe (conservée hors de Keryx), ni fichier
+            # isolé, ni pièce restituée ou détruite. La ligne du registre, elle, est dans pieces.json.
+            if not projection.contenu_projete(a):
+                continue
             try:
-                content = att.read(settings, a.storage_name, quarantaine)
+                content = projection.lire_contenu(settings, a)
             except (OSError, Exception):  # noqa: BLE001 - une pièce illisible est signalée, l'export continue
                 manquantes.append(a.id)
                 continue
-            name = f"pieces/{a.id}-{att.safe_filename(a.filename)}" + (".quarantaine.zip" if quarantaine else "")
+            name = f"pieces/{a.id}-{att.safe_filename(a.filename)}"
             z.writestr(name, content)
             manifeste["fichiers"][name] = hashlib.sha256(content).hexdigest()
         manifeste["pieces_illisibles"] = manquantes
@@ -163,7 +224,13 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
     refs = list(db.scalars(select(Ticket.ref).where(Ticket.tenant_id == tenant.id)))
     pieces = db.scalars(select(Attachment).where(Attachment.tenant_id == tenant.id)).all()
     piece_ids = [a.id for a in pieces]
+    analyses = select(AnalyseLlm.id).where(AnalyseLlm.tenant_id == tenant.id)
     plan = [
+        # Analyse automatique (ADR-0039) : jamais exportée, détruite et comptée ici. Les évaluations d'abord (elles
+        # dépendent des analyses), le tout avant les commentaires et les tickets.
+        ("evaluations_llm", EvaluationLlm, EvaluationLlm.analyse_id.in_(analyses)),
+        ("analyses_llm", AnalyseLlm, AnalyseLlm.tenant_id == tenant.id),
+        ("logs_analyse", LogAnalyse, LogAnalyse.tenant_id == tenant.id),
         ("chaine_de_possession", CustodyEvent, CustodyEvent.attachment_id.in_(piece_ids)),
         ("recherches_empreintes", HashLookup, HashLookup.tenant_id == tenant.id),
         ("pieces", Attachment, Attachment.tenant_id == tenant.id),
@@ -189,7 +256,6 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
         ("portail_disponibilite", PortailMesure, PortailMesure.tenant_id == tenant.id),
         ("portail", Portail, Portail.tenant_id == tenant.id),
     ]
-    from sqlalchemy import func
     comptes = {nom: db.scalar(select(func.count()).select_from(model).where(cond)) or 0 for nom, model, cond in plan}
     clients = [u for u in db.scalars(select(User).join(UserTenant, UserTenant.user_id == User.id)
                                      .where(UserTenant.tenant_id == tenant.id, User.role == "client"))]

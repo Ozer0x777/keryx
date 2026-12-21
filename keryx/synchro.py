@@ -154,7 +154,8 @@ def rejouer(app, db: DbSession, s: dict, contenu: bytes | None):
     elif s["op"] == "piece":
         if contenu is None or hashlib.sha256(contenu).hexdigest() != p["sha256"]:
             raise HTTPException(422, "Contenu de la pièce absent ou empreinte différente de celle du portail.")
-        req = Request({"type": "http", "method": "POST", "path": "/", "query_string": b"",
+        # « rejeu_portail » : dispense de la limite de débit des dépôts, déjà appliquée sur le portail (upload_attachment).
+        req = Request({"type": "http", "method": "POST", "path": "/", "query_string": b"", "state": {"rejeu_portail": True},
                        "headers": [(b"content-length", str(len(contenu) + 1024).encode())]})
         fichier = UploadFile(io.BytesIO(contenu), filename=p["filename"],
                              headers=Headers({"content-type": p.get("content_type") or "application/octet-stream"}))

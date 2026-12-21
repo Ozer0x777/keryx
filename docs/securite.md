@@ -57,7 +57,7 @@ Les risques résiduels connus sont listés dans `docs/homologation/dossier-homol
 | Valeurs sûres par défaut | TLS vérifié par défaut ; second facteur obligatoire ; redirections jamais suivies ; délais bornés |
 | Séparation des privilèges | Élévation de session (rotation) ; actions sensibles confirmées ; clés d'API par client et par manager |
 | Traçabilité | Journal chaîné et scellé, points de contrôle horodatables, registre des actions par ticket |
-| Données non fiables | Entrées validées par schéma (Pydantic) ; tailles bornées avant l'application ; archives jamais décompressées ; images ré-encodées |
+| Données non fiables | Entrées validées par schéma (Pydantic) ; tailles bornées avant l'application ; archives jamais extraites sur disque (lues en mémoire, budget de décompression borné) ; images ré-encodées |
 
 ## 4. Argumentaire : pourquoi ces mesures suffisent
 

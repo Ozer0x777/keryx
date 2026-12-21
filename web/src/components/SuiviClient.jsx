@@ -14,8 +14,8 @@ const DEMANDES = { cloture: tr('clôture'), reouverture: tr('réouverture') }
 function ActionLigne({ a, enc, isClient, run }) {
   const [etat, setEtat] = useState(a.etat)
   const [commentaire, setCommentaire] = useState('')
-  const [status, track] = useActionStatus()
-  const save = () => track(() => run(() => api(`/tickets/${enc}/actions-client/${a.id}`, { method: 'PATCH', json: { etat, commentaire } }), tr('Action mise à jour.')))
+  const [status, track, , busy] = useActionStatus()
+  const save = async () => { if (await track(() => run(() => api(`/tickets/${enc}/actions-client/${a.id}`, { method: 'PATCH', json: { etat, commentaire } }), tr('Action mise à jour.')))) setCommentaire('') }
   return (
     <li>
       <strong>{a.libelle}</strong> <span className="pill">{ETATS_ACTION[a.etat]}</span>
@@ -25,7 +25,7 @@ function ActionLigne({ a, enc, isClient, run }) {
         <div className="row wrap gap">
           <label>{tr('État')}<select value={etat} onChange={(e) => setEtat(e.target.value)}>{Object.entries(ETATS_ACTION).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <label>{tr('Commentaire')}<input value={commentaire} maxLength={2000} onChange={(e) => setCommentaire(e.target.value)} /></label>
-          <button type="button" onClick={save} disabled={etat === a.etat && !commentaire.trim()}>{tr('Mettre à jour')}</button>
+          <button type="button" onClick={save} disabled={busy || (etat === a.etat && !commentaire.trim())} aria-busy={busy || undefined}>{tr('Mettre à jour')}</button>
           <ActionStatus state={status} />
         </div>
       )}
@@ -39,8 +39,9 @@ export default function SuiviClient({ t, enc, isClient, run, open }) {
   const [commentaire, setCommentaire] = useState('')
   const [libelle, setLibelle] = useState('')
   const [motif, setMotif] = useState('')
-  const [status, track] = useActionStatus()
-  const envoyer = (json, ok) => track(() => run(() => api(`/tickets/${enc}/etat-client`, { method: 'POST', json: { ...json, commentaire } }), ok))
+  const [status, track, , busy] = useActionStatus()
+  // Le commentaire facultatif part avec une seule action : il est vidé après un envoi réussi.
+  const envoyer = async (json, ok) => { if (await track(() => run(() => api(`/tickets/${enc}/etat-client`, { method: 'POST', json: { ...json, commentaire } }), ok))) setCommentaire('') }
   return (
     <Section id="suivi-client" filled={Boolean(s.etat || s.demande || (t.actions_client || []).length)} title={isClient ? tr('Votre suivi') : tr('Suivi par le client')}
       summary={s.demande ? <span className="pill warn">{tr('Demande de {d}', { d: DEMANDES[s.demande] })}</span> : (s.etat ? ETATS_CLIENT[s.etat] : null)}>
@@ -56,16 +57,16 @@ export default function SuiviClient({ t, enc, isClient, run, open }) {
             <label>{tr('Commentaire (facultatif)')}<input value={commentaire} maxLength={2000} onChange={(e) => setCommentaire(e.target.value)} /></label>
           </div>
           <div className="row wrap gap">
-            <button type="button" className="primary" disabled={!etat || etat === s.etat} onClick={() => envoyer({ etat }, tr('État enregistré.'))}>{tr("Enregistrer l'état")}</button>
-            {open && !s.demande && <button type="button" onClick={() => envoyer({ demande: 'cloture' }, tr('Demande de clôture envoyée.'))}>{tr('Demander la clôture')}</button>}
-            {!open && !s.demande && <button type="button" onClick={() => envoyer({ demande: 'reouverture' }, tr('Demande de réouverture envoyée.'))}>{tr('Demander la réouverture')}</button>}
+            <button type="button" className="primary" disabled={busy || !etat || etat === s.etat} aria-busy={busy || undefined} onClick={() => envoyer({ etat }, tr('État enregistré.'))}>{tr("Enregistrer l'état")}</button>
+            {open && !s.demande && <button type="button" disabled={busy} onClick={() => envoyer({ demande: 'cloture' }, tr('Demande de clôture envoyée.'))}>{tr('Demander la clôture')}</button>}
+            {!open && !s.demande && <button type="button" disabled={busy} onClick={() => envoyer({ demande: 'reouverture' }, tr('Demande de réouverture envoyée.'))}>{tr('Demander la réouverture')}</button>}
           </div>
         </div>
       )}
       {!isClient && s.demande && (
         <div className="row wrap gap">
           <label>{tr('Motif du refus (10 caractères au moins, visible du client)')}<input value={motif} maxLength={2000} onChange={(e) => setMotif(e.target.value)} /></label>
-          <button type="button" disabled={motif.trim().length < 10} onClick={() => track(() => run(() => api(`/tickets/${enc}/demande-client/refus`, { method: 'POST', json: { motif } }), tr('Demande refusée.')))}>{tr('Refuser la demande')}</button>
+          <button type="button" disabled={busy || motif.trim().length < 10} onClick={() => track(() => run(() => api(`/tickets/${enc}/demande-client/refus`, { method: 'POST', json: { motif } }), tr('Demande refusée.')))}>{tr('Refuser la demande')}</button>
           <span className="muted small">{tr('Pour accepter une demande de clôture : clore le ticket.')}</span>
         </div>
       )}
@@ -75,7 +76,7 @@ export default function SuiviClient({ t, enc, isClient, run, open }) {
       {!isClient && open && (
         <div className="row wrap gap">
           <label>{tr('Nouvelle action demandée au client')}<input value={libelle} maxLength={500} onChange={(e) => setLibelle(e.target.value)} /></label>
-          <button type="button" disabled={libelle.trim().length < 3} onClick={async () => { if (await track(() => run(() => api(`/tickets/${enc}/actions-client`, { method: 'POST', json: { libelle } }), tr('Action ajoutée.')))) setLibelle('') }}>{tr('Demander cette action')}</button>
+          <button type="button" disabled={busy || libelle.trim().length < 3} onClick={async () => { if (await track(() => run(() => api(`/tickets/${enc}/actions-client`, { method: 'POST', json: { libelle } }), tr('Action ajoutée.')))) setLibelle('') }}>{tr('Demander cette action')}</button>
         </div>
       )}
       <ActionStatus state={status} />

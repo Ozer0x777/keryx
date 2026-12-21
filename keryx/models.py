@@ -27,6 +27,10 @@ from .db import Base
 from .ids import utcnow, uuid7
 
 ROLES = ("admin", "manager", "analyst", "client")
+# Compte de service du modèle de langage local (ADR-0039). Volontairement absent de ROLES et de modes.ROLES : aucun mode
+# ne l'admet à la connexion, aucune session ne peut donc lui appartenir, et un Admin ne peut pas en créer un.
+ROLE_SERVICE_LLM = "service_llm"
+NOM_SERVICE_LLM = "service-llm"
 
 # Statuts calqués sur les phases ISO/IEC 27035-1 (détection → évaluation → réponse → enseignements).
 STATUSES = (
@@ -339,6 +343,63 @@ class Comment(Base):
     author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     body_html: Mapped[str] = mapped_column(Text)
     visible_client: Mapped[bool] = mapped_column(Boolean, default=False)
+    # « humain » ou « llm » : un commentaire du modèle local est étiqueté comme tel (ADR-0039).
+    source: Mapped[str] = mapped_column(String(8), default="humain", server_default="humain")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+STATUTS_ANALYSE = ("en_attente", "en_cours", "terminee", "attente_logs", "erreur", "suspendue", "annulee")
+
+
+class AnalyseLlm(Base):
+    """Analyse d'un ticket par le modèle de langage local : une ligne par version, traitée une à la fois (ADR-0039).
+    [exigences à vérifier avant fusion, voir l'ADR]"""
+    __tablename__ = "analyses_llm"
+    __table_args__ = (UniqueConstraint("ticket_id", "version", name="uq_analyse_llm_version"),)
+    id: Mapped[str] = _id()
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"), index=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    statut: Mapped[str] = mapped_column(String(16), default="en_attente", index=True)
+    demandee_par: Mapped[str] = mapped_column(String(120))        # nom d'utilisateur, ou « systeme » à l'arrivée du ticket
+    modele: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    version_prompt: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    jetons_contexte: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    duree_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comment_id: Mapped[str | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"), nullable=True)
+    # Demande de logs du modèle : {"equipement": ..., "debut": ..., "fin": ..., "type": ..., "motif": ...}
+    demande_logs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    erreur: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt: Mapped[str | None] = mapped_column(Text, nullable=True)   # texte exact envoyé au modèle, conservé pour l'audit
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LogAnalyse(Base):
+    """Logs ajoutés à un ticket par un analyste à la demande du modèle local, ou de sa propre initiative (ADR-0039).
+    Texte brut borné, empreinte SHA-256 ; distinct des pièces jointes, qui sont des preuves analysées en binaire."""
+    __tablename__ = "logs_analyse"
+    id: Mapped[str] = _id()
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"), index=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    auteur_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    nom: Mapped[str] = mapped_column(String(200))
+    contenu: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EvaluationLlm(Base):
+    """Pouce haut (+1) ou bas (-1) d'un analyste sur une version d'analyse. Conservée, jamais lue par le modèle tant que
+    le réglage llm_retours_actifs est faux (ADR-0039)."""
+    __tablename__ = "evaluations_llm"
+    __table_args__ = (UniqueConstraint("analyse_id", "analyste_id", name="uq_evaluation_llm"),)
+    id: Mapped[str] = _id()
+    analyse_id: Mapped[str] = mapped_column(ForeignKey("analyses_llm.id", ondelete="CASCADE"), index=True)
+    analyste_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[int] = mapped_column(Integer)
+    comment_id: Mapped[str | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

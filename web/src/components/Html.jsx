@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 
 // Journal brut (blocs <pre><code>) : adresses IP et compte visé mis en évidence. Seul le texte est découpé, en nœuds
 // texte et <mark> créés ici : le contenu n'est jamais réinterprété comme du HTML.
@@ -34,8 +34,12 @@ export function surligner(racine) {
 }
 
 // Le HTML affiché ici (description, commentaires, synthèse) est assaini côté serveur (nh3, liste blanche).
-export default function Html({ html, highlight = false }) {
+// Mémorisé : tant que le HTML ne change pas, le bloc n'est pas redessiné et ses images ne sont pas redemandées (chaque
+// chargement d'une image inscrit une consultation dans la chaîne de possession de la pièce).
+function Html({ html, highlight = false }) {
   const ref = useRef(null)
   useEffect(() => { if (highlight && ref.current) surligner(ref.current) }, [html, highlight])
   return <div ref={ref} className="rich-content" dangerouslySetInnerHTML={{ __html: html || '' }} />
 }
+
+export default memo(Html)

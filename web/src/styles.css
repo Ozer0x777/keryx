@@ -276,7 +276,16 @@ label.check input { flex: none; }
 .timeline li > span { overflow-wrap: anywhere; min-width: 0; }
 .comment { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 10px; }
 .comment.internal { background: var(--warn-soft); border-color: var(--warn-border); }
+.comment.llm { background: var(--accent-bg); border-color: var(--accent); }
+.analyses-llm { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
+.analyses-llm li { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; }
 .comment-head { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+/* Destination du commentaire en cours, dite avant l'envoi ; brouillon resté sur un ticket clos. */
+.comment-dest { margin: 6px 0 0; padding: 6px 10px; border-radius: var(--radius); border: 1px solid var(--border); font-size: 13px; }
+.comment-dest.interne { background: var(--warn-soft); border-color: var(--warn-border); }
+.comment-dest.client { background: var(--danger-bg-soft); border-color: var(--danger-border); }
+.draft-kept { border: 1px dashed var(--border-strong); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 10px; }
+.reload-error .small-btn, .error .small-btn { margin-left: 8px; }
 
 /* Éditeur et contenu riche */
 .editor { border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); margin-bottom: 10px; }

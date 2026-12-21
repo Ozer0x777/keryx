@@ -10,9 +10,9 @@ COMMANDE = ('Powershell process spawned with suspicious command line: "C:\\\\Win
 
 
 def test_titre_court_coupe_sur_un_mot():
-    t = short_title(COMMANDE, "GOAD-SRV02")
+    t = short_title(COMMANDE, "SRV-TEST02")
     desc = t.rsplit(" — ", 1)[0]
-    assert len(desc) <= TITLE_MAX + 1 and desc.endswith("…") and t.endswith(" — GOAD-SRV02")
+    assert len(desc) <= TITLE_MAX + 1 and desc.endswith("…") and t.endswith(" — SRV-TEST02")
     assert COMMANDE.startswith(desc[:-1])                      # début intact, rien d'inventé
     assert short_title("sshd: brute force", "srv") == "sshd: brute force — srv"
     assert short_title("ligne\n  avec   espaces", "") == "ligne avec espaces — agent inconnu"

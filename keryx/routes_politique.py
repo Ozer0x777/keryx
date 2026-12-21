@@ -205,7 +205,7 @@ def register(app, ctx) -> None:
 
     @app.get("/api/v1/politique/{client}/export")
     def export_client(client: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        """Restitution de toutes les données du client (PDIS IV.5.2.b) : archive ZIP avec manifeste d'empreintes."""
+        """Restitution des données du client (PDIS IV.5.2.b) : archive ZIP de ce qu'il voit déjà, avec manifeste d'empreintes."""
         from fastapi import Response
         from . import restitution
         require_role(user, "manager")

@@ -14,11 +14,12 @@ from datetime import timedelta
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import astreinte, audit, observables
+from . import analyse_llm, astreinte, audit, observables
 from .config import Settings
+from .db import verrouiller_ligne
 from .ids import as_utc, parse_wazuh_timestamp, utcnow
 from .mitre import enrich
-from .models import Notification, RawAlert, Tenant, Ticket, TicketEvent, tlp_initial
+from .models import TERMINAL_STATUSES, Notification, RawAlert, Tenant, Ticket, TicketEvent, tlp_initial
 from .notify import queue_new_ticket
 from .sanitize import clean_html, esc
 from .severity import criticite_initiale, importance_from_alert
@@ -198,8 +199,9 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
     wazuh_id = _str(alert.get("id"), 64) or None
 
     # Sérialise l'ingestion par client (PostgreSQL : verrou de ligne ; SQLite : sans effet, déjà sérialisé) :
-    # deux alertes simultanées de même règle et même agent ne créent plus deux tickets.
-    db.execute(select(Tenant.id).where(Tenant.id == tenant.id).with_for_update())
+    # deux alertes simultanées de même règle et même agent ne créent plus deux tickets. FOR NO KEY UPDATE : les
+    # ingestions s'excluent entre elles sans bloquer l'ajout de lignes rattachées au client par une autre requête.
+    db.execute(select(Tenant.id).where(Tenant.id == tenant.id).with_for_update(key_share=True))
 
     # Idempotence : une alerte déjà reçue (même identifiant Wazuh) n'est pas comptée deux fois
     # (le script Wazuh réessaie après un délai dépassé).
@@ -216,10 +218,16 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
             Ticket.tenant_id == tenant.id,
             Ticket.rule_id == rule_id,
             Ticket.agent_id == agent_id,
-            Ticket.status.in_(("nouveau", "en_evaluation", "en_reponse")),
+            Ticket.status.not_in(TERMINAL_STATUSES),
         ).order_by(Ticket.last_seen_at.desc())
     ).all()
     existing = next((t for t in candidates if as_utc(t.last_seen_at) >= window_start), None)
+    if existing is not None:
+        # Verrou de ligne du ticket avant le journal d'audit (même ordre que l'API), puis relecture : un ticket clos
+        # entre-temps par l'équipe ne reçoit plus l'alerte, un nouveau ticket est ouvert.
+        existing = verrouiller_ligne(db, Ticket, existing.id)
+        if existing is not None and existing.status in TERMINAL_STATUSES:
+            existing = None
 
     if existing:
         existing.occurrences += 1
@@ -268,4 +276,6 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
     notifications += astreinte.queue_new_ticket(db, settings, tenant, ticket, actor)   # équipe (ADR-0032)
     audit.record(db, actor, "ticket.create", "ticket", ref, tenant.id,
                  {"rule_id": rule_id, "level": level, "alert_sha256": raw_hash})
+    if settings.llm_actif:   # analyse assistée par le modèle local, mise en file (ADR-0039)
+        analyse_llm.mettre_en_file(db, ticket, "systeme")
     return IngestResult("created", ticket, notifications=notifications)

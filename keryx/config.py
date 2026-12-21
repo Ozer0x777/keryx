@@ -26,6 +26,10 @@ def _int(name: str, default: int) -> int:
     return int(os.environ.get(name, str(default)))
 
 
+def _float(name: str, default: float) -> float:
+    return float(os.environ.get(name, str(default)))
+
+
 @dataclass
 class Settings:
     # SQLite pour les tests, PostgreSQL en production (ADR-0002).
@@ -63,6 +67,9 @@ class Settings:
     cookie_secure: bool = field(default_factory=lambda: _bool("KERYX_COOKIE_SECURE", True))
     session_hours: int = field(default_factory=lambda: _int("KERYX_SESSION_HOURS", 8))
     max_failed_logins: int = 5
+    # Dépôts de pièces par utilisateur et par minute (réponse 429 au-delà). Large pour l'usage normal : borne le coût
+    # de l'antivirus et du contrôle des archives qu'un seul compte peut imposer (ADR-0008, complément du 21/12/2026).
+    depot_piece_user_limit: int = field(default_factory=lambda: _int("KERYX_DEPOT_PIECE_USER_LIMIT", 30))
     # Tentatives de connexion par adresse IP et par 5 minutes. À relever derrière un proxy partagé (ADR-0010).
     login_user_limit: int = field(default_factory=lambda: _int("KERYX_LOGIN_USER_LIMIT", 10))
     login_ip_limit: int = field(default_factory=lambda: _int("KERYX_LOGIN_IP_LIMIT", 30))
@@ -167,6 +174,28 @@ class Settings:
     # Recherches par minute : par utilisateur (à rapprocher du quota réel de la clé employée) et par client.
     virustotal_user_limit: int = field(default_factory=lambda: _int("KERYX_VIRUSTOTAL_USER_LIMIT", 4))
     virustotal_client_limit: int = field(default_factory=lambda: _int("KERYX_VIRUSTOTAL_CLIENT_LIMIT", 20))
+
+    # Analyse assistée par un modèle de langage local (ADR-0039). Désactivée par défaut : sans elle, aucun ticket n'est mis
+    # en file et rien ne sort. Le serveur du modèle (API compatible OpenAI, ex. llama-server) est sur la même machine :
+    # son adresse est un réglage de l'exploitant, jamais une saisie d'utilisateur.
+    llm_actif: bool = field(default_factory=lambda: _bool("KERYX_LLM_ACTIF", False))
+    llm_url: str = field(default_factory=lambda: os.environ.get("KERYX_LLM_URL", "http://127.0.0.1:18085"))
+    # Clé d'API du serveur du modèle, facultative (en-tête Authorization) ; ne figure dans aucun journal.
+    llm_cle_api: str | None = field(default_factory=lambda: os.environ.get("KERYX_LLM_CLE_API") or None, repr=False)
+    llm_modele: str = field(default_factory=lambda: os.environ.get("KERYX_LLM_MODELE", "modele-local"))
+    # Fenêtre de contexte du serveur, en jetons, et part réservée à la réponse (raisonnement compris).
+    llm_contexte_max: int = field(default_factory=lambda: _int("KERYX_LLM_CONTEXTE_MAX", 32768))
+    llm_sortie_max: int = field(default_factory=lambda: _int("KERYX_LLM_SORTIE_MAX", 3072))
+    # Part du contexte donnée aux logs ajoutés par les analystes, en jetons (le reste va au ticket et aux alertes).
+    llm_budget_logs: int = field(default_factory=lambda: _int("KERYX_LLM_BUDGET_LOGS", 10000))
+    llm_temperature: float = field(default_factory=lambda: _float("KERYX_LLM_TEMPERATURE", 0.1))
+    # Délai d'une analyse (secondes) ; une analyse « en cours » plus ancienne que ce délai, doublé, passe en erreur.
+    llm_delai_s: int = field(default_factory=lambda: _int("KERYX_LLM_DELAI_S", 180))
+    # Intervalle de relève de la file par le processus Keryx (0 : seulement la commande keryx travailleur-llm).
+    # Avec plusieurs processus, un seul doit l'avoir non nul.
+    llm_poll_s: int = field(default_factory=lambda: _int("KERYX_LLM_POLL_S", 5))
+    # Taille maximale de logs acceptés en une fois (octets).
+    llm_log_max_octets: int = field(default_factory=lambda: _int("KERYX_LLM_LOG_MAX_OCTETS", 400_000))
 
     # Interface web (fichiers construits par Vite)
     web_dist: str = field(default_factory=lambda: os.environ.get(

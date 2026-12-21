@@ -37,7 +37,8 @@ export default function Section({ id, title, summary, tools, children, className
     wasFilled.current = Boolean(filled)
   }, [filled])
   return (
-    <section className={`card section fold ${className}`.trim()} aria-label={title}>
+    // `data-section` : identifiant stable du panneau, indépendant de la langue (le titre, lui, est traduit).
+    <section className={`card section fold ${className}`.trim()} aria-label={title} data-section={id}>
       <details open={open} onToggle={(e) => { setOpen(e.currentTarget.open); onToggle?.(e.currentTarget.open) }}>
         <summary><h2>{title}</h2>{summary && <span className="fold-summary">{summary}</span>}</summary>
         <div className="section-body">

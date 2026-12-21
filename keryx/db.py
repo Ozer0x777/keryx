@@ -1,7 +1,7 @@
 """Accès base de données (SQLAlchemy 2). SQLite en test, PostgreSQL en production."""
 from __future__ import annotations
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -38,6 +38,21 @@ def make_engine(url: str, immediate: bool = True) -> Engine:
 
 def make_session_factory(engine: Engine):
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def verrouiller_ligne(db: Session, modele, ident):
+    """Relit une ligne en la verrouillant jusqu'à la fin de la transaction, pour une écriture qui dépend de son état
+    (statut d'un ticket, par exemple). Renvoie l'objet relu, ou None s'il n'existe plus.
+
+    PostgreSQL : SELECT … FOR NO KEY UPDATE. Deux écritures sur la même ligne passent l'une après l'autre, et la seconde
+    relit l'état laissé par la première ; l'ajout de lignes liées par clé étrangère n'est pas bloqué. SQLite : simple
+    relecture, les écritures sont déjà sérialisées (BEGIN IMMEDIATE).
+
+    Ordre d'acquisition, le même partout pour éviter les interblocages : ligne du client (ingestion), ligne du ticket
+    (plusieurs tickets : par identifiant croissant), verrou du journal d'audit, verrou de la file d'analyses. À appeler avant toute modification de l'objet dans la
+    session : la relecture écrase les attributs en mémoire."""
+    return db.scalars(select(modele).where(modele.id == ident).with_for_update(key_share=True)
+                      .execution_options(populate_existing=True)).first()
 
 
 def serialize_writes(db: Session, lock_id: int) -> None:
