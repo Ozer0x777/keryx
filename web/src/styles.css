@@ -229,6 +229,16 @@ label.check input { flex: none; }
 .parc-detail h2 { margin: 2px 0; font-size: 18px; }
 .parc-detail h3 { margin: 0 0 6px; }
 .parc-detail p { margin: 0; }
+/* Catalogue des règles (ADR-0040) : liste et détail côte à côte, l'un sous l'autre sur écran étroit. */
+.regles-layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.regles-layout > div:first-child { flex: 3 1 640px; min-width: 0; }
+.regle-detail { flex: 1 1 320px; max-width: 440px; min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.regle-detail h2 { margin: 2px 0; font-size: 18px; }
+.regle-detail h3 { margin: 0 0 6px; }
+.regle-detail p { margin: 0; }
+.regle-detail ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+table.grid tr.selected td { background: var(--surface-3); }
+.grid td .pill + .pill { margin-left: 4px; }
 .pill .dot { width: 7px; height: 7px; margin-right: 6px; background: currentColor; vertical-align: 1px; }
 .grid tr.selected td { background: var(--accent-bg); }
 .danger-text { color: var(--danger); }

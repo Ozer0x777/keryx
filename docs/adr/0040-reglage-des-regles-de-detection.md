@@ -1,0 +1,81 @@
+# ADR-0040 : Catalogue et réglage des règles de détection Wazuh
+
+- **Statut** : lot 1 (catalogue et indicateurs) implémenté sur la branche `feature/regles-wazuh` (21/12/2026). Lots
+  suivants acceptés par le mainteneur le 21/12/2026, à implémenter. Deux points restent à trancher (voir la fin).
+- **Contexte** : les mêmes faux positifs reviennent d'une semaine à l'autre et rien dans Keryx ne montre quelle règle
+  les produit. Keryx ne tient ni la liste des règles de détection par client ni le bulletin d'état des règles que
+  demande PDIS : la couverture était notée « Wazuh » (`docs/conformite/couverture-pdis.md`). Le mainteneur demande un
+  Kanban de réglage des règles et, à terme, la gestion des règles Wazuh depuis Keryx. Wazuh 5.0.0, publié le
+  15/12/2026, déplace la détection dans l'indexeur avec des règles de type Sigma et retire les routes `/rules`,
+  `/decoders` et `/logtest` de son API (fichier `api/api/spec/spec.yaml` du tag `v5.0.0`, relu le 21/12/2026) :
+  le format XML de Wazuh 4.x n'a pas d'avenir.
+- **Décision** :
+  1. **Catalogue par client** (lot 1). Table `regles_client` : une ligne par règle et par client, tenue par
+     l'ingestion sous le verrou d'ingestion du client (identifiant, description, niveau et groupes de la dernière
+     alerte, première et dernière alerte, alertes reçues hors doublons). Jamais partagée entre clients. Remplie à la
+     migration 0039 à partir des tickets existants. Données internes à l'équipe : ni portail, ni archive de
+     restitution ; détruite avec le client.
+  2. **Indicateurs calculés à la demande** (lot 1), sur les tickets créés dans une fenêtre glissante (30 jours par
+     défaut, 1 à 366) : tickets, tickets qualifiés (avec verdict), faux positifs, **taux de faux positifs = faux
+     positifs / tickets qualifiés** (vide sans ticket qualifié), même taux pondéré par les alertes regroupées,
+     tickets non qualifiés, vrais positifs, délai moyen de qualification, alertes brutes reçues dans la fenêtre,
+     incidents avérés sur 180 jours (signalés pour ne pas régler à l'aveugle une règle qui a déjà servi), criticité
+     imposée. Un ticket rouvert perd son verdict et sort des tickets qualifiés. Rien n'est recopié : un verdict corrigé
+     change aussitôt le taux.
+  3. **Réglage décrit indépendamment du format** (lots 3 à 7) : règle, type (exception ciblée, changement de niveau,
+     désactivation, nouvelle règle), conditions typées, motif, origine (veille, demande du client, faux positifs,
+     seuil), tickets qui le prouvent. Circuit en six états, sur un Kanban : à examiner, proposé, validé, déployé,
+     vérifié, abandonné. La validation est faite par un manager **autre que l'auteur**. « Vérifié » compare les
+     14 jours avant et après le déploiement. Une règle qui dépasse un seuil (50 % de faux positifs sur au moins
+     10 tickets qualifiés en 30 jours, réglables par client ; choix du projet) entre seule dans « à examiner ».
+  4. **Points d'application** :
+     - **Wazuh, à la main** : Keryx génère le bloc XML 4.x (construit par un générateur XML, jamais par concaténation
+       de texte libre ; valeurs typées), un humain le dépose et le déclare déployé, ce qui met à jour la version du jeu
+       de règles du client (`version_regles`, déjà reportée sur chaque ticket).
+     - **Wazuh, envoyé par Keryx** (demande du mainteneur, lot 8, facultatif par client) : second compte d'API dédié,
+       distinct du compte de lecture, avec l'accord écrit du client. Keryx n'écrit que son propre fichier
+       (`keryx_<CLE>.xml` dans `etc/rules`), teste le réglage avec `PUT /logtest` en rejouant les alertes brutes
+       conservées, dépose le fichier (`PUT /rules/files/{filename}`, l'ancien est gardé), puis le rechargement
+       (`PUT /manager/analysisd/reload`, présent en 4.14.10 et 4.14.11) reste décidé par un humain ; retour arrière en
+       un clic. **Refusé sur un manager partagé entre plusieurs clients** : le droit `rules:update` de Wazuh ne se
+       limite pas à un fichier (ressource `*:*:*`), un compte qui peut écrire le fichier de Keryx peut éteindre une
+       détection pour tous les clients du manager. Wazuh 4.x seulement. Amende l'ADR-0030 (lecture seule) pour ces
+       seuls clients.
+     - **Keryx, à l'ingestion** (lot 6) : exception propre à un client, avec date de fin obligatoire et compteur des
+       alertes écartées. Voir le point à trancher n° 1.
+  5. **Manager partagé** : la syntaxe 4.x n'a pas de condition sur le groupe d'agents. Sur un manager déclaré
+     partagé, ni remplacement de règle (`overwrite="yes"`) ni désactivation : seules des règles filles qui visent des
+     agents nommés du parc du client. Plage d'identifiants 110000 à 119999 réservée à Keryx, allouée par manager.
+  6. **Interface** : entrée « Règles » du menu de l'équipe, après « Parc Wazuh ». Le Kanban des réglages réutilisera
+     un composant de tableau commun sorti de la page Kanban des tickets.
+- **Lots** : 1. catalogue et indicateurs (fait) ; 2. composant Kanban commun ; 3. réglages (API, Kanban, fiche) ;
+  4. entrée automatique et seuils ; 5. générateur XML 4.x et export du fichier du client ; 6. exception appliquée par
+  Keryx ; 7. vérification avant et après, bulletin d'état des règles et registre exportable ; 8. envoi par Keryx à
+  Wazuh (managers dédiés, Wazuh 4.x).
+- **Exigences** (PDIS v2.0, lu le 21/12/2026) :
+  - **IV.2.1.i** : liste par commanditaire des règles mises en œuvre ou l'ayant été, avec dates d'introduction et de
+    retrait, historique ; une règle retirée est marquée, jamais supprimée ; les modifications propres à un
+    sous-périmètre sont détaillées. Le catalogue (lot 1) en est la base ; les dates d'introduction et de retrait
+    viennent des réglages déployés (lots 3 à 7).
+  - **IV.2.1.j, k, l** : bulletin d'état des règles au moins mensuel (créées, modifiées, retirées, motif), protégé ;
+    hebdomadaire recommandé (lot 7).
+  - **IV.2.1.h** : politique de marquage (identifiant, version, propriétaire, auteur, source, dates, sensibilité,
+    diffusion, consignes d'analyse) : champs à ajouter au catalogue (lot 3).
+  - **IV.2.1.m, n, o** : règles de la liste implémentées ; ajouts tracés ; échec d'implémentation signalé au client.
+  - **IV.4.3.1.c** : revue de la liste des règles et des bulletins en comité opérationnel.
+  - **IV.5.1.e** : nombre de règles, règles créées, modifiées ou retirées par mois selon l'origine, classement des
+    20 règles les plus déclenchées ; **IV.5.1.f** : délai moyen de mise à jour des règles après une demande du client.
+  - **IV.3.8.g** : cloisonnement par client.
+  - ISO/IEC 27001/27002:2022 (gestion des changements, séparation des tâches) : texte non consulté, à vérifier avant
+    de le citer.
+- **Conséquences** : une écriture de plus par alerte ingérée (ligne du catalogue, sous le verrou déjà pris) ; un index
+  `(tenant_id, rule_id, created_at)` sur les tickets ; le générateur XML 4.x devra être remplacé par un générateur
+  Sigma au passage à Wazuh 5.
+- **Essais** : aucun exemple XML n'a encore été exécuté ; à essayer sur la préproduction (Wazuh 4.14.10) avant le
+  lot 5, et consigner ici. À vérifier aussi : l'absence de condition sur le groupe d'agents, la forme du champ
+  `location` à passer à `PUT /logtest`, l'effet d'une règle fille de niveau 0 sur les corrélations de la règle mère.
+- **À trancher par le mainteneur** :
+  1. Keryx peut-il écarter lui-même des alertes, sans créer de ticket (exception à l'ingestion, lot 6) ? Variante :
+     créer le ticket et le clore automatiquement en faux positif.
+  2. Date prévue du passage à Wazuh 5 : elle fixe l'effort à mettre dans les lots 5 et 8.
+- **Tests** : `tests/test_regles.py`, `tests/test_migrations.py` (remplissage du catalogue), `e2e/scenarios/99-regles.mjs`.

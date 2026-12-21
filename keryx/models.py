@@ -246,6 +246,7 @@ class Ticket(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "seq"),
         Index("ix_ticket_dedup", "tenant_id", "rule_id", "agent_id", "status"),
+        Index("ix_ticket_regle_periode", "tenant_id", "rule_id", "created_at"),   # indicateurs par règle (ADR-0040)
     )
     id: Mapped[str] = _id()
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
@@ -556,6 +557,27 @@ class WazuhAgent(Base):
     status_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)          # vu par Keryx
     missed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")   # relevés consécutifs sans cet agent
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RegleClient(Base):
+    """Règle de détection Wazuh vue chez un client : liste des règles par client et historique (PDIS IV.2.1.i), base
+    du catalogue des règles et du suivi de leur réglage (ADR-0040). Tenue par l'ingestion : une ligne par règle et par
+    client, jamais partagée entre clients (PDIS IV.3.8.g). Données internes à l'équipe : ni portail ni restitution."""
+    __tablename__ = "regles_client"
+    __table_args__ = (UniqueConstraint("tenant_id", "rule_id", name="uq_regle_client"),)
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    rule_id: Mapped[str] = mapped_column(String(32))
+    # Description, niveau et groupes de la dernière alerte reçue (une mise à jour de Wazuh peut les changer).
+    description: Mapped[str] = mapped_column(String(500), default="")
+    niveau: Mapped[int] = mapped_column(Integer, default=0)
+    groupes: Mapped[list] = mapped_column(JSON, default=list)
+    # alerte : connue par les alertes reçues ; api : lue dans l'API du manager (lot ultérieur, ADR-0040).
+    source: Mapped[str] = mapped_column(String(8), default="alerte", server_default="alerte")
+    premiere_vue_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    derniere_vue_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Alertes reçues au-dessus du seuil d'ingestion (tickets créés ou complétés), hors doublons ; sans limite de durée.
+    alertes_total: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class WazuhAgentEvent(Base):

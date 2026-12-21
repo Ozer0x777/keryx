@@ -14,7 +14,7 @@ from datetime import timedelta
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, astreinte, audit, observables
+from . import analyse_llm, astreinte, audit, observables, regles
 from .config import Settings
 from .db import verrouiller_ligne
 from .ids import as_utc, parse_wazuh_timestamp, utcnow
@@ -210,6 +210,10 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
                                                 RawAlert.wazuh_id == wazuh_id).limit(1)).first()
         if dup:
             return IngestResult("duplicate", db.get(Ticket, dup.ticket_id))
+
+    # Catalogue des règles du client (PDIS IV.2.1.i, ADR-0040), sous le verrou du client pris plus haut.
+    regles.observer(db, tenant.id, rule_id, _str(rule.get("description"), 500) or "Alerte Wazuh", level,
+                    _str_list(rule.get("groups")), now)
 
     # Dédoublonnage : même client, même règle, même agent, ticket encore ouvert, vu récemment.
     window_start = now - timedelta(minutes=settings.dedup_minutes)

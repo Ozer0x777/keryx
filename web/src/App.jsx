@@ -16,6 +16,7 @@ import MitrePage from './pages/MitrePage.jsx'
 import Politique from './pages/Politique.jsx'
 import Parc from './pages/Parc.jsx'
 import Profile from './pages/Profile.jsx'
+import Regles from './pages/Regles.jsx'
 import Reports from './pages/Reports.jsx'
 import Ticket from './pages/Ticket.jsx'
 import TicketReport from './pages/TicketReport.jsx'
@@ -90,6 +91,7 @@ export default function App() {
           <Route path="/tickets" element={<Tickets />} />
           <Route path="/kanban" element={<Kanban />} />
           <Route path="/parc" element={<Parc />} />
+          <Route path="/regles" element={<Regles />} />
           <Route path="/tickets/:ref" element={<TicketRoute />} />
           <Route path="/tickets/:ref/rapport" element={<TicketReport />} />
           <Route path="/tickets/:ref/rapport-analyse" element={<RapportAnalyse />} />

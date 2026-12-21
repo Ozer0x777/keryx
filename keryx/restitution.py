@@ -58,6 +58,7 @@ from .models import (
     Portail,
     PortailMesure,
     RawAlert,
+    RegleClient,
     SyncVersion,
     Template,
     Tenant,
@@ -246,6 +247,7 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
         ("boites_de_reception", InboxItem, InboxItem.ticket_ref.in_(refs)),
         ("horodatages", Timestamp, Timestamp.tenant_id == tenant.id),
         ("tickets", Ticket, Ticket.tenant_id == tenant.id),
+        ("regles", RegleClient, RegleClient.tenant_id == tenant.id),     # catalogue interne (ADR-0040), jamais exporté
         ("parc_evenements", WazuhAgentEvent, WazuhAgentEvent.tenant_id == tenant.id),
         ("parc_agents", WazuhAgent, WazuhAgent.tenant_id == tenant.id),
         ("modeles", Template, Template.tenant_id == tenant.id),

@@ -26,7 +26,7 @@ Statuts :
 |---|---|---|---|
 | IV.1.g | Consentement du client avant toute communication d'informations | Couvert | Recherche VirusTotal refusée tant que le manager n'a pas enregistré l'accord du client (« Politique des clients »), `test_virustotal.py` |
 | IV.2.1.b, c | Catégories d'incidents redoutés ; recommandé : ETSI GS ISI | Partiel | Classification ETSI GS ISI sur le ticket (`routes_isi.py`) ; la liste des incidents redoutés est un document du prestataire |
-| IV.2.1.g à p | Règles de détection : marquage, liste versionnée, bulletin mensuel, registre des ajouts | Wazuh | Les règles vivent dans Wazuh ; Keryx ne tient ni liste versionnée ni bulletin d'état des règles |
+| IV.2.1.g à p | Règles de détection : marquage, liste versionnée, bulletin mensuel, registre des ajouts | Partiel | Catalogue des règles par client tenu par l'ingestion, avec indicateurs par règle (`routes_regles.py`, ADR-0040, `test_regles.py`) ; le marquage (h), les dates d'introduction et de retrait (i) et le bulletin d'état (j) viennent avec les lots suivants de l'ADR-0040 ; l'écriture des règles reste dans Wazuh |
 | IV.2.1.q, r | Qualification (véracité, gravité) selon une échelle établie avec le client | Couvert | Verdict, dommages et importance, grille de gravité par client (`severity.py`), gravité proposée (ADR-0028) |
 | IV.2.1.s | Recommandé : échelle de gravité de l'annexe C d'ISO/IEC 27035 | Partiel | Échelle à quatre niveaux propre à Keryx, réglable par client ; non alignée mot pour mot sur l'annexe C |
 | IV.2.1.t, u | Recherche en sources ouvertes : méthode, marquage, prudence | Partiel | Recherches VirusTotal tracées au journal d'audit ; le marquage des règles n'est pas consulté ; la requête part du serveur (voir IV.3.10.a) |

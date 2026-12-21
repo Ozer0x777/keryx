@@ -8,6 +8,7 @@ Les références d'exigence sont reprises du plan de projet. Les normes ISO éta
 | PDIS IV.2.1.aa, IV.2.2.s | Alerte brute conservée avec empreinte | `ingest.py`, `models.RawAlert` | `test_ingest.py` |
 | PDIS IV.2.1.q | Qualification obligatoire avant réponse | `workflow.py`, `api.qualify` | `test_workflow_audit.py` |
 | PDIS IV.2.1.e, r, s | Grille de gravité par client ; délais cibles (SLA) par client | `severity.py`, `sla.py`, `routes_admin.clients_patch` | `test_workflow_audit.py`, `test_admin.py`, `test_work.py` |
+| PDIS IV.2.1.i, IV.5.1.e, IV.3.8.g (ADR-0040) | Catalogue des règles de détection par client, tenu par l'ingestion ; indicateurs par règle (taux de faux positifs, alertes, avérés) ; équipe seulement | `regles.py`, `routes_regles.py`, `models.RegleClient`, `Regles.jsx` | `test_regles.py`, `test_migrations.py`, `99-regles.mjs` |
 | PDIS IV.2.1.bb | Registre chronologique par client, export CSV | `routes_reports.registry` | `test_reports.py` |
 | PDIS IV.2.1.y | Export IODEF (contrôle structurel) ; classification ETSI GS ISI 002 et export IODEF 2.0 « ETSI ISI » (clause 7.4) | `api.export_iodef`, `iodef.py`, `isi.py`, `routes_isi.py`, `IsiPanel.jsx` | `test_reports.py`, `test_isi.py`, `26-etsi-isi.mjs` |
 | PDIS IV.2.2.w | Rétention paramétrable, purge tracée | `retention.py`, `routes_ops.retention_run` | `test_ops.py` |
