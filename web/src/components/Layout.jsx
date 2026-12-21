@@ -34,7 +34,8 @@ export default function Layout() {
     ? [['/admin', t('Administration')]]
     : me.role === 'client'
       ? [['/accueil', t('Accueil')], ['/tickets', t('Mes incidents')], ['/parc', t('Mon parc')], ['/rapports', t('Rapports')]]
-      : [['/tickets', t('Tickets')], ['/kanban', t('Kanban')], ['/parc', t('Parc Wazuh')], ['/pilotage', t('Pilotage')], ['/rapports', t('Rapports')], ...(me.role === 'manager' ? [['/politique', t('Politique des clients')], ['/mitre', t('Table MITRE')], ['/audit', t("Journal d'audit")]] : [])]
+      // Le manager pilote : le Pilotage est en tête de son menu ; l'analyste garde sa file de tickets en premier.
+      : [...(me.role === 'manager' ? [['/pilotage', t('Pilotage')]] : []), ['/tickets', t('Tickets')], ['/kanban', t('Kanban')], ['/parc', t('Parc Wazuh')], ...(me.role === 'manager' ? [] : [['/pilotage', t('Pilotage')]]), ['/rapports', t('Rapports')], ...(me.role === 'manager' ? [['/politique', t('Politique des clients')], ['/mitre', t('Table MITRE')], ['/audit', t("Journal d'audit")]] : [])]
   return (
     <div className="shell">
       <a className="skip" href="#contenu">{t('Aller au contenu')}</a>
