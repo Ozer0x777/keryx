@@ -4,6 +4,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.16.0] : 2026-12-22
+
 **À lire avant la mise à jour** : migrations 0038 (nouvelles tables, colonne `source` des commentaires) et 0039 (catalogue des règles, rempli à partir des tickets existants ; réglages des règles ; alertes écartées ; envois des règles à Wazuh), appliquées par l'image au démarrage. La fonction d'analyse est coupée par défaut. Le retour en 0037 est destructeur : il supprime les analyses, les logs ajoutés, les évaluations et les commentaires de l'analyse automatique et de retour ; sauvegarder la base avant. L'archive de restitution change de contenu (voir Sécurité) : un outil qui la relisait doit être adapté. Nouvelle variable facultative `KERYX_DEPOT_PIECE_USER_LIMIT` (30 dépôts de pièce par minute et par compte par défaut).
 
 ### Ajouté
@@ -23,13 +25,6 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - Menu du manager : le Pilotage passe en tête. L'analyste garde sa file de tickets en premier.
 - Nouveau logo KeryxOps (carré liseré de bleu, K bleu, KERYX en blanc et OPS en bleu clair) dans la barre latérale, sur la page de connexion et en icône d'onglet. Dessiné en tracés SVG, servi avec l'interface, sans police ni ressource externe. Le logiciel garde son nom, Keryx.
 
-### Corrigé
-
-- Qualification : une fois un verdict ou des dommages enregistrés, le choix vide (« À qualifier », ou dommages non renseignés) n'est plus proposé. Il n'était pas envoyé au serveur, qui n'efface rien, alors que le panneau annonçait « Qualification enregistrée » et restait marqué non enregistré.
-- Cloche : après « Tout marquer comme lu », la réponse suivante d'un client recharge de nouveau la fiche ouverte.
-- VirusTotal : une recherche manuelle aboutie vide le champ et n'est plus annoncée comme saisie non enregistrée.
-- Affectation groupée : la liste « Affecter à » ne propose que les personnes qui peuvent recevoir les tickets de chaque client sélectionné, et suit la sélection. Elle gardait la liste du premier ticket choisi.
-
 ### Sécurité
 
 - Contexte Wazuh conservé comme preuve : la pièce n'est plus enregistrée sous le TLP plancher du client. Elle prend le TLP du ticket relevé au plancher, comme les autres pièces, et une sensibilité choisie en dessous est refusée (422). Auparavant, un ticket descendu sous le plancher par un manager faisait descendre la preuve avec lui (ADR-0033).
@@ -43,6 +38,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ### Corrigé
 
+- Qualification : une fois un verdict ou des dommages enregistrés, le choix vide (« À qualifier », ou dommages non renseignés) n'est plus proposé. Il n'était pas envoyé au serveur, qui n'efface rien, alors que le panneau annonçait « Qualification enregistrée » et restait marqué non enregistré.
+- Cloche : après « Tout marquer comme lu », la réponse suivante d'un client recharge de nouveau la fiche ouverte.
+- VirusTotal : une recherche manuelle aboutie vide le champ et n'est plus annoncée comme saisie non enregistrée.
+- Affectation groupée : la liste « Affecter à » ne propose que les personnes qui peuvent recevoir les tickets de chaque client sélectionné, et suit la sélection. Elle gardait la liste du premier ticket choisi.
 - PostgreSQL : deux écritures simultanées sur un même ticket (statut et qualification, clôture et commentaire, double changement de statut) pouvaient laisser un état incohérent, par exemple un ticket en réponse avec le verdict « faux positif » ou un commentaire ajouté après la clôture. Toute écriture verrouille maintenant la ligne du ticket et la relit avant ses contrôles ; une alerte n'est plus rattachée à un ticket clos au même instant, un nouveau ticket est ouvert (ADR-0002, complément du 21/12/2026). SQLite n'était pas touché.
 - PostgreSQL : interblocages possibles, avec une erreur 500, entre la file d'analyses et le journal d'audit (ingestion et relance d'un analyste en même temps), et entre deux fusions croisées ou deux affectations en masse. Le verrou du journal d'audit est toujours pris avant celui de la file, et plusieurs tickets sont verrouillés par identifiant croissant.
 - Analyse automatique : un ticket clos ou fusionné pendant l'appel du modèle recevait quand même le commentaire de l'analyse. L'analyse passe maintenant en erreur sans rien écrire sur le ticket.

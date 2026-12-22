@@ -2,8 +2,8 @@
 
 - **Statut** : lots 1 (catalogue et indicateurs), 2 (composant Kanban commun), 3 (réglages : API, Kanban, fiche), 4
   (entrée automatique et seuils), 5 (générateur XML 4.x), 6 (exception appliquée par Keryx), 7 (vérification,
-  bulletin, registre) et 8 (envoi par Keryx à Wazuh 4.x) implémentés sur la branche `feature/regles-wazuh`
-  (21 et 22/12/2026). Deux points restent à trancher (voir la fin).
+  bulletin, registre) et 8 (envoi par Keryx à Wazuh 4.x) implémentés les 21 et 22/12/2026, publiés dans la
+  0.16.0 (22/12/2026). Deux points restent à trancher (voir la fin).
 - **Contexte** : les mêmes faux positifs reviennent d'une semaine à l'autre et rien dans Keryx ne montre quelle règle
   les produit. Keryx ne tient ni la liste des règles de détection par client ni le bulletin d'état des règles que
   demande PDIS : la couverture était notée « Wazuh » (`docs/conformite/couverture-pdis.md`). Le mainteneur demande un
