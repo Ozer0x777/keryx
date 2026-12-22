@@ -248,7 +248,22 @@ export default function Tickets() {
       setPicked(new Set()); reload()
     } catch (e) { setError(e.message) }
   }
-  useEffect(() => { if (picked.size && !people.length) api('/tickets/' + encodeURIComponent([...picked][0]) + '/assignables').then((r) => setPeople(r.items)).catch(() => {}) }, [picked, people.length])
+  // Affectation groupée : seules les personnes qui peuvent recevoir les tickets de chaque client sélectionné sont
+  // proposées (un ticket par client suffit, la liste dépend du client). Relue quand l'ensemble des clients change.
+  const representants = useMemo(() => {
+    const parClient = new Map()
+    for (const ref of picked) { const c = ref.slice(0, ref.lastIndexOf('-')); if (!parClient.has(c)) parClient.set(c, ref) }
+    return [...parClient.values()].sort().join(' ')
+  }, [picked])
+  useEffect(() => {
+    setPeople([])
+    if (!representants) return undefined
+    let actuel = true
+    Promise.all(representants.split(' ').map((ref) => api('/tickets/' + encodeURIComponent(ref) + '/assignables')))
+      .then((rs) => { if (actuel) setPeople(rs.slice(1).reduce((acc, r) => acc.filter((p) => r.items.some((q) => q.username === p.username)), rs[0].items)) })
+      .catch(() => {})
+    return () => { actuel = false }
+  }, [representants])
 
   const statusChoices = [
     ['', tr('Tous')], [OPEN_STATUSES, tr('Ouverts')], [TO_QUALIFY, tr('À qualifier')], ['cloture,faux_positif', tr('Clôturés et faux positifs')],

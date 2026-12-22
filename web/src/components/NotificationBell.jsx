@@ -37,14 +37,21 @@ export default function NotificationBell() {
   }, [open])
 
   const toggle = async () => {
-    if (!open) { try { const r = await api('/notifications'); setItems(r.items); setUnread(r.unread) } catch { /* silencieux */ } }
+    if (!open) {
+      try {
+        const r = await api('/notifications'); setItems(r.items); setUnread(r.unread)
+        // Une baisse vue ici devient la référence ; une hausse reste à annoncer par le prochain relevé.
+        if (dernier.current !== null && r.unread < dernier.current) dernier.current = r.unread
+      } catch { /* silencieux */ }
+    }
     setOpen(!open)
   }
   const go = async (n) => {
     try { await api('/notifications/read', { method: 'POST', json: { ids: [n.id] } }) } catch { /* silencieux */ }
     setOpen(false); count(); navigate(`/tickets/${encodeURIComponent(n.ref)}`)
   }
-  const readAll = async () => { try { await api('/notifications/read', { method: 'POST' }); setItems(items.map((n) => ({ ...n, read: true }))); setUnread(0) } catch { /* silencieux */ } }
+  // Tout lu : la référence repart de zéro, sinon la prochaine réponse ne serait pas vue comme une hausse.
+  const readAll = async () => { try { await api('/notifications/read', { method: 'POST' }); setItems(items.map((n) => ({ ...n, read: true }))); setUnread(0); dernier.current = 0 } catch { /* silencieux */ } }
 
   return (
     <div className="bell" ref={ref}>
