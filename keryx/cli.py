@@ -22,7 +22,7 @@ import sys
 from sqlalchemy import select
 
 from . import audit, security
-from .config import Settings
+from .config import Settings, sans_taches_de_fond
 from .db import Base, make_engine, make_session_factory
 from .mitre import valid_technique
 from .models import ROLES, ApiKey, MitreMapping, Tenant, User
@@ -357,9 +357,8 @@ def _main(argv: list[str] | None = None) -> int:
         from . import synchro
         from .api import create_app
         from .models import Portail
-        app = create_app(__import__("dataclasses").replace(settings, sync_interval_s=0, wazuh_agents_poll_s=0,
-                                                          astreinte_tick_s=0, notify_retry_interval_s=0,
-                                                          reglages_seuil_s=0))
+        # Une commande ne démarre aucune tâche de fond, analyse par le modèle local comprise.
+        app = create_app(sans_taches_de_fond(settings))
         code = 0
         for p in db.scalars(select(Portail).where(Portail.actif.is_(True))).all():
             r = synchro.synchroniser(app, app.state.SessionLocal, app.state.settings, app.state.box, p.id,

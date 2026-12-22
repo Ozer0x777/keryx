@@ -188,3 +188,32 @@ def test_cloisonnement(papp, db, world, alert, wapi):
         assert c.get("/api/v1/envoi-regles/ACME").status_code == 403
         assert c.post(f"/api/v1/envoi-regles/ACME/{v['id']}/annuler").status_code == 403
     assert db.scalars(select(Reglage)).first() is not None
+
+
+def test_retour_arriere_quand_le_connecteur_n_est_plus_configure(papp, db, world, alert, wapi):
+    """Adresse de l'API retirée ou devenue invalide après un envoi : 409 avec ce qu'il faut corriger, pas une erreur
+    interne ; l'envoi reste dans son état, sans verrou, et le retour arrière repasse une fois le réglage rétabli."""
+    _, m, adm = _pret(papp, db, world, alert, wapi)
+    v = m.post("/api/v1/envoi-regles/ACME").json()
+    assert v["statut"] == "depose"
+    db.rollback()
+    t = db.get(Tenant, world["tenants"]["ACME"].id)
+    bonne, t.wazuh_api_url = t.wazuh_api_url, "http://manager.invalide:55000"      # adresse devenue invalide
+    db.commit()
+    for action in ("annuler", "recharger"):
+        r = m.post(f"/api/v1/envoi-regles/ACME/{v['id']}/{action}")
+        assert r.status_code == 409 and "Adresse de l'API du manager Wazuh refusée" in r.json()["detail"], r.text
+    db.rollback()
+    db.get(Tenant, t.id).wazuh_api_url = bonne
+    db.commit()
+    # L'Admin efface l'adresse : le compte d'écriture part avec elle.
+    assert adm.patch("/api/v1/admin/clients/ACME", json={"wazuh_api_url": ""}).status_code == 200
+    r = m.post(f"/api/v1/envoi-regles/ACME/{v['id']}/annuler")
+    assert r.status_code == 409 and "non configurée" in r.json()["detail"], r.text
+    assert m.post(f"/api/v1/envoi-regles/ACME/{v['id']}/recharger").status_code == 409
+    db.rollback()
+    e = db.get(EnvoiRegles, v["id"])
+    assert e.statut == "depose" and e.verrou is None
+    _configurer(adm, wapi)
+    r = m.post(f"/api/v1/envoi-regles/ACME/{v['id']}/annuler")
+    assert r.status_code == 200 and r.json()["statut"] == "annule", r.text

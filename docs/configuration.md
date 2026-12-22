@@ -28,7 +28,7 @@ Toutes les variables d'environnement lues par Keryx. Le kit Docker (`deploy/dock
 | `KERYX_LLM_CONTEXTE_MAX`, `KERYX_LLM_SORTIE_MAX`, `KERYX_LLM_BUDGET_LOGS` | Fenêtre de contexte du serveur, part réservée à la réponse (raisonnement compris) et part donnée aux logs ajoutés, en jetons | 32768 ; 3072 ; 10000 |
 | `KERYX_LLM_CLE_API` | Clé d'API du serveur du modèle, facultative (en-tête `Authorization: Bearer`) ; jamais journalisée | aucune |
 | `KERYX_LLM_TEMPERATURE`, `KERYX_LLM_DELAI_S` | Température de génération ; délai d'une analyse en secondes : durée complète d'un appel du modèle, connexion (5 s au plus) et lecture comprises (une analyse « en cours » plus vieille que le double passe en erreur) | 0,1 ; 180 |
-| `KERYX_LLM_POLL_S` | Intervalle de relève de la file par le processus Keryx (0 : seulement la commande `keryx travailleur-llm`). Avec plusieurs processus, un seul doit l'avoir non nul | 5 |
+| `KERYX_LLM_POLL_S` | Intervalle de relève de la file par le processus Keryx (0 : seulement la commande `keryx travailleur-llm`). Avec plusieurs processus, un seul doit l'avoir non nul. Les commandes en ligne (`keryx synchroniser`) ne démarrent ni cette relève ni aucune autre tâche de fond | 5 |
 | `KERYX_LLM_LOG_MAX_OCTETS` | Taille maximale de logs ajoutés en une fois par un analyste | `400000` |
 | `KERYX_LOGIN_USER_LIMIT` | Tentatives de connexion par identifiant et par 5 minutes | 10 |
 | `KERYX_LOGIN_IP_LIMIT` | Tentatives de connexion par adresse IP et par 5 minutes | 30 |
