@@ -19,6 +19,7 @@ export function ReglesOnglets({ actif }) {
     <div className="segmented" role="group" aria-label={tr('Vue des règles')}>
       <Link to="/regles" className={actif === 'catalogue' ? 'on' : undefined} aria-current={actif === 'catalogue' ? 'page' : undefined}>{tr('Catalogue')}</Link>
       <Link to="/regles/reglages" className={actif === 'reglages' ? 'on' : undefined} aria-current={actif === 'reglages' ? 'page' : undefined}>{tr('Réglages')}</Link>
+      <Link to="/regles/fichier" className={actif === 'fichier' ? 'on' : undefined} aria-current={actif === 'fichier' ? 'page' : undefined}>{tr('Fichier Wazuh')}</Link>
     </div>
   )
 }

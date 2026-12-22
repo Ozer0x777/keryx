@@ -89,6 +89,9 @@ class Tenant(Base):
     version_regles: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # Seuil de faux positifs qui ouvre seul un réglage « à examiner » (ADR-0040, lot 4) ; vide : valeurs par défaut.
     seuil_reglage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Manager Wazuh dédié à ce client, déclaré par le manager (ADR-0040, lot 5). Faux par défaut : le manager est
+    # tenu pour partagé, et les règles générées sont limitées aux agents du client, sans désactivation.
+    wazuh_manager_dedie: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Stratégie de notification (PDIS IV.2.3.b, d) : criticité minimale par contact (adresse -> criticité ; absent :
     # toutes) réglée par l'Admin avec les contacts ; moyen secondaire (un canal déclaré par l'Admin, choisi par le
     # manager), utilisé quand le courriel échoue, et date de son dernier essai réussi (au moins tous les six mois).
@@ -588,6 +591,7 @@ class Reglage(Base):
     créations, modifications et retraits de règles [PDIS IV.2.1.i, j, n ; IV.5.1.e, f]. Interne à l'équipe."""
     __tablename__ = "reglages"
     __table_args__ = (UniqueConstraint("tenant_id", "seq", name="uq_reglage_seq"),
+                      UniqueConstraint("numero_wazuh", name="uq_reglage_numero_wazuh"),
                       Index("ix_reglage_regle", "tenant_id", "rule_id", "statut"))
     id: Mapped[str] = _id()
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
@@ -602,6 +606,8 @@ class Reglage(Base):
     definition: Mapped[dict] = mapped_column(JSON, default=dict)   # conditions typées, voir keryx/reglages.py
     demande_client_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # IV.5.1.f
     version_regles: Mapped[str | None] = mapped_column(String(120), nullable=True)   # déclarée au déploiement
+    # Numéro de la règle Wazuh 4.x générée (110000 à 119999), attribué à la validation, jamais réutilisé (lot 5).
+    numero_wazuh: Mapped[int | None] = mapped_column(Integer, nullable=True)
     cree_par: Mapped[str] = mapped_column(String(64))
     propose_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
     propose_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

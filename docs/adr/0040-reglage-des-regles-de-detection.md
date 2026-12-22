@@ -1,7 +1,8 @@
 # ADR-0040 : Catalogue et réglage des règles de détection Wazuh
 
-- **Statut** : lots 1 (catalogue et indicateurs), 2 (composant Kanban commun), 3 (réglages : API, Kanban, fiche) et 4
-  (entrée automatique et seuils) implémentés sur la branche `feature/regles-wazuh` (21/12/2026). Lots
+- **Statut** : lots 1 (catalogue et indicateurs), 2 (composant Kanban commun), 3 (réglages : API, Kanban, fiche), 4
+  (entrée automatique et seuils) et 5 (générateur XML 4.x, 22/12/2026) implémentés sur la branche
+  `feature/regles-wazuh` (21/12/2026). Lots
   suivants acceptés par le mainteneur le 21/12/2026, à implémenter. Deux points restent à trancher (voir la fin).
 - **Contexte** : les mêmes faux positifs reviennent d'une semaine à l'autre et rien dans Keryx ne montre quelle règle
   les produit. Keryx ne tient ni la liste des règles de détection par client ni le bulletin d'état des règles que
@@ -52,7 +53,8 @@
        faux positifs faussés). C'est un pansement en attendant le réglage dans Wazuh, que la carte rappelle.
   5. **Manager partagé** : la syntaxe 4.x n'a pas de condition sur le groupe d'agents. Sur un manager déclaré
      partagé, ni remplacement de règle (`overwrite="yes"`) ni désactivation : seules des règles filles qui visent des
-     agents nommés du parc du client. Plage d'identifiants 110000 à 119999 réservée à Keryx, allouée par manager.
+     agents nommés du parc du client. Plage d'identifiants 110000 à 119999 réservée à Keryx (allouée pour tout Keryx au
+     lot 5, ce qui la rend unique sur chaque manager).
   6. **Interface** : entrée « Règles » du menu de l'équipe, après « Parc Wazuh ». Le Kanban des réglages réutilisera
      un composant de tableau commun sorti de la page Kanban des tickets.
 - **Lot 3, tel qu'implémenté** : tables `reglages` (référence `CLIENT-Rn` par client), `reglage_preuves` (tickets du même
@@ -74,8 +76,29 @@
   du client au changement de seuil, de tous les clients par une tâche de fond (`KERYX_REGLAGES_SEUIL_S`, une heure).
   Le réexamen se fait dans une transaction à part, verrou du client pris d'abord comme à l'ingestion : un échec
   n'annule pas la qualification déjà enregistrée.
+- **Lot 5, tel qu'implémenté** : `keryx/wazuh_xml.py` traduit un réglage validé en règle fille Wazuh 4.x, construite par
+  ElementTree à partir des valeurs typées : `if_sid` sur la règle réglée ; agents par `<location type="pcre2">`
+  ancré sur « (nom) » ; adresses et réseaux par `<srcip>` (un par valeur, combinés en « ou ») ; champs `data.*` par
+  `<field>` ou, pour un champ statique de Wazuh (srcip, dstip, ports, protocol, action, id, url, data, extra_data,
+  status, system_name, géolocalisation, srcuser et dstuser par `<user>`), par son option. Chaque valeur est comparée
+  exactement (`^…$`) et échappée octet par octet (`\xHH`) : aucun caractère spécial de XML ni d'expression régulière
+  n'est produit, ce que le générateur contrôle encore avant de rendre la règle. Exception et désactivation : niveau 0 ;
+  changement de niveau : bas de la tranche de la correspondance officielle (informational 1, low 4, medium 7, high 10,
+  critical 14), avec les groupes et la description d'origine quand ils sont sûrs ; l'alerte porte alors le numéro de la
+  règle Keryx. Nouvelle règle : écrite à la main, non générée. Numéro de 110000 à 119999 attribué à la validation,
+  jamais réutilisé ; unique pour tout Keryx (Keryx ne tient pas la liste des managers : c'est la seule façon de le
+  garantir unique sur un manager partagé). **Manager partagé par défaut** : tant que le manager n'est pas déclaré dédié
+  dans la Politique (`tenants.wazuh_manager_dedie`), et même déclaré s'il a un groupe d'agents ou la même API qu'un autre
+  client, chaque règle est limitée aux agents connus du client (parc et tickets, 200 au plus), un agent inconnu du client
+  est refusé et la désactivation n'est pas générée. Fichier `keryx_<CLE>.xml` : réglages validés, déployés ou vérifiés,
+  exceptions avant changements de niveau (la première règle fille qui correspond l'emporte), contenu stable (empreinte
+  SHA-256 inchangée tant que les réglages ne changent pas) et vide quand il n'y a rien à déployer. Aperçu sur la fiche,
+  page « Fichier Wazuh » (réglages inclus et non générés avec la raison, contenu, consignes de dépôt), téléchargement
+  inscrit au journal d'audit avec l'empreinte (`reglage.export_wazuh`), version proposée au déploiement : nom et
+  empreinte du fichier. Manager en Wazuh 5 (version relevée par le parc) : refus explicite, le générateur Sigma reste à
+  écrire. Raisons et avertissements renvoyés avec leur modèle et leurs paramètres, traduits par l'interface.
 - **Lots** : 1. catalogue et indicateurs (fait) ; 2. composant Kanban commun (fait) ; 3. réglages : API, Kanban, fiche (fait) ;
-  4. entrée automatique et seuils (fait) ; 5. générateur XML 4.x et export du fichier du client ; 6. exception appliquée par
+  4. entrée automatique et seuils (fait) ; 5. générateur XML 4.x et export du fichier du client (fait) ; 6. exception appliquée par
   Keryx ; 7. vérification avant et après, bulletin d'état des règles et registre exportable ; 8. envoi par Keryx à
   Wazuh (managers dédiés, Wazuh 4.x).
 - **Exigences** (PDIS v2.0, lu le 21/12/2026) :
@@ -97,10 +120,28 @@
 - **Conséquences** : une écriture de plus par alerte ingérée (ligne du catalogue, sous le verrou déjà pris) ; un index
   `(tenant_id, rule_id, created_at)` sur les tickets ; le générateur XML 4.x devra être remplacé par un générateur
   Sigma au passage à Wazuh 5.
-- **Essais** : aucun exemple XML n'a encore été exécuté ; à essayer sur la préproduction (Wazuh 4.14.10) avant le
-  lot 5, et consigner ici. À vérifier aussi : l'absence de condition sur le groupe d'agents, la forme du champ
-  `location` à passer à `PUT /logtest`, l'effet d'une règle fille de niveau 0 sur les corrélations de la règle mère.
+- **Essais** (22/12/2026, manager `wazuh/wazuh-manager:4.14.10` jetable, même version que la préproduction ;
+  `wazuh-analysisd -t` et `wazuh-logtest` par sa socket ; documentation 4.14 « Rules syntax » et « Custom rules ») :
+  - `location` d'un événement d'agent : « (nom) adresse->chemin » ; c'est aussi la forme à passer à `/logtest` pour
+    simuler un agent. `<location type="pcre2">^\(web01\) </location>` vise web01 et pas web0 ; l'alternance couvre
+    plusieurs agents. Les journaux du manager lui-même n'ont pas ce préfixe.
+  - `<field name="agent.name">` est accepté au chargement mais ne correspond jamais : un réglage qui viserait l'agent
+    ainsi ne s'appliquerait pas, sans erreur. Aucune option ne vise le groupe d'agents (confirmé).
+  - Champs statiques (srcip, dstip, srcport, dstport, protocol, action, id, url, data, extra_data, status, system_name,
+    srcgeoip, dstgeoip, srcuser, dstuser, user) refusés dans `<field>` (« Field '…' is static ») ; `<srcuser>` et
+    `<dstuser>` n'existent pas ; `<user>` compare dstuser, ou srcuser sans dstuser. Toutes les options produites, avec
+    `type="pcre2"`, passent `-t`.
+  - Deux `<srcip>` : « ou » ; options différentes : « et » ; `<srcip>` accepte un réseau CIDR et l'IPv6.
+  - PCRE2 sans mode UTF : `\xHH` compare un octet (valeur accentuée ou avec `<&>` comparée exactement), `\x{e9}` ne
+    correspond pas. Wazuh ne décode pas les entités XML : `&amp;` reste tel quel dans une description.
+  - Une règle fille de niveau 0 retire l'événement des corrélations de la règle mère : 12 échecs SSH déclenchent 5763
+    (force brute) sans exception, jamais avec. Avertissement affiché sur chaque exception et désactivation.
+  - Deux règles filles de la même mère qui correspondent : la première du fichier l'emporte.
+  - Un groupe sans règle et un fichier fait d'un seul commentaire sont refusés ; un fichier vide est accepté.
+  - `tests/test_wazuh_xml_reel.py` rejoue ces essais sur un conteneur (`KERYX_TEST_WAZUH_CONTENEUR`).
 - **Wazuh 5** : prochaine grosse mise à jour du SOC (décision du mainteneur, 21/12/2026). Les lots 5 et 8 seront revus
   pour viser Wazuh 5 d'après l'étude d'impact (`docs/memo-wazuh5.md`) ; les lots 2 à 4, 6 et 7 ne dépendent pas de la version.
 - **Tests** : `tests/test_regles.py`, `tests/test_reglages.py`, `tests/test_migrations.py` (remplissage du catalogue),
-  `e2e/scenarios/99-regles.mjs` (catalogue, proposition par un analyste, validation et déploiement par le manager).
+  `tests/test_reglages_wazuh.py` (générateur, numéro, fichier, manager partagé, cloisonnement, Wazuh 5),
+  `tests/test_wazuh_xml_reel.py` (facultatif, vrai manager), `e2e/scenarios/99-regles.mjs` (catalogue, proposition
+  par un analyste, validation et déploiement par le manager, règle et fichier générés, téléchargement).

@@ -2,19 +2,20 @@
 
 [PDIS IV.2.1.i liste des règles par client ; IV.5.1.e règles les plus déclenchées ; IV.3.8.g cloisonnement] Réservé
 à l'équipe (analyste, manager), sur ses seuls clients : un client hors périmètre reçoit la même réponse qu'un client
-inexistant. L'Admin et le Client n'y ont pas accès. Keryx n'agit pas sur Wazuh (ADR-0030).
+inexistant. L'Admin et le Client n'y ont pas accès. Keryx n'agit pas sur Wazuh (ADR-0030) : il génère la règle Wazuh 4.x des
+réglages validés (lot 5), que l'équipe dépose à la main.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Literal
 
-from fastapi import Depends, HTTPException, Path, Query
+from fastapi import Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import regles, reglages
+from . import audit, regles, reglages, wazuh_xml
 from .db import verrouiller_ligne
 from .ids import as_utc, rfc3339, utcnow
 from .models import Reglage, ReglageEvent, ReglagePreuve, RegleClient, Tenant, Ticket, User
@@ -166,7 +167,7 @@ def register(app, ctx) -> None:
         events = db.scalars(select(ReglageEvent).where(ReglageEvent.reglage_id == r.id)
                             .order_by(ReglageEvent.created_at, ReglageEvent.id)).all()
         return {**resume(r, tenant, descriptions(db, [r]).get((r.tenant_id, r.rule_id)), len(preuves)),
-                "definition": r.definition or {}, "version_regles": r.version_regles,
+                "definition": r.definition or {}, "version_regles": r.version_regles, "numero_wazuh": r.numero_wazuh,
                 "demande_client_at": rfc3339(r.demande_client_at) if r.demande_client_at else None,
                 "transitions": list(reglages.TRANSITIONS[r.statut]),
                 "dates": {k: rfc3339(getattr(r, f"{k}_at")) if getattr(r, f"{k}_at") else None
@@ -177,6 +178,122 @@ def register(app, ctx) -> None:
                                   for t, p in preuves],
                 "historique": [{"at": rfc3339(e.created_at), "par": e.actor, "action": e.action, "details": e.details}
                                for e in events]}
+
+    # ------------------------------------------------------------------ règle Wazuh 4.x générée (ADR-0040, lot 5)
+    def wazuh5(t: Tenant) -> dict | None:
+        """Manager Wazuh 5 : ni règles XML ni dépôt de fichier (docs/memo-wazuh5.md) ; le générateur Sigma viendra."""
+        if (wazuh_xml.version_majeure(t.wazuh_manager_version) or 4) >= 5:
+            return wazuh_xml.message("Manager Wazuh {version} : les règles s'y écrivent au format Sigma, que Keryx ne "
+                                     "génère pas encore. Le générateur de Keryx vise Wazuh 4.x.",
+                                     version=t.wazuh_manager_version)
+        return None
+
+    def raison(msg: dict | None) -> dict:
+        return {"raison": msg["texte"] if msg else None, "raison_i18n": msg}
+
+    def catalogue_de(db: DbSession, t: Tenant, rule_ids: set) -> dict:
+        ids = {x for x in rule_ids if x}
+        if not ids:
+            return {}
+        return {x.rule_id: x for x in db.scalars(select(RegleClient).where(RegleClient.tenant_id == t.id,
+                                                                            RegleClient.rule_id.in_(ids)))}
+
+    def generer(r: Reglage, numero: int, partage: str | None, agents: set, cat: RegleClient | None):
+        try:
+            return wazuh_xml.regle(r, numero=numero, partage=partage is not None, agents_client=agents,
+                                   description=cat.description if cat else None,
+                                   groupes=list(cat.groupes or []) if cat else None), None
+        except wazuh_xml.NonGenerable as exc:
+            return None, exc.message
+
+    @app.get("/api/v1/reglages/{ref}/wazuh")
+    def regle_wazuh(ref: str = Path(max_length=40), user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Règle Wazuh 4.x du réglage, telle qu'elle figurera dans le fichier du client. Avant la validation, le numéro
+        est provisoire (le prochain libre)."""
+        require_role(user, "analyst", "manager")
+        r, tenant = charger(user, ref, db)
+        t = db.get(Tenant, tenant.id)
+        base = {"format": wazuh_xml.FORMAT, "fichier": wazuh_xml.nom_fichier(t.key),
+                "dans_fichier": r.statut in wazuh_xml.STATUTS_FICHIER, "numero": r.numero_wazuh,
+                "provisoire": r.numero_wazuh is None, "xml": None, "avertissements": [], "partage": None}
+        v5 = wazuh5(t)
+        if v5:
+            return {**base, "disponible": False, "generable": False, **raison(v5)}
+        partage = reglages.manager_partage(db, t)
+        numero = r.numero_wazuh
+        if numero is None:
+            try:
+                numero = reglages.numero_suivant(db)
+            except reglages.PlageEpuisee as exc:
+                return {**base, "disponible": True, "generable": False, **raison(wazuh_xml.message(str(exc))),
+                        "partage": partage}
+        g, msg = generer(r, numero, partage, reglages.agents_client(db, t),
+                            catalogue_de(db, t, {r.rule_id}).get(r.rule_id))
+        return {**base, "disponible": True, "generable": g is not None, **raison(msg), "partage": partage,
+                "numero": numero if r.type in reglages.TYPES_NUMEROTES else None,
+                "xml": g.xml() if g else None, "avertissements": g.avertissements if g else []}
+
+    def construire(db: DbSession, user: User, client: str):
+        """Fichier `keryx_<CLE>.xml` du client : règles des réglages validés, déployés ou vérifiés."""
+        (tid, _), = perimetre(user, client).items()
+        t = db.get(Tenant, tid)
+        v5 = wazuh5(t)
+        if v5:
+            raise HTTPException(409, v5["texte"])
+        partage = reglages.manager_partage(db, t)
+        agents = reglages.agents_client(db, t)
+        items = db.scalars(select(Reglage).where(Reglage.tenant_id == t.id,
+                                                 Reglage.statut.in_(wazuh_xml.STATUTS_FICHIER)).order_by(Reglage.seq)).all()
+        cat = catalogue_de(db, t, {r.rule_id for r in items})
+        inclus, exclus, regles_ok, attribues = [], [], [], False
+        for r in items:
+            if r.numero_wazuh is None and r.type in reglages.TYPES_NUMEROTES:
+                # Réglage validé avant le générateur : numéro attribué au premier export, inscrit à son historique.
+                try:
+                    n = reglages.attribuer_numero(db, r)
+                except reglages.PlageEpuisee as exc:
+                    raise HTTPException(409, str(exc)) from exc
+                reglages.evenement(db, r, user.username, "numero_wazuh", {"numero_wazuh": n})
+                attribues = True
+            ligne = {"ref": r.ref, "type": r.type, "statut": r.statut, "rule_id": r.rule_id, "numero": r.numero_wazuh}
+            g, msg = (generer(r, r.numero_wazuh, partage, agents, cat.get(r.rule_id)) if r.numero_wazuh
+                      else (None, wazuh_xml.message(wazuh_xml.A_LA_MAIN)))
+            if g is None:
+                exclus.append({**ligne, **raison(msg)})
+            else:
+                inclus.append({**ligne, "avertissements": g.avertissements})
+                regles_ok.append((r.ref, g))
+        contenu, sha = wazuh_xml.fichier(t.key, regles_ok)
+        nom = wazuh_xml.nom_fichier(t.key)
+        vue = {"client": t.key, "format": wazuh_xml.FORMAT, "nom": nom, "contenu": contenu, "sha256": sha,
+               "version_suggeree": f"{nom} {sha[:12]}", "partage": partage, "version_wazuh": t.wazuh_manager_version,
+               "dedie_declare": bool(t.wazuh_manager_dedie), "inclus": inclus, "exclus": exclus}
+        return t, vue, attribues
+
+    @app.get("/api/v1/fichier-regles/{client}")
+    def fichier_regles(client: str = Path(max_length=16), user: User = Depends(current_user),
+                       db: DbSession = Depends(get_db)):
+        """Aperçu du fichier de règles Wazuh du client, avec les réglages inclus et ceux qui ne se génèrent pas."""
+        require_role(user, "analyst", "manager")
+        _, vue, attribues = construire(db, user, client)
+        if attribues:
+            commit(db)
+        return vue
+
+    @app.get("/api/v1/fichier-regles/{client}/telecharger")
+    def telecharger_regles(client: str = Path(max_length=16), user: User = Depends(current_user),
+                           db: DbSession = Depends(get_db)):
+        """Fichier à déposer dans etc/rules du manager. Chaque téléchargement est inscrit au journal d'audit avec son
+        empreinte, ce qui relie la version déclarée au déploiement au contenu déposé [PDIS IV.2.1.i, n]."""
+        require_role(user, "analyst", "manager")
+        t, vue, _ = construire(db, user, client)
+        audit.record(db, user.username, "reglage.export_wazuh", "tenant", t.key, t.id,
+                     {"fichier": vue["nom"], "sha256": vue["sha256"], "reglages": [x["ref"] for x in vue["inclus"]],
+                      "exclus": [x["ref"] for x in vue["exclus"]], "partage": vue["partage"] is not None})
+        commit(db)
+        return Response(vue["contenu"], media_type="application/xml", headers={
+            "Content-Disposition": f'attachment; filename="{vue["nom"]}"', "X-Keryx-SHA256": vue["sha256"],
+            "Cache-Control": "no-store"})
 
     @app.get("/api/v1/reglages")
     def lister_reglages(client: str | None = Query(default=None, max_length=16),
@@ -273,6 +390,12 @@ def register(app, ctx) -> None:
             r.propose_par, r.propose_at = qui, now
         elif body.statut == "valide" and avant == "propose":
             r.valide_par, r.valide_at = qui, now
+            try:
+                numero = reglages.attribuer_numero(db, r)
+            except reglages.PlageEpuisee as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if numero:
+                details["numero_wazuh"] = numero
         elif body.statut == "valide":            # retrait d'un réglage déployé
             r.deploye_par, r.deploye_at = None, None
         elif body.statut == "a_examiner":        # renvoi : la proposition est à refaire

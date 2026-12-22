@@ -841,3 +841,12 @@ tr.current td { background: var(--accent-bg); }
   padding: 10px 0; background: var(--surface); border-top: 1px solid transparent; }
 .save-bar.dirty { border-top-color: var(--border); box-shadow: 0 -6px 12px -10px rgba(0,0,0,.25); }
 .save-bar.dirty > .small { color: var(--warn-text); }
+
+/* Règle et fichier Wazuh générés (ADR-0040, lot 5) : XML lisible, sans élargir la page sur téléphone. */
+.code-bloc { margin: 8px 0 0; background: #0F141B; color: #E6EAF0; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+  padding: 10px 12px; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow-y: auto; }
+.avertissements { margin: 6px 0 0; padding-left: 18px; }
+.avertissements li { margin: 2px 0; }
+.kv + .row { margin-top: 14px; }
+.steps { margin: 6px 0; padding-left: 20px; }
+.steps li { margin: 3px 0; }

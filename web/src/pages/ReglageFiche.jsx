@@ -6,10 +6,32 @@ import { useConfirm } from '../components/Confirm.jsx'
 import ReglageForm from '../components/ReglageForm.jsx'
 import { t as tr } from '../i18n.js'
 import { formatUtc, VERDICTS } from '../labels.js'
-import { demanderTransition, libelleTransition, ORIGINES, STATUTS, TYPES } from '../reglages.jsx'
+import { demanderTransition, libelleTransition, ORIGINES, STATUTS, texteMessage, TYPES } from '../reglages.jsx'
 
 // Fiche d'un réglage (ADR-0040) : intention, conditions, preuves, historique et actions permises par son état.
 const ACTIONS = { create: 'Création', update: 'Modification', statut: "Changement d'état", preuve_ajout: 'Preuves ajoutées', preuve_retrait: 'Preuve retirée' }
+
+// Règle Wazuh 4.x générée pour ce réglage (lot 5) : aperçu, numéro, avertissements, ou raison de ne pas la générer.
+function RegleWazuh({ r }) {
+  const [w, setW] = useState(null)
+  const [erreur, setErreur] = useState('')
+  useEffect(() => { api(`/reglages/${encodeURIComponent(r.ref)}/wazuh`).then(setW).catch((e) => setErreur(e.message)) }, [r.ref, r.updated_at])
+  if (erreur) return <p className="error" role="alert">{erreur}</p>
+  if (!w) return <p className="muted">{tr('Chargement…')}</p>
+  if (!w.disponible || !w.generable) return <p className="muted">{texteMessage(w.raison_i18n)}</p>
+  return (
+    <>
+      <p className="muted small">
+        {w.provisoire ? tr('Règle n° {n}, provisoire : le numéro est attribué à la validation.', { n: w.numero }) : tr('Règle n° {n}.', { n: w.numero })}{' '}
+        {w.dans_fichier ? tr('Incluse dans le fichier {f}.', { f: w.fichier }) : tr('Entrera dans le fichier {f} une fois validée.', { f: w.fichier })}{' '}
+        <Link to={`/regles/fichier?client=${encodeURIComponent(r.client)}`}>{tr('Voir le fichier du client')}</Link>
+      </p>
+      {w.partage && <p className="muted small">{tr('Manager tenu pour partagé : {r}', { r: tr(w.partage) })}</p>}
+      {w.avertissements.length > 0 && <ul className="avertissements small">{w.avertissements.map((a) => <li key={a.texte}>{texteMessage(a)}</li>)}</ul>}
+      <pre className="code-bloc" tabIndex={0} translate="no" aria-label={tr('Règle Wazuh générée')}>{w.xml}</pre>
+    </>
+  )
+}
 
 function Conditions({ r }) {
   const d = r.definition || {}
@@ -118,6 +140,12 @@ export default function ReglageFiche() {
             </ol>
           </section>
         </div>
+      )}
+      {!edition && r.type !== 'nouvelle_regle' && (
+        <section className="card section" aria-label={tr('Règle Wazuh 4.x')}>
+          <h2>{tr('Règle Wazuh 4.x')}</h2>
+          <RegleWazuh r={r} />
+        </section>
       )}
       <p><button type="button" className="link" onClick={() => navigate('/regles/reglages')}>{tr('Retour au Kanban des réglages')}</button></p>
     </>

@@ -50,6 +50,8 @@ class PolitiqueIn(BaseModel):
     battement_delai_min: int | None = Field(default=None, ge=2, le=1440)
     # Seuil de faux positifs qui ouvre seul un réglage de règle (ADR-0040, lot 4) ; null : valeurs par défaut.
     seuil_reglage: reglages.SeuilIn | None = None
+    # Manager Wazuh dédié à ce client (ADR-0040, lot 5) : lève la limite des règles générées aux agents du client.
+    wazuh_manager_dedie: bool | None = None
 
 
 ESSAI_SECOURS_JOURS = 182      # PDIS IV.2.3.b : moyen secondaire testé au minimum tous les six mois
@@ -72,7 +74,7 @@ def register(app, ctx) -> None:
     get_db, current_user, require_role, commit = ctx.get_db, ctx.current_user, ctx.require_role, ctx.commit
     settings = ctx.settings
 
-    def vue(t: Tenant) -> dict:
+    def vue(t: Tenant, db: DbSession) -> dict:
         return {"key": t.key, "name": t.name, "tlp_plancher": t.tlp_plancher,
                 "niveau_classification_defaut": t.niveau_classification_defaut or "Non protégé",
                 "version_regles": t.version_regles,
@@ -83,14 +85,16 @@ def register(app, ctx) -> None:
                               "criticites": list(t.astreinte_criticites or ["Critique"]),
                               "delais": {**DELAIS_DEFAUT, **(t.astreinte_delais or {})},
                               "canal_id": t.astreinte_canal_id, "escalade_canal_id": t.escalade_canal_id},
-                "battement": battement_vue(t), "seuil_reglage": reglages.seuil(t)}
+                "battement": battement_vue(t), "seuil_reglage": reglages.seuil(t),
+                "wazuh_manager_dedie": bool(t.wazuh_manager_dedie),
+                "wazuh_manager_partage": reglages.manager_partage(db, t)}
 
     @app.get("/api/v1/politique")
     def politiques(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "manager")
         # Le manager voit le nom et le type des canaux actifs, jamais leur adresse.
         canaux = db.scalars(select(OnCallChannel).where(OnCallChannel.active.is_(True)).order_by(OnCallChannel.name)).all()
-        return {"items": [vue(t) for t in sorted(user.tenants, key=lambda t: t.key)], "tlp": list(TLP),
+        return {"items": [vue(t, db) for t in sorted(user.tenants, key=lambda t: t.key)], "tlp": list(TLP),
                 "niveaux_classification": list(NIVEAUX_CLASSIFICATION),
                 "criticites": list(CRITICITES), "canaux": [{"id": c.id, "name": c.name, "kind": c.kind} for c in canaux]}
 
@@ -265,6 +269,8 @@ def register(app, ctx) -> None:
                 trace_astreinte["seuil_reglage_avant"] = reglages.seuil(tenant)
                 tenant.seuil_reglage = nouveau_seuil
                 trace_astreinte["seuil_reglage"] = reglages.seuil(tenant)
+        if body.wazuh_manager_dedie is not None and body.wazuh_manager_dedie != bool(tenant.wazuh_manager_dedie):
+            trace_astreinte["wazuh_manager_dedie"] = tenant.wazuh_manager_dedie = body.wazuh_manager_dedie
         if body.virustotal_autorise is not None and body.virustotal_autorise != bool(tenant.virustotal_autorise):
             trace_astreinte["virustotal_autorise"] = tenant.virustotal_autorise = body.virustotal_autorise
         if "notif_secours_canal_id" in sent and body.notif_secours_canal_id != tenant.notif_secours_canal_id:
@@ -291,4 +297,4 @@ def register(app, ctx) -> None:
             # Nouveau seuil : les règles du client sont réexaminées aussitôt, dans une seconde transaction.
             ouverts = [r.ref for r in reglages.examiner_seuil(db, tenant.id)]
             commit(db)
-        return {**vue(tenant), "tickets_releves": releves, "reglages_ouverts": ouverts}
+        return {**vue(tenant, db), "tickets_releves": releves, "reglages_ouverts": ouverts}

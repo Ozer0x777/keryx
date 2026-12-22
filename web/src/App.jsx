@@ -18,6 +18,7 @@ import Parc from './pages/Parc.jsx'
 import Profile from './pages/Profile.jsx'
 import Regles from './pages/Regles.jsx'
 import ReglageFiche from './pages/ReglageFiche.jsx'
+import ReglesFichier from './pages/ReglesFichier.jsx'
 import ReglageNouveau from './pages/ReglageNouveau.jsx'
 import ReglagesKanban from './pages/ReglagesKanban.jsx'
 import Reports from './pages/Reports.jsx'
@@ -98,6 +99,7 @@ export default function App() {
           <Route path="/regles/reglages" element={<ReglagesKanban />} />
           <Route path="/regles/reglages/nouveau" element={<ReglageNouveau />} />
           <Route path="/regles/reglages/:ref" element={<ReglageFiche />} />
+          <Route path="/regles/fichier" element={<ReglesFichier />} />
           <Route path="/tickets/:ref" element={<TicketRoute />} />
           <Route path="/tickets/:ref/rapport" element={<TicketReport />} />
           <Route path="/tickets/:ref/rapport-analyse" element={<RapportAnalyse />} />

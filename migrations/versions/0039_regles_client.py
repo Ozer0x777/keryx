@@ -83,6 +83,7 @@ def upgrade() -> None:
         sa.Column('definition', sa.JSON(), nullable=False),
         sa.Column('demande_client_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('version_regles', sa.String(length=120), nullable=True),
+        sa.Column('numero_wazuh', sa.Integer(), nullable=True),
         sa.Column('cree_par', sa.String(length=64), nullable=False),
         sa.Column('propose_par', sa.String(length=64), nullable=True),
         sa.Column('propose_at', sa.DateTime(timezone=True), nullable=True),
@@ -100,6 +101,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint('id'),
         sa.UniqueConstraint('ref'),
         sa.UniqueConstraint('tenant_id', 'seq', name='uq_reglage_seq'),
+        sa.UniqueConstraint('numero_wazuh', name='uq_reglage_numero_wazuh'),
     )
     with op.batch_alter_table('reglages', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_reglages_tenant_id'), ['tenant_id'], unique=False)
@@ -135,10 +137,12 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_reglage_events_reglage_id'), ['reglage_id'], unique=False)
     with op.batch_alter_table('tenants', schema=None) as batch_op:
         batch_op.add_column(sa.Column('seuil_reglage', sa.JSON(), nullable=True))
+        batch_op.add_column(sa.Column('wazuh_manager_dedie', sa.Boolean(), server_default=sa.false(), nullable=False))
 
 
 def downgrade() -> None:
     with op.batch_alter_table('tenants', schema=None) as batch_op:
+        batch_op.drop_column('wazuh_manager_dedie')
         batch_op.drop_column('seuil_reglage')
     op.drop_table('reglage_events')
     op.drop_table('reglage_preuves')

@@ -26,6 +26,9 @@ export const ORIGINES = {
   get faux_positifs() { return t('Faux positifs') }, get demande_client() { return t('Demande du client') },
   get veille() { return t('Veille') }, get seuil() { return t('Seuil de faux positifs') }, get autre() { return t('Autre') },
 }
+// Message du serveur (raison, avertissement) : modèle français et paramètres, traduits comme les textes de l'interface.
+export const texteMessage = (m) => (m ? t(m.modele, m.params) : '')
+
 export const NIVEAUX = ['informational', 'low', 'medium', 'high', 'critical']
 export const MOTIF_MIN = 20
 
@@ -45,8 +48,12 @@ export async function demanderTransition(ask, api, r, vers) {
     fields.push({ name: 'motif', type: 'textarea', label: t('Motif'), minLength: 10, maxLength: 2000 })
   }
   if (vers === 'deploye' && r.application === 'wazuh_manuel') {
+    // Version proposée : nom et empreinte du fichier de règles généré (lot 5), si Keryx peut le générer pour ce client.
+    const versionSuggeree = await api(`/fichier-regles/${encodeURIComponent(r.client)}`).then((f) => f.version_suggeree).catch(() => '')
     fields.push({ name: 'version_regles', label: t('Version du jeu de règles déployée chez le client'), minLength: 1, maxLength: 120,
-      hint: t('Reportée sur chaque nouveau ticket du client (PDIS IV.2.1.w).') })
+      initial: versionSuggeree || '',
+      hint: versionSuggeree ? t('Proposée : nom et empreinte du fichier de règles généré par Keryx. Reportée sur chaque nouveau ticket du client (PDIS IV.2.1.w).')
+        : t('Reportée sur chaque nouveau ticket du client (PDIS IV.2.1.w).') })
   }
   const out = await ask({
     title: t('{a} le réglage {ref} ?', { a: libelleTransition(r.statut, vers), ref: r.ref }),

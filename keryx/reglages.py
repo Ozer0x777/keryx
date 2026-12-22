@@ -1,4 +1,4 @@
-"""Réglage des règles de détection (ADR-0040, lots 3 et 4) : description du réglage indépendante du format des
+"""Réglage des règles de détection (ADR-0040, lots 3 à 5) : description du réglage indépendante du format des
 règles Wazuh, circuit à six états, contrôle des transitions, ouverture automatique au-delà d'un seuil de faux positifs.
 
 [PDIS IV.2.1.i, j, n : historique des règles créées, modifiées ou retirées et motif ; IV.5.1.e : origine de la
@@ -16,11 +16,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
 from . import audit, regles
 from .ids import as_utc, utcnow
-from .models import Reglage, ReglageEvent, ReglagePreuve, Tenant, Ticket
+from .models import Reglage, ReglageEvent, ReglagePreuve, Tenant, Ticket, WazuhAgent
 
 log = logging.getLogger("keryx.reglages")
 
@@ -39,6 +40,8 @@ TRANSITIONS = {
     "verifie": (),
     "abandonne": (),
 }
+PLAGE_WAZUH = (110000, 119999)    # numéros des règles Wazuh 4.x générées par Keryx (ADR-0040, lot 5)
+TYPES_NUMEROTES = ("exception", "niveau", "desactivation")
 MOTIF_MIN = 20         # motif d'un réglage proposé
 COMMENTAIRE_MIN = 10   # renvoi, retrait, abandon
 _CONTROLE = re.compile(r"[\x00-\x1f\x7f]")
@@ -246,3 +249,55 @@ def balayer(session_factory) -> int:
                 db.rollback()
                 log.exception("Seuil de faux positifs : client %s", tid)
     return n
+
+
+# ---------------------------------------------------------------- règle Wazuh générée (lot 5)
+class PlageEpuisee(Exception):
+    pass
+
+
+def numero_suivant(db: DbSession) -> int:
+    n = (db.scalar(select(func.max(Reglage.numero_wazuh))) or PLAGE_WAZUH[0] - 1) + 1
+    if n > PLAGE_WAZUH[1]:
+        raise PlageEpuisee("Plage de numéros de règle réservée à Keryx épuisée (110000 à 119999).")
+    return n
+
+
+def attribuer_numero(db: DbSession, r: Reglage) -> int | None:
+    """Numéro de la règle Wazuh du réglage, attribué une fois pour toutes (jamais réutilisé, même après un abandon) :
+    une règle retirée reste identifiable dans l'historique du manager. Unique pour tout Keryx, ce qui le rend unique
+    sur chaque manager, même partagé entre plusieurs clients. Deux attributions simultanées : la seconde reprend le
+    numéro suivant (contrainte d'unicité, point de sauvegarde)."""
+    if r.numero_wazuh or r.type not in TYPES_NUMEROTES:
+        return r.numero_wazuh
+    for _ in range(5):
+        n = numero_suivant(db)
+        try:
+            with db.begin_nested():
+                r.numero_wazuh = n
+                db.flush()
+            return n
+        except IntegrityError:
+            continue
+    raise PlageEpuisee("Attribution du numéro de règle impossible pour l'instant : réessayer.")
+
+
+def manager_partage(db: DbSession, t: Tenant) -> str | None:
+    """Raison de tenir le manager Wazuh du client pour partagé, ou None s'il lui est dédié. Partagé par défaut ; la
+    déclaration du manager d'équipe ne suffit pas quand Keryx sait que le manager sert un autre client."""
+    if not t.wazuh_manager_dedie:
+        return "Manager Wazuh non déclaré dédié à ce client dans la Politique."
+    if t.wazuh_api_group:
+        return "Un groupe d'agents est déclaré pour ce client (Parc Wazuh) : son manager sert plusieurs clients."
+    if t.wazuh_api_url and db.scalar(select(func.count()).select_from(Tenant).where(
+            Tenant.id != t.id, Tenant.wazuh_api_url == t.wazuh_api_url)):
+        return "Un autre client est relevé sur la même API de manager Wazuh."
+    return None
+
+
+def agents_client(db: DbSession, t: Tenant) -> set[str]:
+    """Agents connus du client : relevés dans l'API de son manager (parc) ou vus dans ses tickets."""
+    parc = db.scalars(select(WazuhAgent.name).where(WazuhAgent.tenant_id == t.id)).all()
+    vus = db.scalars(select(Ticket.agent_name).where(Ticket.tenant_id == t.id, Ticket.agent_name.is_not(None))
+                     .distinct()).all()
+    return {a for a in (*parc, *vus) if a and re.match(AGENT, a)}

@@ -86,8 +86,10 @@ Keryx gère les deux versions à la fois, avec une détection automatique :
 6. **Importance des équipements** (S ou M) : voir la décision C.
 7. **Battement de cœur** (M).
 8. **Faux Wazuh des tests** (M) : `tests/fake_wazuh_api.py`, `tests/fake_indexer.py`, le fuzzing et l'exemple d'alerte.
-9. **ADR-0040** : lot 5 en générateur Sigma (export XML minimal seulement si des clients restent longtemps en 4.x) ;
-   lot 8 sur l'API Content Manager.
+9. **ADR-0040** : le lot 5 a été fait en XML 4.x (22/12/2026) : les managers actuels sont en 4.14 et la migration est
+   reportée, et le support des deux versions est décidé. Reste un générateur Sigma pour les clients passés en 5 (choisi
+   par la version du manager ; d'ici là, Keryx refuse explicitement de générer pour un manager 5) ; lot 8 sur l'API
+   Content Manager.
 
 ## Décisions à prendre (avec la recommandation)
 
