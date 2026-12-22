@@ -1,15 +1,11 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../App.jsx'
-import { t, t as tr } from '../i18n.js'
+import { t } from '../i18n.js'
 import { ROLES } from '../labels.js'
 import NotificationBell from './NotificationBell.jsx'
 import ChaineBanner from './ChaineBanner.jsx'
 import Logo from './Logo.jsx'
-
-function Shield() {
-  return <Logo size={30} />
-}
 
 // Titre de page propre à chaque écran (RGAA 8.5) : « Écran — Keryx ».
 const TITLES = [
@@ -40,7 +36,7 @@ export default function Layout() {
     <div className="shell">
       <a className="skip" href="#contenu">{t('Aller au contenu')}</a>
       <nav className={`sidebar${menuOpen ? ' menu-open' : ''}`} aria-label={t('Navigation principale')}>
-        <div className="brand"><Shield /><span>{tr("Keryx")}</span></div>
+        <div className="brand"><Logo height={28} /></div>
         {me.role !== 'admin' && <NotificationBell />}
         <button type="button" className="menu-toggle" aria-expanded={menuOpen} aria-controls="nav-body" onClick={() => setMenuOpen(!menuOpen)}>
           {menuOpen ? t('Fermer') : t('Menu')}

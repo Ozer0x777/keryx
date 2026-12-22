@@ -21,6 +21,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 ### Modifié
 
 - Menu du manager : le Pilotage passe en tête. L'analyste garde sa file de tickets en premier.
+- Nouveau logo KeryxOps (carré liseré de bleu, K bleu, KERYX en blanc et OPS en bleu clair) dans la barre latérale, sur la page de connexion et en icône d'onglet. Dessiné en tracés SVG, servi avec l'interface, sans police ni ressource externe. Le logiciel garde son nom, Keryx.
 
 ### Sécurité
 

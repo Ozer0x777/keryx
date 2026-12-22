@@ -112,6 +112,7 @@ textarea { resize: vertical; }
 /* Ordinateur : le bloc de navigation se fond dans la barre latérale ; le bouton « Menu » n'existe que sur téléphone. */
 .menu-toggle { display: none; }
 .nav-body { display: contents; }
+.brand .logo { width: auto; display: block; }
 .sidebar .brand { order: 0; } .sidebar .nav-section { order: 1; } .sidebar .nav-link { order: 2; } .sidebar .bell { order: 3; }
 .sidebar .nav-profile { order: 4; } .sidebar-user { order: 5; } .nav-logout { order: 6; }
 .nav-logout { background: none; border-color: #2E3A4C; color: #C9D1DC; min-height: 32px; padding: 4px 10px; font-size: 12px; margin-top: 12px; }
@@ -511,6 +512,7 @@ select.narrow-select { max-width: 260px; }
   /* Barre compacte : logo, cloche, bouton « Menu » ; la navigation se déplie sous la barre. */
   .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; }
   .sidebar .brand { padding: 0; margin-right: auto; font-size: 16px; }
+  .sidebar .brand .logo { height: 22px; }
   .sidebar .bell { order: 1; }
   .sidebar .bell-btn { width: auto; min-height: 44px; padding: 8px 10px; }
   .menu-toggle { display: inline-flex; order: 2; min-height: 44px; padding: 8px 14px; background: none; border: 1px solid #2E3A4C; color: #E8ECF2; border-radius: 8px; font-weight: 600; }

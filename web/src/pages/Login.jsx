@@ -92,8 +92,7 @@ export default function Login({ onDone }) {
     <div className="login">
       <section className="login-side" aria-label={tr("Présentation")}>
         <span className="brand big">
-          <Logo size={48} />
-          <span>{tr("Keryx")}</span>
+          <Logo height={44} />
         </span>
         <p className="tagline">{t('Gestion des incidents de sécurité')}</p>
         <ul>
