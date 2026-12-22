@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api } from '../api.js'
 import { utcClock } from '../dates.js'
 import { t as tr } from '../i18n.js'
+import { tlpAuMoins } from '../tlp.js'
 import { ActionStatus } from './ActionStatus.jsx'
 import { useConfirm } from './Confirm.jsx'
 import Section from './Section.jsx'
@@ -59,7 +60,7 @@ export default function WazuhContext({ t, enc, run, open }) {
         initial: tr("Contexte Wazuh de l'alerte : {b} événements avant, {a} après (agent {agent})", { b: doc.before.length, a: doc.after.length, agent: doc.source.agent_id }) }],
       confirm: tr('Conserver comme preuve'),
       action: ({ description }) => run(() => api(`/tickets/${enc}/wazuh-context/keep`, {
-        method: 'POST', json: { document: doc, token: set.token, description, sensitivity: t.tlp },
+        method: 'POST', json: { document: doc, token: set.token, description, sensitivity: tlpAuMoins(t.tlp, t.tlp_plancher) },
       }), tr('Contexte Wazuh conservé comme preuve.')),
     })
     if (r) setKept({ ok: tr('Conservé au registre des preuves à {h}', { h: utcClock() }) })

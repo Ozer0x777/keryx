@@ -24,7 +24,7 @@ from . import attachments as att
 from . import audit
 from . import wazuh_context as wz
 from .ids import as_utc, parse_timestamp_strict, utcnow
-from .models import TLP, Attachment, CustodyEvent, Tenant, User
+from .models import Attachment, CustodyEvent, Tenant, User, tlp_rang
 from .s3store import StorageError
 
 log = logging.getLogger("keryx.wazuh")
@@ -133,9 +133,10 @@ def register(app, ctx) -> None:
         t = ctx.load_ticket(db, user, ref)
         ctx.require_open(t)  # chaîne de possession figée sur un ticket clos, comme pour un dépôt [ISO/IEC 27037]
         tenant = db.get(Tenant, t.tenant_id)
-        sensitivity = body.sensitivity or t.tlp
-        if sensitivity not in TLP:
-            raise HTTPException(422, f"Sensibilité attendue parmi : {', '.join(TLP)}.")
+        # Même règle que les autres pièces (ADR-0033) : par défaut le TLP du ticket, relevé au plancher du client ;
+        # jamais en dessous, même si un manager a descendu le ticket sous le plancher.
+        defaut = t.tlp if tlp_rang(t.tlp) >= tlp_rang(tenant.tlp_plancher) else tenant.tlp_plancher
+        sensitivity = ctx.sensibilite(db, t, body.sensitivity or defaut)
         try:
             raw = wz.document_bytes(body.document)
         except (TypeError, ValueError, RecursionError):

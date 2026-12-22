@@ -1706,7 +1706,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             synchro_portail.saisir(db, user, op, t, params)
 
     # ---------------------------------------------------------------- routeurs complémentaires
-    ctx = SimpleNamespace(saisie=saisie, admin_guard=admin_guard,
+    ctx = SimpleNamespace(saisie=saisie, admin_guard=admin_guard, sensibilite=sensibilite,
         settings=settings, box=box, SessionLocal=SessionLocal, get_db=get_db, current_user=current_user,
         require_role=require_role, require_open=require_open, commit=commit, load_ticket=load_ticket,
         visible_tenant_ids=visible_tenant_ids, event=event, session_from_cookie=_session_from_cookie,

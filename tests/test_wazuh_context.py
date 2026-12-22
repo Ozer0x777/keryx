@@ -661,6 +661,24 @@ def test_sensibilite_choisie_et_alerte_brute_non_conservee(wapp, db, world, tick
     assert r.status_code == 201 and r.json()["sensitivity"] == "TLP:RED" and "l'alerte du ticket" in r.json()["method"]
 
 
+def test_conservation_jamais_sous_le_plancher_du_client(wapp, db, world, ticket, indexer):
+    """Le jeu conservé suit la règle des autres pièces (ADR-0033) : un ticket descendu sous le plancher du client par
+    un manager ne fait pas descendre la preuve ; une sensibilité choisie sous le plancher est refusée."""
+    configure(wapp, db, indexer)
+    m = login(wapp, db, "manager")
+    assert m.put("/api/v1/politique/acme", json={"tlp_plancher": "TLP:AMBER"}).status_code == 200
+    r = m.post("/api/v1/tickets/ACME-1/qualification", json={"tlp": "TLP:GREEN", "motif_tlp": "partage demandé par le client"})
+    assert r.status_code == 200, r.text
+    a = login(wapp, db, "analyst_acme")
+    assert a.get("/api/v1/tickets/ACME-1").json()["tlp"] == "TLP:GREEN"
+    out = fetch(a).json()
+    bas = keep(a, out, sensitivity="TLP:GREEN")
+    assert bas.status_code == 422 and "TLP:AMBER" in bas.text
+    r = keep(a, out)
+    assert r.status_code == 201, r.text
+    assert r.json()["sensitivity"] == "TLP:AMBER"
+
+
 @pytest.mark.skipif(not tsa.have_openssl(), reason="openssl requis pour l'autorité d'horodatage de test")
 def test_la_piece_conservee_s_horodate_comme_les_autres(settings, db, world, alert, indexer, tmp_path):
     d = tmp_path / "tsa"
