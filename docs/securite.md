@@ -51,7 +51,7 @@ Les risques résiduels connus sont listés dans `docs/homologation/dossier-homol
 | Moindre privilège | Rôles distincts ; Admin sans accès au contenu des tickets ; comptes de lecture seule pour Wazuh ; conteneurs sans root, sans capability, en lecture seule |
 | Refus par défaut | Toute route exige une session, sauf une liste justifiée vérifiée par test (`tests/test_security_surface.py`) ; connecteurs externes désactivés par défaut |
 | Médiation complète | Cloisonnement appliqué dans la couche d'accès aux données, pas dans l'interface ; rôle contrôlé avant la lecture du corps |
-| Défense en profondeur | HTML assaini côté serveur et CSP stricte ; antivirus et quarantaine chiffrée ; journal scellé et export syslog |
+| Défense en profondeur | HTML assaini côté serveur et CSP stricte ; antivirus et quarantaine chiffrée ; journal scellé et point de contrôle archivé hors de Keryx ; export syslog en complément (UDP, sans garantie de livraison, ADR-0007) |
 | Économie de mécanisme | Une seule application ; bibliothèques reconnues pour la cryptographie ; aucun algorithme maison |
 | Conception ouverte | Code public sous licence MIT ; sécurité qui ne repose sur aucun secret de conception |
 | Valeurs sûres par défaut | TLS vérifié par défaut ; second facteur obligatoire ; redirections jamais suivies ; délais bornés |

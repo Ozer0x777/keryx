@@ -43,5 +43,6 @@ Toutes les variables d'environnement lues par Keryx. Le kit Docker (`deploy/dock
 | `KERYX_ATTACHMENTS_DIR` | Stockage des pièces (hors racine web) | `./data/attachments` |
 | `KERYX_CLAMAV_HOST`, `_PORT` | Analyse antivirus clamd | désactivé |
 | `KERYX_PDF_FONT_DIR` | Dossier des polices DejaVu des PDF produits par le serveur (ADR-0036), si elles ne sont pas dans un dossier habituel ; sans elles, polices de base du PDF | dossiers du système |
-| `KERYX_SYSLOG_HOST`, `_PORT` | Copie du journal d'audit en syslog RFC 5424 (vers Wazuh) | désactivé |
+| `KERYX_SYSLOG_HOST`, `_PORT` | Copie du journal d'audit en syslog RFC 5424 (vers Wazuh), en UDP (RFC 5426) : livraison non garantie, aucun rattrapage, seules les entrées écrites par l'API sont envoyées (ADR-0007, complément du 22/12/2026). L'hôte est un nom ou une adresse IPv4 ou IPv6. État, dernier envoi et échecs : Administration > État du système | désactivé, port 514 |
+| `KERYX_SYSLOG_MAX_OCTETS` | Taille maximale d'une ligne exportée, en octets (RFC 5424 §6.1, RFC 5426 §3.2). Au-delà, l'en-tête et le bloc structuré (numéro, acteur, action, objet, sceau) sont gardés et le message devient `{"tronque":true,"octets":N,"details_sha256":"…"}` (taille et empreinte SHA-256 des détails canoniques). Valeurs ramenées entre 480 et 65 507 | 1024 |
 | `KERYX_MIN_RULE_LEVEL`, `KERYX_DEDUP_MINUTES` | Seuil d'ouverture de ticket, fenêtre de dédoublonnage | 7, 15 |
