@@ -126,12 +126,7 @@ def register(app, ctx) -> None:
 
     def prevenir_equipe(db: DbSession, t: Ticket, user: User) -> None:
         """L'assigné, sinon toute l'équipe du client (comme pour une réponse du client)."""
-        assignee = db.get(User, t.assignee_id) if t.assignee_id else None
-        cibles = [assignee] if assignee is not None and assignee.active else [
-            u for u in db.scalars(select(User).where(User.role.in_(("analyst", "manager")), User.active.is_(True))).all()
-            if t.tenant_id in [x.id for x in u.tenants]]
-        for u in cibles:
-            inbox.push(db, u, "reponse_client", t.ref, actor=user.username)
+        inbox.prevenir_equipe(db, t, "reponse_client", actor=user.username)
 
     @app.post("/api/v1/tickets/{ref}/etat-client")
     def etat_client(ref: str, body: EtatClientIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
