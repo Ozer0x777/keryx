@@ -160,15 +160,53 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f('ix_alertes_ecartees_tenant_id'), ['tenant_id'], unique=False)
         batch_op.create_index(batch_op.f('ix_alertes_ecartees_received_at'), ['received_at'], unique=False)
         batch_op.create_index('ix_ecartee_tenant_wazuh', ['tenant_id', 'wazuh_id'], unique=False)
+    op.create_table(
+        'envois_regles',
+        sa.Column('id', sa.String(length=36), nullable=False),
+        sa.Column('tenant_id', sa.String(length=36), nullable=False),
+        sa.Column('verrou', sa.String(length=36), nullable=True),
+        sa.Column('statut', sa.String(length=16), nullable=False),
+        sa.Column('par', sa.String(length=64), nullable=False),
+        sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('updated_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('fichier', sa.String(length=40), nullable=False),
+        sa.Column('sha256', sa.String(length=64), nullable=False),
+        sa.Column('contenu', sa.Text(), nullable=False),
+        sa.Column('precedent', sa.Text(), nullable=True),
+        sa.Column('precedent_sha256', sa.String(length=64), nullable=True),
+        sa.Column('reglages', sa.JSON(), nullable=False),
+        sa.Column('essai', sa.JSON(), nullable=False),
+        sa.Column('message', sa.Text(), nullable=True),
+        sa.Column('version_wazuh', sa.String(length=32), nullable=True),
+        sa.Column('recharge_par', sa.String(length=64), nullable=True),
+        sa.Column('recharge_at', sa.DateTime(timezone=True), nullable=True),
+        sa.Column('deployes', sa.JSON(), nullable=False),
+        sa.Column('version_avant', sa.String(length=120), nullable=True),
+        sa.Column('annule_par', sa.String(length=64), nullable=True),
+        sa.Column('annule_at', sa.DateTime(timezone=True), nullable=True),
+        sa.ForeignKeyConstraint(['tenant_id'], ['tenants.id']),
+        sa.PrimaryKeyConstraint('id'),
+        sa.UniqueConstraint('verrou'),
+    )
+    with op.batch_alter_table('envois_regles', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_envois_regles_tenant_id'), ['tenant_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_envois_regles_created_at'), ['created_at'], unique=False)
     with op.batch_alter_table('tenants', schema=None) as batch_op:
         batch_op.add_column(sa.Column('seuil_reglage', sa.JSON(), nullable=True))
         batch_op.add_column(sa.Column('wazuh_manager_dedie', sa.Boolean(), server_default=sa.false(), nullable=False))
+        batch_op.add_column(sa.Column('wazuh_regles_user', sa.Text(), nullable=True))
+        batch_op.add_column(sa.Column('wazuh_regles_password', sa.Text(), nullable=True))
+        batch_op.add_column(sa.Column('wazuh_regles_accord', sa.String(length=300), nullable=True))
 
 
 def downgrade() -> None:
     with op.batch_alter_table('tenants', schema=None) as batch_op:
+        batch_op.drop_column('wazuh_regles_accord')
+        batch_op.drop_column('wazuh_regles_password')
+        batch_op.drop_column('wazuh_regles_user')
         batch_op.drop_column('wazuh_manager_dedie')
         batch_op.drop_column('seuil_reglage')
+    op.drop_table('envois_regles')
     op.drop_table('alertes_ecartees')
     op.drop_table('reglage_events')
     op.drop_table('reglage_preuves')

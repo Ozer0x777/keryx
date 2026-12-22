@@ -26,7 +26,8 @@ from .models import AlerteEcartee, Reglage, ReglageEvent, ReglagePreuve, Tenant,
 log = logging.getLogger("keryx.reglages")
 
 TYPES = ("exception", "niveau", "desactivation", "nouvelle_regle")
-APPLICATIONS = ("wazuh_manuel", "keryx")  # « wazuh_api » (lot 8) ensuite
+# Pas de « wazuh_api » par réglage : l'envoi par Keryx (lot 8) porte sur tout le fichier du client (routes_regles).
+APPLICATIONS = ("wazuh_manuel", "keryx")
 FIN_MAX_J = 90                 # exception appliquée par Keryx : mise en service de 90 jours au plus, renouvelable
 ACTIFS = ("deploye", "verifie")
 CRITICITES_PROTEGEES = ("Élevée", "Critique")   # jamais écartées par Keryx

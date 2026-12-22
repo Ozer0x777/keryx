@@ -152,6 +152,11 @@ class Tenant(Base):
     wazuh_api_user: Mapped[str | None] = mapped_column(Text, nullable=True)       # chiffré, jamais renvoyé par l'API
     wazuh_api_password: Mapped[str | None] = mapped_column(Text, nullable=True)   # chiffré, jamais renvoyé par l'API
     wazuh_api_group: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Envoi des règles par Keryx (ADR-0040, lot 8) : second compte d'API, dédié à l'écriture de keryx_<CLE>.xml, ouvert
+    # avec l'accord écrit du client (référence obligatoire). Chiffré, jamais renvoyé par l'API.
+    wazuh_regles_user: Mapped[str | None] = mapped_column(Text, nullable=True)
+    wazuh_regles_password: Mapped[str | None] = mapped_column(Text, nullable=True)
+    wazuh_regles_accord: Mapped[str | None] = mapped_column(String(300), nullable=True)
     wazuh_manager_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     wazuh_agents_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     wazuh_agents_error: Mapped[str | None] = mapped_column(String(300), nullable=True)   # dernier échec du relevé, vide si réussi
@@ -654,6 +659,36 @@ class AlerteEcartee(Base):
     criticite: Mapped[str] = mapped_column(String(16))
     ticket_id: Mapped[str | None] = mapped_column(ForeignKey("tickets.id"), nullable=True)   # ticket ouvert ensuite
     ticket_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class EnvoiRegles(Base):
+    """Envoi du fichier de règles d'un client à son manager Wazuh par Keryx (ADR-0040, lot 8) : contenu envoyé et
+    contenu remplacé (pour le retour arrière), résultat du rejeu des alertes conservées, rechargement décidé par un
+    humain. `verrou` (identifiant du client tant que l'envoi est en cours, unique) empêche deux envois simultanés
+    sans bloquer l'ingestion. Interne à l'équipe, détruit avec le client."""
+    __tablename__ = "envois_regles"
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    verrou: Mapped[str | None] = mapped_column(String(36), nullable=True, unique=True)
+    statut: Mapped[str] = mapped_column(String(16))   # en_cours | refuse | depose | recharge | annule | erreur
+    par: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    fichier: Mapped[str] = mapped_column(String(40))
+    sha256: Mapped[str] = mapped_column(String(64))
+    contenu: Mapped[str] = mapped_column(Text, default="")
+    precedent: Mapped[str | None] = mapped_column(Text, nullable=True)        # None : pas de fichier avant l'envoi
+    precedent_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reglages: Mapped[list] = mapped_column(JSON, default=list)                 # références incluses dans le fichier
+    essai: Mapped[dict] = mapped_column(JSON, default=dict)                    # rejeu par logtest
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)           # erreur, ou message du rechargement
+    version_wazuh: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    recharge_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    recharge_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deployes: Mapped[list] = mapped_column(JSON, default=list)                 # réglages déclarés déployés au rechargement
+    version_avant: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    annule_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    annule_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ReglageEvent(Base):

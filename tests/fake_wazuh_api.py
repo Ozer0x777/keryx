@@ -1,4 +1,5 @@
-"""Faux manager Wazuh (API REST, port 55000 en vrai), pour les tests du parc d'agents (ADR-0030). Aucun service externe.
+"""Faux manager Wazuh (API REST, port 55000 en vrai), pour les tests du parc d'agents (ADR-0030) et de l'envoi des règles
+(ADR-0040, lot 8 : fichiers de etc/rules, logtest, rechargement). Aucun service externe.
 
 HTTPS local (même fabrique de certificats que le faux indexeur), POST /security/user/authenticate en Basic qui rend
 un jeton, GET / (version de l'API) et GET /agents (pages, filtre de groupe) avec le jeton. Ce n'est PAS un Wazuh : il
@@ -12,11 +13,16 @@ import datetime as dt
 import json
 import os
 import ssl
+import re
 import threading
+import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from .fake_indexer import make_pki
+try:
+    from .fake_indexer import make_pki
+except ImportError:                     # lancé comme script par le banc e2e
+    from fake_indexer import make_pki
 
 USER, PASSWORD, TOKEN = "keryx-api", "S3cret-api-de-test!", "jeton-de-test-0123456789"
 NOW = dt.datetime.now(dt.timezone.utc)
@@ -58,6 +64,12 @@ class FakeWazuhApi:
         self.ca_pem = open(os.path.join(self.dir, "ca.pem")).read() if reuse_pki else make_pki(self.dir)
         self.agents = sample_agents() if agents is None else agents
         self.mode, self.requests, self.version, self.page_max = "ok", [], "4.12.0", 500
+        # Envoi des règles (ADR-0040, lot 8) : fichiers de etc/rules, règle d'origine que rend le rejeu, message du
+        # rechargement, et comptes acceptés (le compte de lecture du parc et le compte d'écriture des règles).
+        self.fichiers: dict[str, str] = {}
+        self.logtest_regle, self.logtest_niveau = "5710", 5
+        self.reload_msg, self.rechargements = "Ruleset reload request sent successfully.", 0
+        self.comptes = {USER: PASSWORD}
         self.close_after_reply = False
         outer = self
 
@@ -82,15 +94,21 @@ class FakeWazuhApi:
             def do_GET(self):
                 self.do_POST()
 
+            def do_PUT(self):
+                self.do_POST()
+
+            def do_DELETE(self):
+                self.do_POST()
+
             def do_POST(self):
-                self.rfile.read(int(self.headers.get("Content-Length") or 0))
-                outer.requests.append({"method": self.command, "path": self.path, "headers": dict(self.headers)})
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                outer.requests.append({"method": self.command, "path": self.path, "headers": dict(self.headers), "body": body})
                 if outer.mode == "redirect":
                     return self._send(302, b"", {"Location": "https://127.0.0.1:1/"})
                 url = urlsplit(self.path)
                 if url.path == "/security/user/authenticate":
-                    expected = "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
-                    if self.headers.get("Authorization") != expected:
+                    accepted = {"Basic " + base64.b64encode(f"{u}:{p}".encode()).decode() for u, p in outer.comptes.items()}
+                    if self.headers.get("Authorization") not in accepted:
                         return self._send(401, {"title": "Unauthorized", "error": 401})
                     if outer.mode == "no_token":
                         return self._send(200, {"data": {}, "error": 0})
@@ -115,6 +133,8 @@ class FakeWazuhApi:
                     off, lim = int(q.get("offset", 0)), min(int(q.get("limit", 500)), outer.page_max)
                     return self._send(200, {"data": {"affected_items": items[off:off + lim], "total_affected_items": len(items),
                                                      "total_failed_items": 0, "failed_items": []}, "error": 0})
+                if url.path.startswith("/rules/files/") or url.path.startswith("/logtest") or url.path == "/manager/analysisd/reload":
+                    return outer._regles(self, url, body)
                 return self._send(404, {"title": "Not found", "error": 404})
 
         self.httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -126,6 +146,73 @@ class FakeWazuhApi:
         self.url = f"https://127.0.0.1:{self.httpd.server_port}"
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
 
+    # ---------------------------------------------------------------- envoi des règles (lot 8)
+    @staticmethod
+    def _echec(code: int, message: str, ident: str) -> dict:
+        return {"data": {"affected_items": [], "total_affected_items": 0, "total_failed_items": 1,
+                         "failed_items": [{"error": {"code": code, "message": message}, "id": [ident]}]},
+                "message": "Could not", "error": 1}
+
+    def _rejeu(self, location: str) -> tuple[str, int]:
+        """Comme Wazuh : la première règle fille d'un fichier déposé dont l'if_sid est la règle d'origine et dont la
+        location correspond l'emporte (modes : ignore_fichier = le rejeu ne lit pas les fichiers déposés)."""
+        if self.mode != "ignore_fichier":
+            for contenu in self.fichiers.values():
+                for r in ET.fromstring(contenu).iter("rule"):
+                    if (r.findtext("if_sid") or "").strip() != self.logtest_regle:
+                        continue
+                    loc = r.findtext("location")
+                    if loc is not None and not re.search(loc, location):
+                        continue
+                    return r.get("id"), int(r.get("level"))
+        return self.logtest_regle, self.logtest_niveau
+
+    def _regles(self, h, url, body: bytes):
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path.startswith("/rules/files/"):
+            nom = url.path.rsplit("/", 1)[1]
+            if self.mode == "droits_regles":
+                return h._send(403, {"title": "Permission Denied", "error": 4000})
+            if h.command == "GET":
+                if nom not in self.fichiers:
+                    return h._send(200, self._echec(1415, f"Rules file not found: {nom}", nom))
+                data = self.fichiers[nom].encode()
+                h.send_response(200)
+                h.send_header("Content-Type", "application/xml; charset=utf-8")
+                h.send_header("Content-Length", str(len(data)))
+                h.end_headers()
+                return h.wfile.write(data)
+            if h.command == "PUT":
+                if nom in self.fichiers and q.get("overwrite") != "true":
+                    return h._send(200, self._echec(1905, "File could not be updated, it already exists", nom))
+                try:
+                    ET.fromstring(body.decode())
+                except ET.ParseError:
+                    return h._send(200, self._echec(1113, "XML syntax error", nom))
+                self.fichiers[nom] = body.decode()
+                return h._send(200, {"data": {"affected_items": [f"etc/rules/{nom}"], "total_affected_items": 1,
+                                              "total_failed_items": 0, "failed_items": []}, "error": 0})
+            if h.command == "DELETE":
+                if self.fichiers.pop(nom, None) is None:
+                    return h._send(200, self._echec(1906, "File does not exist", nom))
+                return h._send(200, {"data": {"affected_items": [f"etc/rules/{nom}"], "total_affected_items": 1,
+                                              "total_failed_items": 0, "failed_items": []}, "error": 0})
+        if url.path == "/logtest" and h.command == "PUT":
+            ev = json.loads(body)
+            rid, niveau = self._rejeu(ev.get("location", ""))
+            return h._send(200, {"error": 0, "data": {"token": "0a1b2c3d", "messages": [], "alert": niveau > 0,
+                                                      "output": {"rule": {"id": rid, "level": niveau}}}})
+        if url.path.startswith("/logtest/sessions/") and h.command == "DELETE":
+            return h._send(200, {"error": 0, "data": {"messages": ["closed"]}})
+        if url.path == "/manager/analysisd/reload" and h.command == "PUT":
+            if self.mode == "droits_rechargement":
+                return h._send(403, {"title": "Permission Denied", "error": 4000})
+            self.rechargements += 1
+            return h._send(200, {"data": {"affected_items": [{"name": "manager", "msg": self.reload_msg}],
+                                          "total_affected_items": 1, "total_failed_items": 0, "failed_items": []},
+                                 "message": "Reload request sent to ", "error": 0})
+        return h._send(404, {"title": "Not found", "error": 404})
+
     def start(self) -> "FakeWazuhApi":
         self.thread.start()
         return self
@@ -133,3 +220,17 @@ class FakeWazuhApi:
     def stop(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+if __name__ == "__main__":
+    # Banc e2e (e2e/harness.mjs, startWazuhApi) : manager 4.14.10 qui accepte le compte d'écriture des règles ; règle
+    # d'origine du rejeu : celle du scénario des règles (100777).
+    import sys
+    directory, port = sys.argv[1], int(sys.argv[2])
+    os.makedirs(directory, exist_ok=True)
+    fake = FakeWazuhApi(directory, port)
+    fake.version, fake.logtest_regle, fake.logtest_niveau = "4.14.10", "100777", 10
+    fake.comptes["keryx-regles-e2e"] = "S3cret-ecriture-e2e!"
+    print(json.dumps({"url": fake.url, "ca": os.path.join(directory, "ca.pem"), "user": "keryx-regles-e2e",
+                      "password": "S3cret-ecriture-e2e!"}), flush=True)
+    fake.httpd.serve_forever()

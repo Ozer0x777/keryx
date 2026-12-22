@@ -1,9 +1,9 @@
 # ADR-0040 : Catalogue et réglage des règles de détection Wazuh
 
 - **Statut** : lots 1 (catalogue et indicateurs), 2 (composant Kanban commun), 3 (réglages : API, Kanban, fiche), 4
-  (entrée automatique et seuils) et 5 (générateur XML 4.x, 22/12/2026) implémentés sur la branche
-  `feature/regles-wazuh` (21/12/2026). Lots
-  suivants acceptés par le mainteneur le 21/12/2026, à implémenter. Deux points restent à trancher (voir la fin).
+  (entrée automatique et seuils), 5 (générateur XML 4.x), 6 (exception appliquée par Keryx), 7 (vérification,
+  bulletin, registre) et 8 (envoi par Keryx à Wazuh 4.x) implémentés sur la branche `feature/regles-wazuh`
+  (21 et 22/12/2026). Deux points restent à trancher (voir la fin).
 - **Contexte** : les mêmes faux positifs reviennent d'une semaine à l'autre et rien dans Keryx ne montre quelle règle
   les produit. Keryx ne tient ni la liste des règles de détection par client ni le bulletin d'état des règles que
   demande PDIS : la couverture était notée « Wazuh » (`docs/conformite/couverture-pdis.md`). Le mainteneur demande un
@@ -136,10 +136,38 @@
     (`reglage.export_registre`).
   - **Indicateurs** (Pilotage, IV.5.1.e, f) : nombre de règles connues, règles créées, modifiées ou retirées par mois
     et par origine, délai moyen entre la demande du client et la mise en service.
+- **Lot 8, tel qu'implémenté** (`keryx/wazuh_regles.py`, onglet « Fichier Wazuh ») :
+  - **Conditions**, toutes requises : manager déclaré dédié dans la Politique et non tenu pour partagé (pas de groupe
+    d'agents, pas d'autre client sur la même API) ; adresse de l'API ; compte d'écriture des règles (second compte,
+    chiffré, jamais relu, effacé avec un changement d'adresse ou de confiance TLS) et référence de l'accord écrit du
+    client (son retrait efface le compte), saisis par l'Admin ; manager en Wazuh 4.x (version lue à chaque envoi). Sinon
+    la page dit pourquoi et le dépôt à la main reste possible.
+  - **Envoi** (manager) : Keryx lit le fichier `keryx_<CLE>.xml` en place (gardé pour le retour arrière), dépose le
+    nouveau (ou retire le fichier quand plus aucun réglage n'en relève), puis rejoue par `PUT /logtest` des alertes
+    conservées de chaque règle réglée (90 jours, 5 visées et 5 autres par réglage, 100 au plus) : la règle de Keryx
+    doit s'appliquer aux alertes visées et à elles seules. Une session logtest neuve lit les fichiers sur le disque :
+    l'essai ne change rien à l'analyse en cours. Une alerte non conforme, ou une erreur après le dépôt : le fichier
+    précédent est remis. Une alerte visée dont la règle d'origine n'est pas reproduite (corrélation) est « non
+    concluante ». Un envoi à la fois par client (`envois_regles.verrou`, unique), sans tenir le verrou d'ingestion ;
+    libéré après 10 minutes si le processus s'est interrompu.
+  - **Rechargement** (`PUT /manager/analysisd/reload`) : décidé par un manager, sur le dernier envoi déposé ; les
+    réglages validés du fichier sont alors déclarés déployés, version « nom et empreinte du fichier », reportée sur
+    le client. Les avertissements de Wazuh (règle ignorée, if_sid introuvable) sont relevés et affichés. Sans droit de
+    rechargement, Keryx le dit et le rechargement se fait à la main.
+  - **Retour arrière** en un clic (manager) : fichier précédent remis (ou retiré), rechargement si l'envoi avait été
+    rechargé, réglages qu'il avait déployés repassés en « validé » avec un motif, version du client rétablie.
+  - **Traces** : `reglage.envoi_wazuh`, `reglage.recharge_wazuh`, `reglage.retour_wazuh` (empreintes, réglages, résultat de
+    l'essai), historique des envois sur la page, envois détruits avec le client.
+  - **Droits du compte d'écriture** (relevés sur 4.14.10) : `rules:read` et `rules:delete` limités à
+    `rule:file:keryx_<CLE>.xml` (le dépôt avec remplacement demande les deux) ; `rules:update` et `logtest:run` ne se
+    limitent pas (`*:*`) ; `manager:read` et `manager:restart` pour le rechargement (facultatifs). `manager:restart`
+    permettrait aussi de redémarrer le manager : Keryx n'appelle que le rechargement.
+  - **Décision** : pas d'application « wazuh_api » par réglage, prévue à l'origine : c'est le fichier du client qui
+    part, avec tous ses réglages « dans Wazuh » ; le choix entre dépôt à la main et envoi par Keryx est fait par client.
 - **Lots** : 1. catalogue et indicateurs (fait) ; 2. composant Kanban commun (fait) ; 3. réglages : API, Kanban, fiche (fait) ;
   4. entrée automatique et seuils (fait) ; 5. générateur XML 4.x et export du fichier du client (fait) ; 6. exception appliquée par
   Keryx (fait) ; 7. vérification avant et après, bulletin d'état des règles et registre exportable (fait) ; 8. envoi par Keryx à
-  Wazuh (managers dédiés, Wazuh 4.x).
+  Wazuh (managers dédiés, Wazuh 4.x) (fait).
 - **Exigences** (PDIS v2.0, lu le 21/12/2026) :
   - **IV.2.1.i** : liste par commanditaire des règles mises en œuvre ou l'ayant été, avec dates d'introduction et de
     retrait, historique ; une règle retirée est marquée, jamais supprimée ; les modifications propres à un
@@ -183,5 +211,6 @@
 - **Tests** : `tests/test_regles.py`, `tests/test_reglages.py`, `tests/test_migrations.py` (remplissage du catalogue),
   `tests/test_reglages_wazuh.py` (générateur, numéro, fichier, manager partagé, cloisonnement, Wazuh 5),
   `tests/test_wazuh_xml_reel.py` (facultatif, vrai manager), `tests/test_reglages_keryx.py` (lot 6),
-  `tests/test_regles_suivi.py` (lot 7), `e2e/scenarios/99-regles.mjs` (catalogue, proposition
+  `tests/test_regles_suivi.py` (lot 7), `tests/test_reglages_envoi.py` (lot 8, faux manager),
+  `tests/test_wazuh_envoi_reel.py` (lot 8, facultatif, vrai manager), `e2e/scenarios/99-regles.mjs` (catalogue, proposition
   par un analyste, validation et déploiement par le manager, règle et fichier générés, téléchargement).

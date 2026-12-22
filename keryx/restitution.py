@@ -59,6 +59,7 @@ from .models import (
     PortailMesure,
     RawAlert,
     AlerteEcartee,
+    EnvoiRegles,
     Reglage,
     ReglageEvent,
     ReglagePreuve,
@@ -255,6 +256,7 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
         ("horodatages", Timestamp, Timestamp.tenant_id == tenant.id),
         # Réglages des règles (ADR-0040) : internes, jamais exportés ; avant les tickets qu'ils citent en preuve.
         ("alertes_ecartees", AlerteEcartee, AlerteEcartee.tenant_id == tenant.id),
+        ("envois_regles", EnvoiRegles, EnvoiRegles.tenant_id == tenant.id),
         ("reglages_preuves", ReglagePreuve, ReglagePreuve.reglage_id.in_(select(Reglage.id).where(Reglage.tenant_id == tenant.id))),
         ("reglages_historique", ReglageEvent, ReglageEvent.reglage_id.in_(select(Reglage.id).where(Reglage.tenant_id == tenant.id))),
         ("reglages", Reglage, Reglage.tenant_id == tenant.id),

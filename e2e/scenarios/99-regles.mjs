@@ -1,4 +1,5 @@
-import { eventually, sql } from '../harness.mjs'
+import { readFileSync } from 'node:fs'
+import { eventually, sql, startWazuhApi } from '../harness.mjs'
 
 // Catalogue des règles (ADR-0040) : la règle apparaît avec son taux de faux positifs, le détail s'ouvre à côté.
 export default async ({ BASE, check, login, stack }) => {
@@ -171,4 +172,52 @@ export default async ({ BASE, check, login, stack }) => {
   check(await eventually(async () => /Keryx · 1 écartée\(s\)/.test(await m4.locator('section[aria-label="Déployé"]').innerText())), 'carte : compteur des alertes écartées')
   check(m4.errors.length === 0, `aucune erreur JavaScript (exception Keryx) (${m4.errors.join(' ; ')})`)
   await m4.context().close()
+
+  // Envoi par Keryx au manager Wazuh (lot 8) : faux manager local ; l'Admin saisit le compte d'écriture et l'accord écrit,
+  // le manager déclare le manager dédié, envoie (dépôt testé), recharge, puis revient au fichier précédent.
+  const wapi = startWazuhApi()
+  try {
+    const w = await wapi.ready
+    const ad = await login('admin')
+    await ad.goto(`${BASE}/admin/clients`)
+    const blk = ad.locator('.client-block', { hasText: 'Acme Industrie' })
+    await blk.getByRole('button', { name: 'Paramétrer' }).click()
+    const fld = (l) => blk.getByLabel(l, { exact: false })
+    await fld("Adresse de l'API du manager Wazuh").fill(w.url)
+    await fld('Autorité de certification').fill(readFileSync(w.ca, 'utf8'))
+    await fld("Compte d'écriture des règles : identifiant").fill(w.user)
+    await fld("Compte d'écriture des règles : mot de passe").fill(w.password)
+    await blk.getByRole('button', { name: 'Enregistrer' }).click()
+    check(await eventually(async () => /accord écrit/.test(await blk.locator('.error[role=alert]').innerText().catch(() => ''))), 'admin : accord écrit du client exigé avant le compte d\'écriture')
+    await fld("Référence de l'accord écrit du client").fill('Accord du 20/12/2026, réf. E2E-1')
+    await blk.getByRole('button', { name: 'Enregistrer' }).click()
+    check(await eventually(async () => /compte enregistré/i.test(await blk.locator('h3', { hasText: 'Envoi des règles par Keryx' }).innerText())), 'admin : compte d\'écriture enregistré')
+    check(!(await ad.content()).includes(w.password), 'admin : le mot de passe du compte d\'écriture ne figure pas dans la page')
+    await ad.context().close()
+    const m5 = await login('manager')
+    await m5.goto(`${BASE}/regles/fichier?client=ACME`)
+    const envoi = m5.locator('section[aria-label="Envoi au manager Wazuh"]')
+    check(await eventually(async () => /tenu pour partagé/.test(await envoi.innerText())), 'envoi indisponible tant que le manager n\'est pas déclaré dédié')
+    await m5.goto(`${BASE}/politique`)
+    const pol = m5.locator('section[aria-label="Acme Industrie"]')
+    await pol.getByLabel('Manager Wazuh dédié à ce client').check()
+    const [put] = await Promise.all([
+      m5.waitForResponse((x) => x.url().includes('/api/v1/politique/ACME') && x.request().method() === 'PUT'),
+      pol.getByRole('button', { name: 'Enregistrer' }).click()])
+    check(put.status() === 200, 'Politique : manager déclaré dédié')
+    await m5.goto(`${BASE}/regles/fichier?client=ACME`)
+    await envoi.getByRole('button', { name: 'Envoyer et tester' }).click()
+    check(await eventually(async () => /Déposé et testé, à recharger/.test(await envoi.innerText())), 'envoi : fichier déposé et testé, pas encore rechargé')
+    await envoi.getByRole('button', { name: 'Recharger les règles du manager…' }).click()
+    await m5.locator('dialog').getByRole('button', { name: 'Recharger les règles' }).click()
+    check(await eventually(async () => /Rechargé par manager/.test(await envoi.innerText())), 'envoi : règles rechargées sur décision du manager')
+    if (process.env.E2E_SHOTS) await m5.screenshot({ path: `${process.env.E2E_SHOTS}/regles-envoi.png`, fullPage: true })
+    await envoi.getByRole('button', { name: 'Revenir au fichier précédent…' }).click()
+    await m5.locator('dialog').getByRole('button', { name: 'Revenir au fichier précédent' }).click()
+    check(await eventually(async () => /Annulé, fichier précédent remis/.test(await envoi.innerText())), 'retour arrière en un clic')
+    check(m5.errors.length === 0, `aucune erreur JavaScript (envoi des règles) (${m5.errors.join(' ; ')})`)
+    await m5.context().close()
+  } finally {
+    wapi.stop()
+  }
 }

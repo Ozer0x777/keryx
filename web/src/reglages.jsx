@@ -27,7 +27,8 @@ export const ORIGINES = {
   get veille() { return t('Veille') }, get seuil() { return t('Seuil de faux positifs') }, get autre() { return t('Autre') },
 }
 // Message du serveur (raison, avertissement) : modèle français et paramètres, traduits comme les textes de l'interface.
-export const texteMessage = (m) => (m ? t(m.modele, m.params) : '')
+// Message du serveur traduisible : modèle et paramètres ; un paramètre texte (raison venue du serveur) est traduit aussi.
+export const texteMessage = (m) => (m ? t(m.modele, Object.fromEntries(Object.entries(m.params || {}).map(([k, v]) => [k, typeof v === 'string' ? t(v) : v]))) : '')
 
 export const APPLICATIONS = {
   get wazuh_manuel() { return t('Dans Wazuh, déployé à la main') }, get keryx() { return t('Par Keryx, à l’ingestion (temporaire)') },

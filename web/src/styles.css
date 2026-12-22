@@ -850,6 +850,7 @@ tr.current td { background: var(--accent-bg); }
 .kv + .row { margin-top: 14px; }
 .steps { margin: 6px 0; padding-left: 20px; }
 .steps li { margin: 3px 0; }
-.ecartees li { padding: 8px 0; border-bottom: 1px solid var(--border); }
-.ecartees li:last-child { border-bottom: 0; }
+.ecartees li, .envois li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.ecartees li:last-child, .envois li:last-child { border-bottom: 0; }
+.envois .row { margin-top: 6px; }
 .ecartee-extrait { margin: 4px 0; overflow-wrap: anywhere; }

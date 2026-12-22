@@ -58,6 +58,9 @@ la place des alertes.
 - Pas de mise à niveau sur place : manager et indexeur 5 sont des installations neuves. Les agents 4.14 peuvent parler
   à un manager 5, avec moins de fonctions.
 - Les règles personnalisées 4.x ne sont pas converties : à réécrire à la main.
+- L'envoi des règles par Keryx (ADR-0040, lot 8 : fichier `keryx_<CLE>.xml`, `PUT /rules/files`, logtest, rechargement)
+  ne vaut que pour la 4.x : Keryx lit la version du manager à chaque envoi et refuse un manager 5. En 5, il faudra
+  écrire des documents Sigma dans l'espace Draft, avec un rôle d'écriture créé exprès (aucun rôle par défaut).
 - Un manager 5 ne produit que le nouveau format. Keryx verra les deux formats tant qu'un client reste en 4.x.
 - Les anciens index restent en consultation : un ticket ancien doit continuer à lire l'ancien indexeur.
 

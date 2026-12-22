@@ -21,12 +21,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from starlette.background import BackgroundTask
 
-from . import audit, bulletin_regles, regles, reglages, wazuh_xml
+from sqlalchemy.exc import IntegrityError
+
+from . import audit, bulletin_regles, regles, reglages, wazuh_regles, wazuh_xml
+from . import wazuh_agents as wa
+from . import wazuh_context as wz
 from .db import verrouiller_ligne
 from .ids import as_utc, rfc3339, utcnow
 from .ingest import AlertRejected, ingest_alert
 from .notify import send_pending
-from .models import AlerteEcartee, Reglage, ReglageEvent, ReglagePreuve, RegleClient, Tenant, Ticket, User
+from .models import AlerteEcartee, EnvoiRegles, RawAlert, Reglage, ReglageEvent, ReglagePreuve, RegleClient, Tenant, Ticket, User
 
 REGLE = r"^[A-Za-z0-9_.-]{1,32}$"     # même forme que la criticité imposée par règle (routes_politique.py)
 MAX_TICKETS_DETAIL = 50
@@ -201,6 +205,311 @@ def register(app, ctx) -> None:
                                   for t, p in preuves],
                 "historique": [{"at": rfc3339(e.created_at), "par": e.actor, "action": e.action, "details": e.details}
                                for e in events]}
+
+    # ------------------------------------------------------------------ envoi par Keryx à Wazuh 4.x (lot 8)
+    ENVOI_PERIME = timedelta(minutes=10)
+    REJEU_FENETRE = timedelta(days=90)
+    ENVOIS_LISTE = 20
+
+    def raisons_envoi(db: DbSession, t: Tenant) -> list[dict]:
+        """Ce qui empêche Keryx d'écrire dans le manager du client ; vide : envoi possible."""
+        out = []
+        partage = reglages.manager_partage(db, t)
+        if partage:
+            out.append(wazuh_xml.message("Manager tenu pour partagé : {raison} Keryx n'écrit que sur un manager dédié au "
+                                         "client (un compte qui écrit des règles agit sur tous les clients du manager).",
+                                         raison=partage))
+        v5 = wazuh5(t)
+        if v5:
+            out.append(v5)
+        if not t.wazuh_api_url:
+            out.append(wazuh_xml.message("Adresse de l'API du manager Wazuh non configurée (Administration)."))
+        if not t.wazuh_regles_accord:
+            out.append(wazuh_xml.message("Accord écrit du client non enregistré (Administration)."))
+        if not (t.wazuh_regles_user and t.wazuh_regles_password):
+            out.append(wazuh_xml.message("Compte d'écriture des règles non configuré (Administration)."))
+        return out
+
+    def config_ecriture(t: Tenant) -> wa.ApiConfig:
+        return wa.ApiConfig(endpoint=wz.parse_indexer_url(t.wazuh_api_url, settings.wazuh_allow_loopback),
+                            username=ctx.box.decrypt(t.wazuh_regles_user, f"wazuh_regles_user:{t.id}"),
+                            password=ctx.box.decrypt(t.wazuh_regles_password, f"wazuh_regles_password:{t.id}"),
+                            tls_verify=t.wazuh_tls_verify, ca_pem=t.wazuh_ca_pem,
+                            allow_loopback=settings.wazuh_allow_loopback)
+
+    def vue_envoi(e: EnvoiRegles, dernier: bool) -> dict:
+        return {"id": e.id, "statut": e.statut, "par": e.par, "cree_le": rfc3339(e.created_at), "fichier": e.fichier,
+                "sha256": e.sha256, "precedent_sha256": e.precedent_sha256, "precedent_absent": e.precedent is None,
+                "reglages": e.reglages, "essai": e.essai, "message": e.message,
+                "avertissements": wazuh_regles.avertissements(e.message) if e.statut == "recharge" else [],
+                "version_wazuh": e.version_wazuh, "recharge_par": e.recharge_par,
+                "recharge_le": rfc3339(e.recharge_at) if e.recharge_at else None, "deployes": e.deployes,
+                "annule_par": e.annule_par, "annule_le": rfc3339(e.annule_at) if e.annule_at else None,
+                "dernier": dernier}
+
+    def envois_de(db: DbSession, t: Tenant) -> list[EnvoiRegles]:
+        return db.scalars(select(EnvoiRegles).where(EnvoiRegles.tenant_id == t.id)
+                          .order_by(EnvoiRegles.created_at.desc(), EnvoiRegles.id.desc()).limit(ENVOIS_LISTE)).all()
+
+    def liberer_perimes(db: DbSession, t: Tenant) -> None:
+        """Un envoi resté « en cours » (processus interrompu) ne bloque pas les suivants plus de 10 minutes."""
+        for e in db.scalars(select(EnvoiRegles).where(EnvoiRegles.tenant_id == t.id, EnvoiRegles.verrou.is_not(None))):
+            if as_utc(e.updated_at) < utcnow() - ENVOI_PERIME:
+                e.verrou = None
+                if e.statut == "en_cours":
+                    e.statut, e.message = "erreur", "Envoi interrompu avant sa fin : vérifier le fichier sur le manager."
+
+    def prendre(db: DbSession, e: EnvoiRegles, t: Tenant) -> None:
+        """Verrou de l'envoi (unique par client), posé et validé avant tout appel au manager."""
+        e.verrou, e.updated_at = t.id, utcnow()
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(409, "Une opération sur le fichier de règles de ce client est déjà en cours.") from exc
+
+    def echantillons(db: DbSession, t: Tenant, refs: list[str]) -> list[tuple]:
+        """Alertes conservées à rejouer : pour chaque réglage du fichier, jusqu'à 5 alertes qu'il vise et 5 autres de la
+        même règle, sur 90 jours. Rend (réglage, alerte visée, événement, agent)."""
+        out: list[tuple] = []
+        items = db.scalars(select(Reglage).where(Reglage.tenant_id == t.id, Reglage.ref.in_(refs),
+                                                 Reglage.numero_wazuh.is_not(None))).all() if refs else []
+        for r in items:
+            vises, autres = [], []
+            for p in db.scalars(select(RawAlert.payload).join(Ticket, RawAlert.ticket_id == Ticket.id).where(
+                    Ticket.tenant_id == t.id, Ticket.rule_id == r.rule_id, RawAlert.received_at >= utcnow() - REJEU_FENETRE)
+                    .order_by(RawAlert.received_at.desc()).limit(200)):
+                try:
+                    a = json.loads(p)
+                except ValueError:
+                    continue
+                ev = wazuh_regles.evenement(a)
+                if ev is None:
+                    continue
+                vise = r.type != "exception" or reglages.correspond(r, a)
+                lot = vises if vise else autres
+                if len(lot) < wazuh_regles.REJEU_PAR_REGLAGE:
+                    lot.append((r, vise, ev, str((a.get("agent") or {}).get("name") or "")[:200]))
+                if len(vises) >= wazuh_regles.REJEU_PAR_REGLAGE and len(autres) >= wazuh_regles.REJEU_PAR_REGLAGE:
+                    break
+            out += vises + autres
+        return out[:wazuh_regles.REJEU_MAX]
+
+    def essayer(s: wazuh_regles.Session, lots: list[tuple], refs: list[str]) -> dict:
+        details, c = [], {"ok": 0, "ko": 0, "non_concluant": 0}
+        for r, vise, (event, fmt, location), agent in lots:
+            res = wazuh_regles.rejouer(s, event, fmt, location)
+            v = wazuh_regles.verdict(vise, r.numero_wazuh, r.rule_id, res)
+            c[v] += 1
+            details.append({"reglage": r.ref, "numero": r.numero_wazuh, "vise": vise, "agent": agent,
+                            "regle_obtenue": res["regle"], "niveau": res["niveau"], "verdict": v})
+        rejoues = {d["reglage"] for d in details}
+        return {"rejouees": len(details), **c, "sans_alerte": [x for x in refs if x not in rejoues], "details": details}
+
+    @app.get("/api/v1/envoi-regles/{client}")
+    def etat_envoi(client: str = Path(max_length=16), user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Envoi possible ou non (avec les raisons), fichier à envoyer, derniers envois."""
+        require_role(user, "analyst", "manager")
+        t = le_client(db, user, client)
+        envois = envois_de(db, t)
+        try:
+            _, f, _ = construire(db, user, client)
+            db.rollback()                     # aperçu : un numéro attribué ici le sera de nouveau à l'envoi
+            courant = f["sha256"]
+        except HTTPException:
+            courant = None
+        raisons = raisons_envoi(db, t)
+        actif = next((e for e in envois if e.statut in ("depose", "recharge")), None)
+        return {"client": t.key, "disponible": not raisons, "raisons": [r["texte"] for r in raisons],
+                "raisons_i18n": raisons, "accord": t.wazuh_regles_accord, "compte": bool(t.wazuh_regles_user),
+                "fichier": wazuh_xml.nom_fichier(t.key), "sha256_courant": courant,
+                "a_jour": bool(actif and actif.sha256 == courant and actif.statut == "recharge"),
+                "en_cours": any(e.verrou for e in envois),
+                "envois": [vue_envoi(e, i == 0) for i, e in enumerate(envois)]}
+
+    @app.post("/api/v1/envoi-regles/{client}", status_code=201)
+    def envoyer(client: str = Path(max_length=16), user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Dépose le fichier du client sur son manager et le teste en rejouant les alertes conservées (logtest), sans
+        recharger l'analyse : la règle de Keryx doit s'appliquer aux alertes visées, et à elles seules. Essai refusé ou
+        erreur : le fichier précédent est remis. Le rechargement reste décidé par un manager [PDIS IV.2.1.m, n, o]."""
+        require_role(user, "manager")
+        t = le_client(db, user, client)
+        raisons = raisons_envoi(db, t)
+        if raisons:
+            raise HTTPException(409, raisons[0]["texte"])
+        _, f, _ = construire(db, user, client)
+        liberer_perimes(db, t)
+        refs = [x["ref"] for x in f["inclus"]]
+        e = EnvoiRegles(tenant_id=t.id, statut="en_cours", par=user.username, fichier=f["nom"], sha256=f["sha256"],
+                        contenu=f["contenu"], reglages=refs, essai={}, deployes=[])
+        db.add(e)
+        prendre(db, e, t)                 # valide aussi les numéros attribués par construire()
+        lots = echantillons(db, t, refs)
+        s = wazuh_regles.Session(config_ecriture(t))
+        depose, remis = False, None
+        try:
+            e.version_wazuh = wazuh_regles.version(s)
+            if (wazuh_xml.version_majeure(e.version_wazuh) or 0) != 4:
+                raise wazuh_regles.Refus(f"Manager Wazuh {e.version_wazuh or 'de version inconnue'} : Keryx n'envoie de "
+                                         "règles qu'à un manager Wazuh 4.x.")
+            e.precedent = wazuh_regles.lire(s, e.fichier)
+            e.precedent_sha256 = hashlib.sha256(e.precedent.encode()).hexdigest() if e.precedent is not None else None
+            if e.contenu:
+                wazuh_regles.deposer(s, e.fichier, e.contenu)
+            else:
+                wazuh_regles.supprimer(s, e.fichier)        # aucun réglage : plus de règle Keryx sur le manager
+            depose = True
+            e.essai = essayer(s, lots, refs)
+            if e.essai["ko"]:
+                wazuh_regles.remettre(s, e.fichier, e.precedent)
+                remis = True
+                e.statut, e.message = "refuse", ("Essai refusé : la règle de Keryx s'applique à une alerte qu'elle ne vise "
+                                                 "pas, ou pas à une alerte visée. Le fichier précédent a été remis.")
+            else:
+                e.statut = "depose"
+        except (wa.ApiError, wazuh_regles.Refus) as exc:
+            texte = exc.message if isinstance(exc, wa.ApiError) else str(exc)
+            if depose and not remis:
+                try:
+                    wazuh_regles.remettre(s, e.fichier, e.precedent)
+                    texte += " Le fichier précédent a été remis."
+                except wa.ApiError as exc2:
+                    texte += f" Le fichier précédent N'A PAS pu être remis ({exc2.message}) : vérifier le manager."
+            e.statut, e.message = "erreur", texte
+        except Exception:
+            # Défaut inattendu : le fichier précédent est remis si possible et le verrou libéré, puis l'erreur remonte.
+            if depose and not remis:
+                try:
+                    wazuh_regles.remettre(s, e.fichier, e.precedent)
+                except Exception:  # noqa: BLE001 - l'erreur d'origine prime
+                    pass
+            db.rollback()
+            e = db.get(EnvoiRegles, e.id)
+            e.statut, e.message, e.verrou = "erreur", "Erreur interne pendant l'envoi : vérifier le fichier sur le manager.", None
+            db.commit()
+            raise
+        finally:
+            s.close()
+        e.verrou, e.updated_at = None, utcnow()
+        audit.record(db, user.username, "reglage.envoi_wazuh", "tenant", t.key, t.id,
+                     {"fichier": e.fichier, "sha256": e.sha256, "precedent_sha256": e.precedent_sha256,
+                      "statut": e.statut, "reglages": refs, "version_wazuh": e.version_wazuh,
+                      "essai": {k: e.essai.get(k) for k in ("rejouees", "ok", "ko", "non_concluant")} if e.essai else None,
+                      **({"message": e.message} if e.message else {})})
+        commit(db)
+        return vue_envoi(e, True)
+
+    def dernier_envoi(db: DbSession, t: Tenant, ident: str, statuts: tuple) -> EnvoiRegles:
+        envois = envois_de(db, t)
+        if not envois or envois[0].id != ident:
+            raise HTTPException(409, "Seul le dernier envoi peut être rechargé ou annulé.")
+        e = envois[0]
+        if e.statut not in statuts:
+            raise HTTPException(409, "Cet envoi n'est pas dans un état qui le permet.")
+        return e
+
+    def declarer_deploye(db: DbSession, t: Tenant, e: EnvoiRegles, qui: str, now: datetime) -> None:
+        version = f"{e.fichier} {e.sha256[:12]}"
+        e.version_avant = t.version_regles
+        deployes = []
+        for r in db.scalars(select(Reglage).where(Reglage.tenant_id == t.id, Reglage.ref.in_(e.reglages or []),
+                                                  Reglage.statut == "valide")).all():
+            r = verrouiller_ligne(db, Reglage, r.id)
+            if r.statut != "valide":
+                continue
+            r.statut, r.deploye_par, r.deploye_at, r.version_regles, r.updated_at = "deploye", qui, now, version, now
+            evenement(db, r, qui, "statut", {"de": "valide", "vers": "deploye", "envoi": e.id,
+                                             "version_regles": {"avant": t.version_regles, "apres": version}})
+            deployes.append(r.ref)
+        e.deployes = deployes
+        if deployes or e.reglages:
+            t.version_regles = version         # reportée sur chaque nouveau ticket du client (PDIS IV.2.1.w)
+
+    @app.post("/api/v1/envoi-regles/{client}/{ident}/recharger")
+    def recharger_regles(client: str = Path(max_length=16), ident: str = Path(max_length=36),
+                         user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Recharge les règles de l'analyse du manager : décision d'un manager, après l'essai. Les réglages validés du
+        fichier sont alors déclarés déployés, avec le nom et l'empreinte du fichier comme version."""
+        require_role(user, "manager")
+        t = le_client(db, user, client)
+        raisons = raisons_envoi(db, t)
+        if raisons:
+            raise HTTPException(409, raisons[0]["texte"])
+        liberer_perimes(db, t)
+        e = dernier_envoi(db, t, ident, ("depose",))
+        prendre(db, e, t)
+        s = wazuh_regles.Session(config_ecriture(t))
+        try:
+            msg = wazuh_regles.recharger(s)
+        except wa.ApiError as exc:
+            e.verrou, e.updated_at = None, utcnow()
+            audit.record(db, user.username, "reglage.recharge_wazuh", "tenant", t.key, t.id,
+                         {"envoi": e.id, "sha256": e.sha256, "erreur": exc.message})
+            commit(db)
+            raise HTTPException(409 if exc.reason == "droits_rechargement" else 502, exc.message) from exc
+        finally:
+            s.close()
+        now = utcnow()
+        t = db.get(Tenant, t.id)
+        e.statut, e.message, e.recharge_par, e.recharge_at = "recharge", msg, user.username, now
+        declarer_deploye(db, t, e, user.username, now)
+        e.verrou, e.updated_at = None, now
+        audit.record(db, user.username, "reglage.recharge_wazuh", "tenant", t.key, t.id,
+                     {"envoi": e.id, "sha256": e.sha256, "deployes": e.deployes,
+                      "avertissements": wazuh_regles.avertissements(msg)})
+        commit(db)
+        return vue_envoi(e, True)
+
+    @app.post("/api/v1/envoi-regles/{client}/{ident}/annuler")
+    def annuler_envoi(client: str = Path(max_length=16), ident: str = Path(max_length=36),
+                      user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Retour arrière en un clic : le fichier d'avant l'envoi est remis (ou retiré s'il n'existait pas) ; si l'envoi
+        avait été rechargé, les règles sont rechargées et les réglages qu'il avait déployés repassent en « validé »."""
+        require_role(user, "manager")
+        t = le_client(db, user, client)
+        liberer_perimes(db, t)
+        e = dernier_envoi(db, t, ident, ("depose", "recharge"))
+        prendre(db, e, t)
+        etait_recharge, avertissement = e.statut == "recharge", None
+        s = wazuh_regles.Session(config_ecriture(t))
+        try:
+            wazuh_regles.remettre(s, e.fichier, e.precedent)
+            if etait_recharge:
+                try:
+                    wazuh_regles.recharger(s)
+                except wa.ApiError as exc:
+                    if exc.reason != "droits_rechargement":
+                        raise
+                    avertissement = exc.message
+        except wa.ApiError as exc:
+            e.verrou, e.updated_at = None, utcnow()
+            commit(db)
+            raise HTTPException(502, exc.message) from exc
+        finally:
+            s.close()
+        now = utcnow()
+        t = db.get(Tenant, t.id)
+        motif = "Retour arrière de l'envoi des règles : fichier précédent remis sur le manager Wazuh."
+        for ref in (e.deployes or []):
+            r = db.scalars(select(Reglage).where(Reglage.tenant_id == t.id, Reglage.ref == ref)).first()
+            if r is None:
+                continue
+            r = verrouiller_ligne(db, Reglage, r.id)
+            if r.statut not in reglages.ACTIFS:
+                continue
+            avant = r.statut
+            r.statut, r.updated_at = "valide", now
+            r.deploye_par, r.deploye_at, r.verifie_par, r.verifie_at = None, None, None, None
+            evenement(db, r, user.username, "statut", {"de": avant, "vers": "valide", "motif": motif, "envoi": e.id})
+        if etait_recharge and t.version_regles == f"{e.fichier} {e.sha256[:12]}":
+            t.version_regles = e.version_avant
+        e.statut, e.annule_par, e.annule_at, e.message = "annule", user.username, now, avertissement or e.message
+        e.verrou, e.updated_at = None, now
+        audit.record(db, user.username, "reglage.retour_wazuh", "tenant", t.key, t.id,
+                     {"envoi": e.id, "sha256_retire": e.sha256, "sha256_remis": e.precedent_sha256,
+                      "recharge": etait_recharge and not avertissement})
+        commit(db)
+        return vue_envoi(e, True)
 
     # ------------------------------------------------------------------ suivi des règles (ADR-0040, lot 7)
     @app.get("/api/v1/reglages/{ref}/verification")
