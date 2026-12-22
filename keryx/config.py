@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -213,3 +213,16 @@ class Settings:
     # Interface web (fichiers construits par Vite)
     web_dist: str = field(default_factory=lambda: os.environ.get(
         "KERYX_WEB_DIST", os.path.join(os.path.dirname(__file__), "web_dist")))
+
+
+# Intervalles des tâches de fond que create_app démarre (keryx/api.py, keryx/synchro.py). Toute nouvelle tâche de fond
+# y ajoute le sien : tests/test_cli_sans_tache.py échoue si une application « sans tâche » démarre un fil.
+INTERVALLES_TACHES = ("sync_interval_s", "notify_retry_interval_s", "astreinte_tick_s", "reglages_seuil_s",
+                      "wazuh_agents_poll_s", "llm_poll_s")
+
+
+def sans_taches_de_fond(settings: Settings) -> Settings:
+    """Copie des réglages où aucune tâche de fond ne démarre : pour les commandes en ligne qui construisent
+    l'application sans la servir. Un fil démarré par une commande mourrait avec elle au milieu de son travail (une
+    analyse du modèle prise puis abandonnée bloque la file, par exemple)."""
+    return replace(settings, **dict.fromkeys(INTERVALLES_TACHES, 0))

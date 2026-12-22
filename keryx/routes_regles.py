@@ -231,7 +231,19 @@ def register(app, ctx) -> None:
         return out
 
     def config_ecriture(t: Tenant) -> wa.ApiConfig:
-        return wa.ApiConfig(endpoint=wz.parse_indexer_url(t.wazuh_api_url, settings.wazuh_allow_loopback),
+        """Connecteur d'écriture du client. Réglage absent ou refusé (adresse de l'API retirée ou devenue invalide après
+        un envoi, compte d'écriture effacé) : 409 avec ce qu'il faut corriger, jamais une erreur interne. À appeler
+        avant de poser le verrou de l'envoi."""
+        if not t.wazuh_api_url:
+            raise HTTPException(409, "Adresse de l'API du manager Wazuh non configurée (Administration).")
+        if not (t.wazuh_regles_user and t.wazuh_regles_password):
+            raise HTTPException(409, "Compte d'écriture des règles non configuré (Administration).")
+        try:
+            endpoint = wz.parse_indexer_url(t.wazuh_api_url, settings.wazuh_allow_loopback)
+        except wz.ConfigError as exc:
+            raise HTTPException(409, "Adresse de l'API du manager Wazuh refusée, à corriger dans l'Administration "
+                                     "(le message parle de l'indexeur, la règle est la même) : " + str(exc)) from exc
+        return wa.ApiConfig(endpoint=endpoint,
                             username=ctx.box.decrypt(t.wazuh_regles_user, f"wazuh_regles_user:{t.id}"),
                             password=ctx.box.decrypt(t.wazuh_regles_password, f"wazuh_regles_password:{t.id}"),
                             tls_verify=t.wazuh_tls_verify, ca_pem=t.wazuh_ca_pem,
@@ -342,10 +354,11 @@ def register(app, ctx) -> None:
         refs = [x["ref"] for x in f["inclus"]]
         e = EnvoiRegles(tenant_id=t.id, statut="en_cours", par=user.username, fichier=f["nom"], sha256=f["sha256"],
                         contenu=f["contenu"], reglages=refs, essai={}, deployes=[])
+        cfg = config_ecriture(t)
         db.add(e)
         prendre(db, e, t)                 # valide aussi les numéros attribués par construire()
         lots = echantillons(db, t, refs)
-        s = wazuh_regles.Session(config_ecriture(t))
+        s = wazuh_regles.Session(cfg)
         depose, remis = False, None
         try:
             e.version_wazuh = wazuh_regles.version(s)
@@ -437,8 +450,9 @@ def register(app, ctx) -> None:
             raise HTTPException(409, raisons[0]["texte"])
         liberer_perimes(db, t)
         e = dernier_envoi(db, t, ident, ("depose",))
+        cfg = config_ecriture(t)
         prendre(db, e, t)
-        s = wazuh_regles.Session(config_ecriture(t))
+        s = wazuh_regles.Session(cfg)
         try:
             msg = wazuh_regles.recharger(s)
         except wa.ApiError as exc:
@@ -469,9 +483,10 @@ def register(app, ctx) -> None:
         t = le_client(db, user, client)
         liberer_perimes(db, t)
         e = dernier_envoi(db, t, ident, ("depose", "recharge"))
+        cfg = config_ecriture(t)          # adresse de l'API retirée depuis l'envoi : 409, rien n'est verrouillé
         prendre(db, e, t)
         etait_recharge, avertissement = e.statut == "recharge", None
-        s = wazuh_regles.Session(config_ecriture(t))
+        s = wazuh_regles.Session(cfg)
         try:
             wazuh_regles.remettre(s, e.fichier, e.precedent)
             if etait_recharge:
