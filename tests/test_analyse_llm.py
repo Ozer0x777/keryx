@@ -711,7 +711,7 @@ def test_alerte_imprevue_ne_bloque_pas_la_file_et_le_delai_n_est_pas_une_panne(m
         def open(self, req, timeout=None):
             raise TimeoutError("trop lent")
 
-    monkeypatch.setattr(analyse_llm.urllib.request, "build_opener", lambda *a: Expire())
+    monkeypatch.setattr(analyse_llm, "_ouvreur", lambda *a: Expire())
     reglages = dataclasses.replace(__import__("keryx.config", fromlist=["Settings"]).Settings(), llm_actif=True)
     with pytest.raises(RuntimeError, match="Délai dépassé"):
         analyse_llm.appeler_modele(reglages, [])
@@ -720,7 +720,7 @@ def test_alerte_imprevue_ne_bloque_pas_la_file_et_le_delai_n_est_pas_une_panne(m
         def open(self, req, timeout=None):
             raise analyse_llm.urllib.error.HTTPError("u", 503, "occupé", {}, None)
 
-    monkeypatch.setattr(analyse_llm.urllib.request, "build_opener", lambda *a: Occupe())
+    monkeypatch.setattr(analyse_llm, "_ouvreur", lambda *a: Occupe())
     with pytest.raises(analyse_llm.ModeleInjoignable):
         analyse_llm.appeler_modele(reglages, [])
 

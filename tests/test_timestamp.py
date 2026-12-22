@@ -29,7 +29,21 @@ def authority(tmp_path):
 def stamped_app(settings, authority):
     srv, ca = authority
     settings.tsa_url, settings.tsa_ca_file = srv.url, ca
+    settings.tsa_allow_http = True               # autorité de test en clair, sans identifiant : dérogation explicite
     return create_app(settings)
+
+
+@pytest.fixture
+def authority_tls(tmp_path, monkeypatch):
+    """Autorité de test en HTTPS, sous une autorité privée que Keryx ne connaît que par SSL_CERT_FILE (dans le kit
+    Docker : KERYX_CA_BUNDLE)."""
+    d = tmp_path / "tsa-tls"
+    d.mkdir()
+    ca = tsa.make_pki(d)
+    srv = tsa.Tsa(d, tls=True)
+    monkeypatch.setenv("SSL_CERT_FILE", srv.ca_tls)
+    yield srv, ca
+    srv.stop()
 
 
 def attachment(app, db, world, alert):
@@ -76,7 +90,7 @@ def test_non_configure_ou_autorite_defaillante(app, settings, db, world, alert, 
     a, att = attachment(app, db, world, alert)
     assert a.post(f"/api/v1/attachments/{att['id']}/timestamp").status_code == 409            # désactivé par défaut
     srv, ca = authority
-    settings.tsa_url, settings.tsa_ca_file = srv.url, ca
+    settings.tsa_url, settings.tsa_ca_file, settings.tsa_allow_http = srv.url, ca, True
     app2 = create_app(settings)
     a2 = login(app2, db, "analyst_acme")
     srv.mode = "500"
@@ -165,8 +179,8 @@ def test_politique_d_horodatage_attendue(authority):
         ts.verify(r["token"], msg, ca, "1.2.3.9.9")
 
 
-def test_chaine_complete_via_l_application_avec_authentification(settings, authority, db, world, alert):
-    srv, ca = authority
+def test_chaine_complete_via_l_application_avec_authentification(settings, authority_tls, db, world, alert):
+    srv, ca = authority_tls                       # des identifiants : https obligatoire
     srv.auth = "keryx:secret"
     settings.tsa_url, settings.tsa_ca_file = srv.url, ca
     settings.tsa_user, settings.tsa_password, settings.tsa_policy_oid = "keryx", "secret", "1.2.3.4.1"
@@ -290,3 +304,88 @@ def test_serie_identique_par_les_deux_chemins(authority):
     # Réponse réelle à encodage non canonique (chemin de secours seul) : série décimale aussi
     certum = ts._openssl_verify((CERTUM / "resp.tsr").read_bytes(), (CERTUM / "msg.txt").read_bytes(), None, str(CERTUM / "ctnca.pem"), None)
     assert certum["serial"].isdigit()
+
+
+# ------------------------------------------------------------------------------------------------ adresse de l'autorité
+IDENTIFIANTS = [{"tsa_user": "keryx", "tsa_password": "secret"}, {"tsa_user": "keryx"}, {"tsa_password": "secret"},
+                {"tsa_bearer": "jeton"}]
+
+
+def test_adresse_en_clair_refusee_au_demarrage(settings):
+    """KERYX_TSA_URL en http:// : refus au démarrage, message clair ; https passe sans dérogation."""
+    import dataclasses
+    with pytest.raises(RuntimeError, match="KERYX_TSA_URL doit être en https"):
+        create_app(dataclasses.replace(settings, tsa_url="http://tsa.example/tsa"))
+    for adresse, motif in (("ftp://tsa.example/tsa", "https://"), ("tsa.example/tsa", "https://"),
+                           ("https://u:p@tsa.example/tsa", "identifiants"), ("https://", "invalide")):
+        with pytest.raises(RuntimeError, match=motif) as exc:
+            create_app(dataclasses.replace(settings, tsa_url=adresse))
+        assert "u:p" not in str(exc.value)
+    create_app(dataclasses.replace(settings, tsa_url="https://tsa.example/tsa"))
+    create_app(dataclasses.replace(settings, tsa_url="https://tsa.example/tsa", tsa_user="keryx", tsa_password="secret"))
+
+
+def test_adresse_en_clair_admise_sur_derogation_sans_identifiant(settings, authority):
+    srv, ca = authority
+    settings.tsa_url, settings.tsa_ca_file, settings.tsa_allow_http = srv.url, ca, True
+    create_app(settings)
+    msg = ts.message_for("attachment", "x", "ab" * 32)
+    with ts.make_client(settings) as http:
+        assert ts.stamp(settings.tsa_url, msg, ca, http=http)["serial"]
+
+
+@pytest.mark.parametrize("identifiants", IDENTIFIANTS)
+def test_adresse_en_clair_refusee_avec_identifiants_meme_sur_derogation(settings, authority, identifiants):
+    """Sans ce refus, l'identifiant et le mot de passe, ou le jeton, partiraient en clair vers l'autorité."""
+    import dataclasses
+    srv, ca = authority
+    regl = dataclasses.replace(settings, tsa_url=srv.url, tsa_ca_file=ca, tsa_allow_http=True, **identifiants)
+    with pytest.raises(RuntimeError, match="partiraient en clair"):
+        create_app(regl)
+    with pytest.raises(ts.TimestampError, match="partiraient en clair"):     # même contrôle avant chaque demande
+        ts.make_client(regl)
+    assert srv.calls == 0
+
+
+def test_identifiants_envoyes_en_https_sous_l_autorite_de_ssl_cert_file(settings, authority_tls, monkeypatch):
+    """Le contexte TLS explicite garde la confiance réglée par SSL_CERT_FILE ; sans elle, l'autorité privée est refusée."""
+    srv, ca = authority_tls
+    srv.auth = "keryx:secret"
+    settings.tsa_url, settings.tsa_ca_file, settings.tsa_user, settings.tsa_password = srv.url, ca, "keryx", "secret"
+    msg = ts.message_for("attachment", "x", "ab" * 32)
+    with ts.make_client(settings) as http:
+        assert ts.stamp(settings.tsa_url, msg, ca, http=http)["serial"]
+    assert srv.recus[-1]["Authorization"].startswith("Basic ")
+    monkeypatch.delenv("SSL_CERT_FILE")
+    with ts.make_client(settings) as http, pytest.raises(ts.TimestampError, match="injoignable"):
+        ts.stamp(settings.tsa_url, msg, ca, http=http)
+
+
+def test_mandataire_d_environnement_ignore(settings, authority, monkeypatch):
+    from .fake_llm import Temoin
+    srv, ca = authority
+    mandataire = Temoin().start()
+    try:
+        for nom in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.setenv(nom, mandataire.url)
+        for nom in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(nom, raising=False)
+        settings.tsa_url, settings.tsa_ca_file, settings.tsa_allow_http = srv.url, ca, True
+        msg = ts.message_for("attachment", "x", "ab" * 32)
+        with ts.make_client(settings) as http:
+            assert ts.stamp(settings.tsa_url, msg, ca, http=http)["serial"]
+        assert ts.stamp(srv.url, msg, ca)["serial"]                          # client créé par stamp : même règle
+        assert srv.calls == 2 and mandataire.requests == []
+    finally:
+        mandataire.stop()
+
+
+def test_reponse_trop_grande_refusee(settings, authority):
+    srv, ca = authority
+    srv.mode = "geant"
+    msg = ts.message_for("attachment", "x", "ab" * 32)
+    with pytest.raises(ts.TimestampError, match="dépasse la taille admise"):
+        ts.stamp(srv.url, msg, ca)
+    settings.tsa_url, settings.tsa_ca_file, settings.tsa_allow_http = srv.url, ca, True
+    with ts.make_client(settings) as http, pytest.raises(ts.TimestampError, match="dépasse la taille admise"):
+        ts.stamp(settings.tsa_url, msg, ca, http=http)

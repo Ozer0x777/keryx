@@ -270,6 +270,11 @@ def _main(argv: list[str] | None = None) -> int:
             print("Analyse par modèle local désactivée : KERYX_LLM_ACTIF=true pour l'activer.", file=sys.stderr)
             return 2
         from . import analyse_llm
+        try:
+            analyse_llm.verifier_reglage(settings)
+        except analyse_llm.AdresseModeleRefusee as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         analyse_llm.boucle(make_session_factory(db.get_bind()), settings, une_fois=args.une_fois)
         return 0
 

@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, notify, projection, security
+from . import analyse_llm, audit, notify, projection, security
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .ids import as_utc, rfc3339, utcnow
@@ -765,6 +765,8 @@ def register(app, ctx) -> None:
             "clamav": _clamav_state(),
             "syslog": export["etat"],
             "audit_export": export,
+            # Analyse par le modèle local (ADR-0039) : où se trouve le serveur désigné par KERYX_LLM_URL.
+            "modele": analyse_llm.etat_reglage(settings),
             "storage": "disque local" if objects is None else ("stockage objet : joignable" if objects.ping() else "stockage objet : injoignable"),
             "disk_free_mb": usage.free // (1024 * 1024) if usage else None,
             "disk_total_mb": usage.total // (1024 * 1024) if usage else None,

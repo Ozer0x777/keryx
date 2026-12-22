@@ -9,7 +9,7 @@
 
 ## 2. Brancher
 Variables d'environnement de Keryx :
-- `KERYX_TSA_URL` : adresse du service ; `KERYX_TSA_CA_FILE` : fichier PEM de la chaîne du prestataire (contrôler les empreintes avant de s'y fier : c'est la racine de confiance).
+- `KERYX_TSA_URL` : adresse du service, en `https://` (une adresse en `http://` n'est admise qu'avec `KERYX_TSA_ALLOW_HTTP=true` et sans identifiant : Keryx refuse sinon de démarrer) ; `KERYX_TSA_CA_FILE` : fichier PEM de la chaîne du prestataire (contrôler les empreintes avant de s'y fier : c'est la racine de confiance).
 - Authentification, selon le prestataire : `KERYX_TSA_USER` + `KERYX_TSA_PASSWORD`, **ou** `KERYX_TSA_BEARER`, **ou** `KERYX_TSA_CLIENT_CERT` (+ `KERYX_TSA_CLIENT_KEY`).
 - `KERYX_TSA_POLICY_OID` : OID de la politique qualifiée. Fortement recommandé : Keryx refuse alors toute réponse portant une autre politique.
 

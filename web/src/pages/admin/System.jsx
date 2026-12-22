@@ -34,10 +34,12 @@ export default function System() {
     if (r) { setRet(r.result); trackPurge(async () => {}, tr('Purge effectuée à {h}', { h: utcClock() })) }
   }
   // Les valeurs d'état viennent du serveur, en français : on les compare telles quelles (traduites à l'affichage seulement).
-  const tone = (v) => (['ok', 'disponible', 'configuré'].includes(v) ? 'ok' : v === 'non configuré' ? '' : 'danger')
+  const tone = (v) => (['ok', 'disponible', 'configuré', 'adresse locale', 'adresse privée'].includes(v) ? 'ok'
+    : ['non configuré', 'non activé'].includes(v) ? '' : ['adresse publique autorisée', 'adresse non résolue'].includes(v) ? 'warn' : 'danger')
   // Libellés sources (français) : traduits à l'affichage par tr(k).
   const rows = s ? [
     ['Base de données', s.database], ['Courriel (SMTP)', s.smtp], ['Antivirus (ClamAV)', s.clamav],
+    ...(s.modele ? [['Serveur du modèle de langage', s.modele]] : []),
   ] : []
   // Export syslog du journal d'audit : état réel des envois (UDP, sans garantie), rouge en échec.
   const ex = s ? exportDetail(s.audit_export) : null

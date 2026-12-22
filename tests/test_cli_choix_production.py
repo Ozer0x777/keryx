@@ -116,9 +116,10 @@ def test_migration_exige_la_configuration_s3(settings, monkeypatch, capsys):
 @pytest.mark.skipif(not tsa.have_openssl(), reason="openssl requis")
 def test_tsa_check(settings, tmp_path, monkeypatch, capsys):
     d = tmp_path / "tsa"; d.mkdir()
-    ca = tsa.make_pki(d); srv = tsa.Tsa(d); srv.auth = "u:p"
+    ca = tsa.make_pki(d); srv = tsa.Tsa(d, tls=True); srv.auth = "u:p"       # identifiants : https obligatoire
     try:
-        for k, v in {"KERYX_DATABASE_URL": settings.database_url, "KERYX_SECRET_KEY": SECRET_KEY, "KERYX_TSA_URL": srv.url, "KERYX_TSA_CA_FILE": ca}.items():
+        for k, v in {"KERYX_DATABASE_URL": settings.database_url, "KERYX_SECRET_KEY": SECRET_KEY, "KERYX_TSA_URL": srv.url, "KERYX_TSA_CA_FILE": ca,
+                     "SSL_CERT_FILE": srv.ca_tls}.items():
             monkeypatch.setenv(k, v)
         assert cli_main(["tsa-check"]) == 1 and "authentification" in capsys.readouterr().err
         monkeypatch.setenv("KERYX_TSA_USER", "u"); monkeypatch.setenv("KERYX_TSA_PASSWORD", "p")

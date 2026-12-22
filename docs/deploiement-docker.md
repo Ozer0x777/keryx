@@ -107,7 +107,7 @@ La fiche rappelle aussi ses risques résiduels : le démon Docker tourne sous ro
 | 13 | `keryx` | `garage` | 3900/tcp | S3 sur HTTP, requêtes signées, objets déjà chiffrés | `keryx-garage` | profil `objets` |
 | 14 | `sauvegarde` | `postgres` | 5432/tcp | PostgreSQL (`pg_dump`) | `sauvegarde-postgres` | profil `sauvegarde` |
 | 15 | `keryx` | relais SMTP | 587 ou 465/tcp | SMTP + TLS | `keryx-sortie` | sortie ouverte, SMTP réglé |
-| 16 | `keryx` | autorité d'horodatage | 443/tcp | HTTPS (RFC 3161) | `keryx-sortie` | sortie ouverte, `KERYX_TSA_URL` |
+| 16 | `keryx` | autorité d'horodatage | 443/tcp | HTTPS (RFC 3161) ; HTTP (80/tcp) seulement avec `KERYX_TSA_ALLOW_HTTP=true`, sans identifiant | `keryx-sortie` | sortie ouverte, `KERYX_TSA_URL` |
 | 17 | `keryx` | indexeur Wazuh d'un client | 9200/tcp | HTTPS, lecture seule | `keryx-sortie` | sortie ouverte, réglé par client |
 | 18 | `keryx` | manager Wazuh | 514/udp | syslog RFC 5424 (audit de Keryx), en clair, livraison non garantie | `keryx-sortie` | sortie ouverte, `KERYX_SYSLOG_HOST` |
 | 19 | `keryx` | `www.virustotal.com` | 443/tcp | HTTPS | `keryx-sortie` | sortie ouverte **et** `KERYX_VIRUSTOTAL_ENABLED=true` |
@@ -115,7 +115,7 @@ La fiche rappelle aussi ses risques résiduels : le démon Docker tourne sous ro
 | 21 | Sonde de disponibilité, hors de l'hôte | `caddy`, chemin `/healthz` | 443/tcp | HTTPS, une requête par minute | `entree` | recommandé : mesure de la disponibilité (PDIS IV.5.1.e) |
 | 22 | Administrateur | démon Docker de l'hôte | SSH de l'hôte | hors kit | : | administration |
 | 23 | `keycloak` | `keryx` | 8000/tcp | HTTP, jeton de déconnexion signé (canal arrière) | `keycloak-keryx` | profil `sso` |
-| 24 | `keryx` | serveur du modèle de langage local | 18085/tcp ou celui réglé | HTTP, sur la machine de l'équipe, rien ne sort vers un tiers (ADR-0039) | `keryx-sortie` | sortie ouverte, `KERYX_LLM_ACTIF=true` |
+| 24 | `keryx` | serveur du modèle de langage local | 18085/tcp ou celui réglé | HTTP ou HTTPS, vers la machine de l'équipe (adresse de la passerelle du réseau, pas `127.0.0.1`) ou une adresse privée ; adresse contrôlée au démarrage, aucune redirection suivie ; adresse publique refusée sauf `KERYX_LLM_AUTORISER_PUBLIC=true`, en HTTPS (ADR-0039, complément du 22/12/2026) | `keryx-sortie` | sortie ouverte, `KERYX_LLM_ACTIF=true` |
 
 Quatre flux internes sont en clair (4, 10, 13, 23) : chacun reste sur un réseau `internal` à deux conteneurs, sur la même machine. Le flux 23 ne porte qu'un jeton de déconnexion signé par Keycloak, que Keryx vérifie. Pour le flux 13, Keryx chiffre chaque pièce avant l'envoi et signe chaque requête : ni le contenu ni le secret ne circulent (ADR-0019). Si ces services sont répartis sur plusieurs machines, ces flux doivent passer en TLS (PDIS IV.3.8.e).
 

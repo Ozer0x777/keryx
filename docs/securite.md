@@ -41,7 +41,7 @@ Les risques résiduels connus sont listés dans `docs/homologation/dossier-homol
 | Client malveillant ou compromis | Données d'un autre client, élévation de privilèges | Son compte légitime |
 | Analyste ou Admin malveillant | Effacer ou modifier une trace, lire au-delà de son rôle | Son compte légitime, la ligne de commande |
 | Alerte ou pièce piégée | Exécution de script (XSS), code dans un fichier, dépassement de ressources | Contenu des alertes Wazuh, pièces jointes, HTML des commentaires |
-| Service externe compromis ou usurpé | Injection de données, vol de secrets | Réponses de Wazuh, VirusTotal, Keycloak, SMTP, S3 |
+| Service externe compromis ou usurpé | Injection de données, vol de secrets | Réponses de Wazuh, VirusTotal, Keycloak, SMTP, S3, de l'autorité d'horodatage et du serveur du modèle de langage (analyse facultative, ADR-0039) |
 | Dépendance compromise | Code malveillant dans la chaîne d'approvisionnement | Paquets Python et npm, images Docker |
 
 ## 3. Principes de conception sécurisée appliqués
@@ -69,7 +69,7 @@ Pour chaque menace de la section 2, la mesure, et la preuve qu'elle fonctionne :
 | Fuite entre clients | Cloisonnement dans la couche d'accès ; test obligatoire pour chaque route qui touche un ticket (`CONTRIBUTING.md`, règle 3) | Tests de cloisonnement dans `tests/` pour chaque route |
 | Abus d'un compte interne | Séparation des rôles ; journal chaîné (HMAC-SHA256) et points de contrôle ; détails masqués à l'Admin | Tests du journal (`tests/test_workflow_audit.py` : chaîne et infalsifiabilité) |
 | Contenu piégé | Assainissement HTML par liste blanche côté serveur, CSP sans source externe, images ré-encodées, ClamAV, quarantaine chiffrée | Tests d'assainissement et des pièces (EICAR), contrôles CSP dans les parcours navigateur |
-| Service externe usurpé | TLS 1.2 minimum et certificat vérifié par défaut, aucune redirection suivie, réponses validées et bornées, aucune donnée de ticket envoyée hors de Keryx sauf une empreinte à VirusTotal (désactivable) | Faux serveurs hostiles des tests (`tests/fake_*.py`) |
+| Service externe usurpé | TLS 1.2 minimum et certificat vérifié par défaut, aucune redirection suivie, réponses validées et bornées. Données de ticket envoyées hors de Keryx : une empreinte à VirusTotal (désactivable) ; et, si l'analyse par modèle de langage est activée (coupée par défaut), le texte du ticket, de ses alertes et des logs ajoutés, secrets masqués, vers le serveur de modèle désigné par l'exploitant (`KERYX_LLM_URL`). Cette adresse est contrôlée au démarrage et à chaque appel : boucle locale ou adresse privée ; une adresse publique est refusée sauf dérogation explicite (`KERYX_LLM_AUTORISER_PUBLIC`, HTTPS obligatoire, avertissement au journal). Limites connues : vers la boucle locale ou une adresse privée, HTTP en clair reste admis (à l'exploitant de choisir HTTPS hors de la machine) ; l'autorité d'horodatage peut être jointe en HTTP sur dérogation (`KERYX_TSA_ALLOW_HTTP`), jamais avec un identifiant | Faux serveurs hostiles des tests (`tests/fake_*.py`, dont `tests/fake_llm.py`), `tests/test_llm_sortie.py`, `tests/test_timestamp.py` |
 | Chaîne d'approvisionnement | Dépendances figées avec empreintes, pip-audit et npm audit bloquants, Dependabot, CodeQL, image signée (cosign) avec provenance et SBOM | CI (`.github/workflows/`), `docs/publication.md` |
 
 ## 5. Cryptographie
