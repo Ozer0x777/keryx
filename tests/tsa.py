@@ -102,6 +102,7 @@ class Tsa:
             os.makedirs(dossier, exist_ok=True)
             pki_tls(dossier)
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2   # même plancher que le client (keryx/timestamping.py)
             ctx.load_cert_chain(os.path.join(dossier, "server.pem"), os.path.join(dossier, "server.key"))
             self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
             self.url = f"https://127.0.0.1:{self.httpd.server_port}/tsa"
