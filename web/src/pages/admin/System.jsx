@@ -5,6 +5,7 @@ import { ActionStatus, useActionStatus } from '../../components/ActionStatus.jsx
 import { useConfirm } from '../../components/Confirm.jsx'
 import { utcClock } from '../../dates.js'
 import { formatUtc } from '../../labels.js'
+import { exportDetail, exportTone } from '../../exportAudit.js'
 
 export default function System() {
   const [s, setS] = useState(null)
@@ -36,8 +37,10 @@ export default function System() {
   const tone = (v) => (['ok', 'disponible', 'configuré'].includes(v) ? 'ok' : v === 'non configuré' ? '' : 'danger')
   // Libellés sources (français) : traduits à l'affichage par tr(k).
   const rows = s ? [
-    ['Base de données', s.database], ['Courriel (SMTP)', s.smtp], ['Antivirus (ClamAV)', s.clamav], ['Export syslog', s.syslog],
+    ['Base de données', s.database], ['Courriel (SMTP)', s.smtp], ['Antivirus (ClamAV)', s.clamav],
   ] : []
+  // Export syslog du journal d'audit : état réel des envois (UDP, sans garantie), rouge en échec.
+  const ex = s ? exportDetail(s.audit_export) : null
   return (
     <section className="card section" aria-label={tr("État du système")}>
       <header className="section-head"><h2>{tr("État du système")}</h2><button type="button" onClick={load}>{tr("Actualiser")}</button></header>
@@ -46,10 +49,21 @@ export default function System() {
         <p className="muted small">{tr('Relevé du {when}', { when: formatUtc(s.generated_at) })}</p>
         <dl className="status-list">
           {rows.map(([k, v]) => <div key={k}><dt>{tr(k)}</dt><dd><span className={`pill ${tone(v)}`}>{tr(v)}</span></dd></div>)}
+          <div><dt>{tr("Export syslog")}</dt><dd><span className={`pill ${exportTone(s.syslog)}`}>{tr(s.syslog)}</span>{ex && ` · ${tr('{p}, livraison non garantie', { p: ex.protocole })}`}</dd></div>
           <div><dt>{tr("Stockage des pièces")}</dt><dd><span className={`pill ${s.storage.includes('injoignable') ? 'danger' : 'ok'}`}>{tr(s.storage)}</span>{s.disk_free_mb != null && ` · ${tr('{free} Mo libres sur {total} Mo', { free: s.disk_free_mb, total: s.disk_total_mb })}`}</dd></div>
           <div><dt>{tr("Notifications en échec (24 h)")}</dt><dd><span className={`pill ${s.notifications_failed_24h ? 'danger' : 'ok'}`}>{s.notifications_failed_24h}</span></dd></div>
           <div><dt>{tr("Sources Wazuh muettes")}</dt><dd><span className={`pill ${s.silent_sources ? 'warn' : 'ok'}`}>{s.silent_sources}</span></dd></div>
         </dl>
+        {ex && (
+          <p className="muted small">
+            {tr("Export syslog du journal d'audit vers {dest} : un datagramme {p} par entrée, sans garantie de livraison ni nouvel envoi.", { dest: ex.destination, p: ex.protocole })}{' '}
+            {ex.dernierSucces ? tr('Dernier envoi accepté : {d}.', { d: formatUtc(ex.dernierSucces) }) : tr('Aucun envoi accepté depuis le démarrage.')}{' '}
+            {tr("Échecs d'envoi depuis le démarrage : {n}.", { n: ex.echecs })}{' '}
+            {ex.erreur && <>{tr('Dernière erreur ({d}) :', { d: formatUtc(ex.erreur.date) })} <span className="mono">{ex.erreur.texte}</span>{'. '}</>}
+            {ex.tronquees > 0 && <>{tr('Entrées résumées car plus longues que {n} octets : {t}.', { n: ex.maxOctets, t: ex.tronquees })}{' '}</>}
+            {tr("Ces compteurs sont ceux du processus qui a répondu ; ils repartent de zéro au redémarrage. Une entrée dont l'envoi échoue reste dans le journal en base mais n'est pas renvoyée.")}
+          </p>
+        )}
       </>}
       <h3>{tr("Rétention des alertes brutes")}</h3>
       <p className="muted small">{tr("Seules les alertes brutes des tickets clos, plus anciennes que la durée du client, sont supprimées. Les tickets, le registre des actions et les pièces sont conservés. La durée d'un client se règle dans sa fiche ; sans valeur propre, la durée par défaut ci-dessous s'applique.")}</p>

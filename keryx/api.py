@@ -337,15 +337,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             db.close()
 
+    # Export syslog du journal d'audit : UDP, sans garantie ni rattrapage (voir audit.ExportSyslog). Un échec
+    # d'envoi n'interrompt jamais la requête, mais il est compté, journalisé et visible dans « État du système ».
+    export_audit = (audit.ExportSyslog(settings.syslog_host, settings.syslog_port, settings.hostname,
+                                       settings.syslog_max_octets) if settings.syslog_host else None)
+    app.state.export_audit = export_audit
+
     def commit(db: DbSession) -> None:
         new_entries = db.info.pop("audit_new", [])
         db.commit()
-        if settings.syslog_host:
-            for e in new_entries:  # pragma: no cover - réseau
-                try:
-                    audit.send_syslog(audit.to_syslog(e, settings.hostname), settings.syslog_host, settings.syslog_port)
-                except OSError:
-                    pass
+        if export_audit is not None:
+            for e in new_entries:
+                export_audit.envoyer(e)
 
     def _session_from_cookie(request: Request, db: DbSession) -> Session | None:
         token = request.cookies.get(SESSION_COOKIE)

@@ -118,6 +118,8 @@ class Settings:
     # Journal d'audit vers Wazuh (RFC 5424)
     syslog_host: str | None = field(default_factory=lambda: os.environ.get("KERYX_SYSLOG_HOST"))
     syslog_port: int = field(default_factory=lambda: _int("KERYX_SYSLOG_PORT", 514))
+    # Taille maximale d'une ligne exportée, en octets (RFC 5424 §6.1, RFC 5426 §3.2) ; plancher 480.
+    syslog_max_octets: int = field(default_factory=lambda: _int("KERYX_SYSLOG_MAX_OCTETS", 1024))
     hostname: str = field(default_factory=lambda: os.environ.get("KERYX_HOSTNAME", "keryx"))
 
     # Limites de débit : « memory » (par processus) ou « db » (partagées entre processus, base commune).

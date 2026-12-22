@@ -755,12 +755,16 @@ def register(app, ctx) -> None:
                            .where(Notification.status == "echec", Notification.ts >= since)) or 0
         silent = [k for k, t in db.execute(select(ApiKey, Tenant).join(Tenant, Tenant.id == ApiKey.tenant_id)).all()
                   if key_view(k, t)["silent"]]
+        # Export syslog du journal d'audit : état réel de l'envoi depuis le démarrage de ce processus, et non
+        # la seule présence d'un réglage [ASVS 5.0 16.3.4]. UDP : « à jour » ne garantit pas la réception.
+        export = audit.etat_export(app.state.export_audit)
         return {
             "generated_at": rfc3339(utcnow()),
             "database": "ok" if db.scalar(select(1)) == 1 else "erreur",
             "smtp": "configuré" if settings.smtp_host else "non configuré",
             "clamav": _clamav_state(),
-            "syslog": "configuré" if settings.syslog_host else "non configuré",
+            "syslog": export["etat"],
+            "audit_export": export,
             "storage": "disque local" if objects is None else ("stockage objet : joignable" if objects.ping() else "stockage objet : injoignable"),
             "disk_free_mb": usage.free // (1024 * 1024) if usage else None,
             "disk_total_mb": usage.total // (1024 * 1024) if usage else None,
