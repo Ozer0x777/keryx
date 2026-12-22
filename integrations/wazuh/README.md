@@ -91,8 +91,23 @@ apparaît bien à cet emplacement dans le JSON des alertes.
 
 ## 5. (Optionnel) Journal d'audit de Keryx dans Wazuh
 
-Définir `KERYX_SYSLOG_HOST` et `KERYX_SYSLOG_PORT` sur le serveur Keryx : chaque entrée du
-journal d'audit est envoyée en syslog RFC 5424, ce qui permet au SOC de superviser son propre outil.
+Définir `KERYX_SYSLOG_HOST` (nom, adresse IPv4 ou IPv6) et `KERYX_SYSLOG_PORT` sur le serveur Keryx : chaque
+entrée du journal d'audit écrite par l'API est envoyée en syslog RFC 5424, ce qui aide le SOC à superviser son
+propre outil.
+
+Limites à connaître (ADR-0007, complément du 22/12/2026 ; correction prévue en 0.17.0) :
+
+- l'envoi est en UDP (RFC 5426), en clair : livraison non garantie, aucun nouvel essai, aucun rattrapage après
+  une panne du manager ou du réseau. Ce flux ne remplace pas le point de contrôle archivé (`keryx checkpoint`) ;
+- les entrées écrites par la ligne de commande, par les tâches de fond et les journaux des portails ne sont pas
+  envoyés ;
+- une ligne ne dépasse pas `KERYX_SYSLOG_MAX_OCTETS` (1 024 par défaut) : au-delà, le bloc structuré (numéro,
+  acteur, action, objet, sceau) est gardé et le message devient
+  `{"tronque":true,"octets":N,"details_sha256":"…"}` ;
+- Administration > État du système affiche l'état de l'envoi (dernier envoi accepté, nombre d'échecs, dernière
+  erreur) ; un échec est aussi écrit dans le journal de l'application ;
+- ni configuration de réception, ni décodeur, ni règle ne sont fournis ici, et la réception par un manager
+  Wazuh réel n'a pas été essayée : à valider sur ton instance.
 
 ## 6. (Optionnel) Parc d'agents : compte de lecture de l'API du manager
 
