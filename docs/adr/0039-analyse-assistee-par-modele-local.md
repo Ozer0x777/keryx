@@ -1,7 +1,7 @@
 # ADR-0039 : Analyse assistée par un modèle de langage local
 
-- **Statut** : implémenté sur la branche `feature/analyse-llm` (18/12/2026), à valider par le mainteneur. Fonction facultative, désactivée par défaut, prévue
-  pour la 0.16.0.
+- **Statut** : accepté, publié dans la 0.16.0 (22/12/2026 ; implémenté le 18/12/2026). Fonction facultative,
+  désactivée par défaut.
 - **Contexte** : les analystes lisent chaque ticket et son journal avant de qualifier. Une première lecture par un
   modèle de langage installé sur la machine de l'équipe peut faire gagner du temps, à condition qu'elle reste une
   aide : l'analyste décide, le modèle propose. Keryx n'impose aucun modèle : il parle à un serveur compatible OpenAI

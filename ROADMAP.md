@@ -3,8 +3,8 @@
 *In English: planned work for the next twelve months, in priority order. No date is promised; security fixes always
 come first (`SECURITY.md`).*
 
-État au 04/12/2026, version 0.15.1 publiée : le portail séparé par client est livré, sur PostgreSQL depuis la
-0.15.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une préproduction Wazuh réelle
+État au 22/12/2026, version 0.16.0 publiée : analyse des tickets par un modèle de langage local et réglage des
+règles de détection Wazuh. Le portail séparé par client est livré, sur PostgreSQL depuis la 0.15.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une préproduction Wazuh réelle
 (188 alertes reçues sur 188, 63 tickets). Une idée nouvelle se propose en issue ; un choix technique passe par un
 ADR (`GOVERNANCE.md`).
 
@@ -14,7 +14,15 @@ Faits : titres courts, écart d'horloge signalé, gravité proposée à l'analys
 les essais (`keryx demo`, 0.8.0) ; criticité initiale imposée par règle Wazuh, réglée par le manager pour ses clients
 (« Politique des clients », 0.11.0), qui répond aux changements sensibles (groupes, ACL, PowerShell) que le niveau
 Wazuh sous-estime. Une règle qui arrive sans technique MITRE se complète par l'équipe (`add-mitre`) : Keryx ne devine
-jamais une technique (`CONTRIBUTING.md`, règle 5).
+jamais une technique (`CONTRIBUTING.md`, règle 5). Dans la 0.16.0 : première lecture de chaque ticket par un modèle de langage
+local, facultative (ADR-0039), et catalogue des règles par client avec réglage validé par un second manager, jusqu'à
+l'envoi testé au manager Wazuh 4.x (ADR-0040).
+
+## 1 bis. Wazuh 5
+
+Wazuh 5.0.0 (15/12/2026) déplace la détection dans l'indexeur, avec des règles de type Sigma. Décidé : prendre en
+charge Wazuh 4 et 5, avec détection automatique de la version du manager. Reste à écrire le générateur Sigma des
+réglages et à vérifier l'ingestion, le contexte et le parc d'agents sur un Wazuh 5 (`docs/memo-wazuh5.md`).
 
 ## 2. Conformité documentée
 
