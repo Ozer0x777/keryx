@@ -12,8 +12,11 @@ import logging
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import tempfile
+import time
+from urllib.parse import urlsplit
 
 import httpx
 from cryptography import x509
@@ -23,6 +26,8 @@ from rfc3161_client.errors import VerificationError
 log = logging.getLogger("keryx.horodatage")
 
 HTTP_TIMEOUT = 10.0
+DELAI_TOTAL_S = 30.0                 # échéance de la lecture de la réponse, en plus du délai par opération
+REPONSE_MAX_OCTETS = 64 * 1024       # un jeton d'horodatage, certificats compris, tient en quelques kilo-octets
 
 
 class TimestampError(Exception):
@@ -123,16 +128,83 @@ def _openssl_verify(token: bytes, message: bytes | None, request: bytes | None, 
     return {"gen_time": when, "serial": serial, "policy": policy_found}
 
 
+def controler_reglage(settings) -> None:
+    """Contrôle KERYX_TSA_URL, au démarrage et avant chaque demande. https obligatoire ; http:// seulement avec
+    KERYX_TSA_ALLOW_HTTP (certaines autorités publiques ne répondent qu'en clair) et sans aucun identifiant, qui
+    partirait en clair. Lève TimestampError. [OWASP ASVS 5.0.0, 12.3.1, lu par extraits : à relire avant inscription]"""
+    v = (settings.tsa_url or "").strip()
+    try:
+        u = urlsplit(v)
+        port = u.port
+    except ValueError:
+        raise TimestampError("KERYX_TSA_URL invalide.") from None
+    if port is not None and not 1 <= port <= 65535:
+        raise TimestampError("KERYX_TSA_URL invalide.")
+    if u.scheme not in ("http", "https"):
+        raise TimestampError("KERYX_TSA_URL doit commencer par https://.")
+    if any(ord(c) <= 32 or ord(c) == 127 for c in v) or not u.hostname:
+        raise TimestampError("KERYX_TSA_URL invalide.")
+    if "@" in u.netloc:
+        raise TimestampError("KERYX_TSA_URL ne doit pas contenir d'identifiants : les régler par KERYX_TSA_USER et "
+                             "KERYX_TSA_PASSWORD, ou KERYX_TSA_BEARER.")
+    if u.scheme == "https":
+        return
+    if not settings.tsa_allow_http:
+        raise TimestampError("KERYX_TSA_URL doit être en https (http:// : seulement avec KERYX_TSA_ALLOW_HTTP=true, pour "
+                             "une autorité qui ne répond qu'en clair, et sans identifiant).")
+    if settings.tsa_user or settings.tsa_password or settings.tsa_bearer:
+        raise TimestampError("KERYX_TSA_URL en http:// est refusée avec KERYX_TSA_USER, KERYX_TSA_PASSWORD ou "
+                             "KERYX_TSA_BEARER : ces identifiants partiraient en clair. Passer l'adresse en https ou "
+                             "retirer les identifiants.")
+
+
+def _contexte_tls(settings=None) -> ssl.SSLContext:
+    """Contexte TLS explicite : autorités du système d'exploitation, ou le fichier désigné par SSL_CERT_FILE (dans le
+    kit Docker : KERYX_CA_BUNDLE), nom d'hôte vérifié, TLS 1.2 au minimum. Il remplace la lecture de l'environnement par
+    httpx (trust_env), coupée pour ne plus lire HTTP(S)_PROXY."""
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    if settings is not None and settings.tsa_client_cert:
+        try:
+            ctx.load_cert_chain(settings.tsa_client_cert, settings.tsa_client_key or None)
+        except (OSError, ssl.SSLError) as exc:
+            raise TimestampError("Certificat client de l'horodatage illisible (KERYX_TSA_CLIENT_CERT, "
+                                 "KERYX_TSA_CLIENT_KEY).") from exc
+    return ctx
+
+
+def _client(settings=None, **kwargs) -> httpx.Client:
+    """Ni mandataire d'environnement, ni fichier .netrc, ni redirection suivie."""
+    return httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=False, trust_env=False, verify=_contexte_tls(settings),
+                        **kwargs)
+
+
 def make_client(settings) -> httpx.Client:
     """Client HTTP vers l'autorité, avec l'authentification configurée (Basic, Bearer ou certificat client)."""
-    kwargs: dict = {"timeout": HTTP_TIMEOUT, "follow_redirects": False}
+    if settings.tsa_url:
+        controler_reglage(settings)
+    kwargs: dict = {}
     if settings.tsa_user and settings.tsa_password:
         kwargs["auth"] = httpx.BasicAuth(settings.tsa_user, settings.tsa_password)
     elif settings.tsa_bearer:
         kwargs["headers"] = {"Authorization": f"Bearer {settings.tsa_bearer}"}
-    if settings.tsa_client_cert:
-        kwargs["cert"] = (settings.tsa_client_cert, settings.tsa_client_key) if settings.tsa_client_key else settings.tsa_client_cert
-    return httpx.Client(**kwargs)
+    return _client(settings, **kwargs)
+
+
+def _lire_borne(r: httpx.Response, echeance: float) -> bytes:
+    """Lit la réponse sans dépasser REPONSE_MAX_OCTETS ni l'échéance : une autorité usurpée ne sature pas la mémoire."""
+    trop = TimestampError("La réponse de l'autorité d'horodatage dépasse la taille admise.")
+    annonce = r.headers.get("content-length")
+    if annonce and annonce.isdigit() and int(annonce) > REPONSE_MAX_OCTETS:
+        raise trop
+    recu = bytearray()
+    for morceau in r.iter_raw(16384):
+        recu += morceau
+        if len(recu) > REPONSE_MAX_OCTETS:
+            raise trop
+        if time.monotonic() > echeance:
+            raise TimestampError("L'autorité d'horodatage n'a pas répondu dans le délai imparti.")
+    return bytes(recu)
 
 
 def stamp(tsa_url: str, message: bytes, ca_file: str | None, http: httpx.Client | None = None,
@@ -140,24 +212,28 @@ def stamp(tsa_url: str, message: bytes, ca_file: str | None, http: httpx.Client 
     roots, inter = load_authorities(ca_file)
     request = (TimestampRequestBuilder().data(message).hash_algorithm(HashAlgorithm.SHA256)
                .nonce(nonce=True).cert_request(cert_request=True).build())
-    client = http or httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=False)
+    client = http or _client()
+    echeance = time.monotonic() + DELAI_TOTAL_S
     try:
-        r = client.post(tsa_url, content=request.as_bytes(), headers={"Content-Type": "application/timestamp-query"})
+        with client.stream("POST", tsa_url, content=request.as_bytes(),
+                           headers={"Content-Type": "application/timestamp-query", "Accept-Encoding": "identity"}) as r:
+            statut = r.status_code
+            corps = _lire_borne(r, echeance) if statut == 200 else b""
     except httpx.HTTPError as exc:
         raise TimestampError("L'autorité d'horodatage est injoignable.") from exc
     finally:
         if http is None:  # client créé ici : fermé ici ; un client fourni est fermé par l'appelant
             client.close()
-    if r.status_code in (401, 403):
+    if statut in (401, 403):
         raise TimestampError("L'autorité d'horodatage refuse l'authentification (vérifier KERYX_TSA_USER / _PASSWORD / _BEARER / certificat client).")
-    if r.status_code != 200:
-        raise TimestampError(f"L'autorité d'horodatage a répondu {r.status_code}.")
+    if statut != 200:
+        raise TimestampError(f"L'autorité d'horodatage a répondu {statut}.")
     try:
-        response = decode_timestamp_response(r.content)
+        response = decode_timestamp_response(corps)
     except ValueError:
         # Décodage strict refusé (encodage DER non canonique) : vérification de secours par OpenSSL, au besoin
-        v = _openssl_verify(r.content, None, request.as_bytes(), ca_file, policy_oid)
-        return {"token": r.content, "gen_time": v["gen_time"], "serial": v["serial"], "policy": v["policy"]}
+        v = _openssl_verify(corps, None, request.as_bytes(), ca_file, policy_oid)
+        return {"token": corps, "gen_time": v["gen_time"], "serial": v["serial"], "policy": v["policy"]}
     if response.status not in (PKIStatus.GRANTED, PKIStatus.GRANTED_WITH_MODS):
         raise TimestampError("L'autorité d'horodatage a refusé la demande.")
     try:

@@ -34,7 +34,7 @@ from starlette.background import BackgroundTask
 
 from . import attachments as att
 from . import astreinte, audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
-from . import analyse_llm, modes, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, wazuh_context
+from . import analyse_llm, modes, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, timestamping, wazuh_context
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
 from .config import Settings
@@ -252,6 +252,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # dans l'annuaire du portail, IV.3.13.c) ; aucune tâche de fond hors synchronisation.
         settings = dataclasses.replace(settings, smtp_host=None, astreinte_tick_s=0, wazuh_agents_poll_s=0, reglages_seuil_s=0,
                                        virustotal_enabled=False, oidc_providers=None, oidc_enforce=False)
+    # Adresses de sortie réglées par l'exploitant : refus au démarrage plutôt qu'au premier appel.
+    if settings.llm_actif:
+        try:
+            analyse_llm.verifier_reglage(settings)
+        except analyse_llm.AdresseModeleRefusee as exc:
+            raise RuntimeError(str(exc)) from None
+    if settings.tsa_url:
+        try:
+            timestamping.controler_reglage(settings)
+        except timestamping.TimestampError as exc:
+            raise RuntimeError(str(exc)) from None
     box = security.SecretBox(settings.secret_key)
     audit.configure(settings.secret_key)
     engine = make_engine(settings.database_url)

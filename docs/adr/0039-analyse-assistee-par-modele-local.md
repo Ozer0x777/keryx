@@ -127,6 +127,27 @@
     `retour`. Sans cette suppression, la colonne `source` disparaissant, une remontée en 0038 les marquerait
     `humain` : l'analyse du modèle passerait pour un commentaire d'analyste et repartirait vers le modèle, contre la
     décision 7. Les nombres de lignes supprimées sont écrits au journal de la migration. Sauvegarder avant.
+- **Complément du 22/12/2026 (0.16.1) : appel du serveur du modèle.** Un audit de la 0.16.0 a montré que l'appel
+  suivait les redirections 301, 302 et 303 en renvoyant la clé d'API à la nouvelle adresse, qu'il pouvait suivre une
+  redirection vers `ftp://`, que `KERYX_LLM_URL` n'était contrôlée nulle part et que `KERYX_LLM_DELAI_S` ne bornait
+  que chaque lecture. Décisions :
+  - l'appel passe par un ouvreur réduit à `http` et `https` : aucune redirection suivie (tout statut 3xx est une
+    erreur définitive de l'analyse), ni `ftp`, ni `file`, ni mandataire ; la clé n'est jointe qu'à la requête vers
+    l'adresse réglée ;
+  - `KERYX_LLM_URL` est contrôlée au démarrage (refus : Keryx ne démarre pas) et à chaque appel : `http` ou `https`,
+    sans identifiants, paramètres ni fragment ; boucle locale et adresses privées admises ; adresse publique refusée,
+    sauf la dérogation `KERYX_LLM_AUTORISER_PUBLIC`, en `https` seulement, avec avertissement au journal (ADR-0041).
+    Un nom d'hôte est jugé sur toutes ses adresses résolues ;
+  - `KERYX_LLM_DELAI_S` borne la durée complète de l'appel ; la connexion est bornée à 5 s, la réponse à 4 Mo.
+
+  La phrase du contexte « aucune donnée ne quitte la machine » se lit donc ainsi : le texte du ticket part vers le
+  serveur de modèle désigné par l'exploitant, et vers lui seul ; il ne reste sur la machine que si ce serveur y est.
+  Limites connues : entre le contrôle de l'adresse et la connexion, le nom d'hôte est résolu une seconde fois (un
+  serveur de noms hostile pourrait répondre différemment) ; `http` en clair reste admis vers une adresse privée.
+  Exigences rattachées, lues par extraits et à relire avant inscription dans la matrice : RFC 9110, section 15.4
+  (une redirection suivie ne doit pas emporter `Authorization`) ; OWASP ASVS 5.0.0, 1.3.6 (requêtes forgées côté
+  serveur) et 12.3.1 (protocole chiffré pour les connexions sortantes) ; PDIS IV.3.8.e, d'après
+  `docs/deploiement-docker.md`. Tests : `tests/test_llm_sortie.py` contre `tests/fake_llm.py`.
 - **Exigences** : à vérifier. Aucune exigence précise de PDIS, PRIS ou ISO/IEC 27035 n'est citée avant lecture du
   texte (règle 1 du projet) ; elles seront ajoutées ici et dans `docs/matrice-tracabilite.md` avant fusion. Respect de
   la règle 5 : le modèle ne déduit ni technique MITRE ATT&CK, ni gravité, ni verdict qui s'appliquerait sans validation

@@ -687,6 +687,7 @@ def test_la_piece_conservee_s_horodate_comme_les_autres(settings, db, world, ale
     srv = tsa.Tsa(d)
     try:
         settings.wazuh_allow_loopback, settings.tsa_url, settings.tsa_ca_file = True, srv.url, ca
+        settings.tsa_allow_http = True                                    # autorité de test en clair, sans identifiant
         app2 = create_app(settings)
         ingest(app2, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
         configure(app2, db, indexer)

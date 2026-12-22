@@ -143,6 +143,9 @@ class Settings:
     # Horodatage de confiance RFC 3161 : URL de l'autorité d'horodatage (à choisir dans l'UE) et fichier PEM de ses
     # certificats d'autorité (racine, et intermédiaires éventuels). Désactivé si l'URL est vide.
     tsa_url: str | None = field(default_factory=lambda: os.environ.get("KERYX_TSA_URL") or None)
+    # https obligatoire. http:// seulement sur dérogation, pour une autorité qui ne répond qu'en clair, et jamais avec un
+    # identifiant (KERYX_TSA_USER, KERYX_TSA_PASSWORD, KERYX_TSA_BEARER), qui partirait en clair.
+    tsa_allow_http: bool = field(default_factory=lambda: _bool("KERYX_TSA_ALLOW_HTTP", False))
     tsa_ca_file: str | None = field(default_factory=lambda: os.environ.get("KERYX_TSA_CA_FILE") or None)
     # Authentification auprès de l'autorité (les prestataires qualifiés l'exigent presque toujours) : identifiant et mot de
     # passe (HTTP Basic), OU jeton (Bearer), OU certificat client (TLS mutuel) ; et politique d'horodatage attendue (OID).
@@ -181,10 +184,14 @@ class Settings:
     virustotal_client_limit: int = field(default_factory=lambda: _int("KERYX_VIRUSTOTAL_CLIENT_LIMIT", 20))
 
     # Analyse assistée par un modèle de langage local (ADR-0039). Désactivée par défaut : sans elle, aucun ticket n'est mis
-    # en file et rien ne sort. Le serveur du modèle (API compatible OpenAI, ex. llama-server) est sur la même machine :
-    # son adresse est un réglage de l'exploitant, jamais une saisie d'utilisateur.
+    # en file et rien ne sort. Le serveur du modèle (API compatible OpenAI, ex. llama-server) est sur la machine ou sur un
+    # réseau privé : son adresse est un réglage de l'exploitant, jamais une saisie d'utilisateur.
     llm_actif: bool = field(default_factory=lambda: _bool("KERYX_LLM_ACTIF", False))
     llm_url: str = field(default_factory=lambda: os.environ.get("KERYX_LLM_URL", "http://127.0.0.1:18085"))
+    # Adresse contrôlée au démarrage et à chaque appel (analyse_llm.controler_url) : http ou https vers la boucle locale
+    # ou une adresse privée. Adresse publique : refusée, sauf cette dérogation de l'exploitant, et alors en https seulement
+    # (le texte des tickets sort de la machine et du réseau privé : ADR-0041).
+    llm_autoriser_public: bool = field(default_factory=lambda: _bool("KERYX_LLM_AUTORISER_PUBLIC", False))
     # Clé d'API du serveur du modèle, facultative (en-tête Authorization) ; ne figure dans aucun journal.
     llm_cle_api: str | None = field(default_factory=lambda: os.environ.get("KERYX_LLM_CLE_API") or None, repr=False)
     llm_modele: str = field(default_factory=lambda: os.environ.get("KERYX_LLM_MODELE", "modele-local"))
@@ -194,7 +201,8 @@ class Settings:
     # Part du contexte donnée aux logs ajoutés par les analystes, en jetons (le reste va au ticket et aux alertes).
     llm_budget_logs: int = field(default_factory=lambda: _int("KERYX_LLM_BUDGET_LOGS", 10000))
     llm_temperature: float = field(default_factory=lambda: _float("KERYX_LLM_TEMPERATURE", 0.1))
-    # Délai d'une analyse (secondes) ; une analyse « en cours » plus ancienne que ce délai, doublé, passe en erreur.
+    # Délai d'une analyse (secondes) : durée complète d'un appel du modèle, connexion et lecture comprises ; une analyse
+    # « en cours » plus ancienne que ce délai, doublé, passe en erreur.
     llm_delai_s: int = field(default_factory=lambda: _int("KERYX_LLM_DELAI_S", 180))
     # Intervalle de relève de la file par le processus Keryx (0 : seulement la commande keryx travailleur-llm).
     # Avec plusieurs processus, un seul doit l'avoir non nul.

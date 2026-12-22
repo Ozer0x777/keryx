@@ -50,10 +50,13 @@ def make_pki(d: str) -> str:
 
 
 class Tsa:
-    """Serveur HTTP local qui répond aux demandes RFC 3161 avec « openssl ts -reply »."""
+    """Serveur HTTP local qui répond aux demandes RFC 3161 avec « openssl ts -reply ». Modes : ok | 500 | junk |
+    geant (réponse de 200 Kio). Avec tls=True, le serveur répond en HTTPS sous une autorité privée (fichier ca_tls),
+    inconnue du système : le client doit la recevoir par SSL_CERT_FILE."""
 
-    def __init__(self, d: str):
+    def __init__(self, d: str, tls: bool = False):
         self.d, self.mode, self.calls, self.auth = str(d), "ok", 0, None   # auth : « identifiant:mot de passe » exigé en Basic
+        self.recus = []                                                     # en-têtes de chaque demande reçue
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -62,6 +65,7 @@ class Tsa:
 
             def do_POST(self):
                 outer.calls += 1
+                outer.recus.append(dict(self.headers))
                 if outer.auth:
                     import base64
                     if self.headers.get("Authorization") != "Basic " + base64.b64encode(outer.auth.encode()).decode():
@@ -71,6 +75,13 @@ class Tsa:
                     self.send_response(500); self.end_headers(); return
                 if outer.mode == "junk":
                     self.send_response(200); self.end_headers(); self.wfile.write(b"pas du DER"); return
+                if outer.mode == "geant":
+                    self.send_response(200); self.end_headers()
+                    try:
+                        self.wfile.write(b"\x30" * (200 * 1024))
+                    except OSError:      # le client a coupé avant la fin : c'est le comportement attendu
+                        pass
+                    return
                 q = os.path.join(outer.d, "q.tsq")
                 open(q, "wb").write(body)
                 subprocess.run(["openssl", "ts", "-reply", "-config", "tsa.cnf", "-section", "tsa1", "-queryfile", "q.tsq",
@@ -80,7 +91,21 @@ class Tsa:
                 self.wfile.write(data)
 
         self.httpd = HTTPServer(("127.0.0.1", 0), H)
+        self.httpd.handle_error = lambda *a: None
         self.url = f"http://127.0.0.1:{self.httpd.server_port}/tsa"
+        self.ca_tls = None
+        if tls:
+            import ssl
+
+            from .fake_indexer import make_pki as pki_tls
+            dossier = os.path.join(self.d, "tls")
+            os.makedirs(dossier, exist_ok=True)
+            pki_tls(dossier)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(os.path.join(dossier, "server.pem"), os.path.join(dossier, "server.key"))
+            self.httpd.socket = ctx.wrap_socket(self.httpd.socket, server_side=True)
+            self.url = f"https://127.0.0.1:{self.httpd.server_port}/tsa"
+            self.ca_tls = os.path.join(dossier, "ca.pem")
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def stop(self):

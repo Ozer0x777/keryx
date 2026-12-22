@@ -9,21 +9,29 @@ sont lues nulle part dans ce module.
 Le texte du ticket, des alertes et des logs vient de l'extérieur : il est transmis comme donnée délimitée, jamais comme
 consigne, et le modèle n'a accès à aucun outil. Les secrets qu'il peut contenir (mots de passe en ligne de commande,
 jetons, empreintes NTLM, blocs base64) sont masqués avant l'envoi. [Exigences : à vérifier, voir l'ADR-0039.]
+
+Ce texte part vers le serveur de modèle désigné par l'exploitant (KERYX_LLM_URL), et vers lui seul : adresse contrôlée
+au démarrage et à chaque appel, aucune redirection suivie, aucun mandataire (ADR-0039, complément du 22/12/2026).
 """
 from __future__ import annotations
 
 import dataclasses
 import hashlib
 import html
+import http.client
 import ipaddress
 import json
 import logging
 import re
+import socket
+import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
 from typing import Callable
+from urllib.parse import urlsplit
 
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session as DbSession
@@ -35,6 +43,7 @@ from .ids import as_utc, utcnow
 from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, TERMINAL_STATUSES, AnalyseLlm, Comment, LogAnalyse, RawAlert,
                      Tenant, Ticket, TicketEvent, User)
 from .sanitize import clean_html
+from .wazuh_context import address_refusal
 from .workflow import _visible_text
 
 log = logging.getLogger("keryx.llm")
@@ -592,33 +601,259 @@ def construire_messages(db: DbSession, settings: Settings, t: Ticket, a: Analyse
     return messages, int((len(CONSIGNES) + len(donnees)) / CHARS_PAR_JETON), (2 if tronque else 1 if omis else 0)
 
 
+# ------------------------------------------------------------------------------- adresse du serveur du modèle
+# Règle de sortie du modèle (ADR-0039, complément du 22/12/2026 ; dérogation : ADR-0041). L'adresse est un réglage de
+# l'exploitant, contrôlé au démarrage et à chaque appel. [OWASP ASVS 5.0.0, 1.3.6 et 12.3.1, lus par extraits : à relire
+# avant inscription dans la matrice ; PDIS IV.3.8.e d'après docs/deploiement-docker.md]
+DELAI_CONNEXION_S = 5              # la connexion est courte ; KERYX_LLM_DELAI_S borne ensuite l'appel entier
+REPONSE_MAX_OCTETS = 4_000_000
+PORTEES = ("locale", "privée", "publique")   # de la plus proche à la plus exposée
+REDIRECTION = "Le serveur du modèle a répondu par une redirection : Keryx ne la suit pas (vérifier KERYX_LLM_URL)."
+_NOM_HOTE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$")
+_PREFIXE = re.compile(r"^(/[A-Za-z0-9._~-]+)*$")
+
+
+class AdresseModeleRefusee(ValueError):
+    """KERYX_LLM_URL refusée : le message est destiné à l'exploitant (jamais de secret dedans)."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Destination:
+    base: str             # schéma://hôte[:port][/préfixe], sans barre finale
+    hote: str
+    portee: str | None    # « locale », « privée » ou « publique » ; None : le nom d'hôte ne se résout pas
+
+
+def _portee(adresse: str) -> str:
+    """Portée d'une adresse IP de destination. Lien local, métadonnées, multidiffusion, adresses réservées : refus."""
+    motif = address_refusal(adresse, allow_loopback=True)
+    if motif:
+        raise AdresseModeleRefusee(f"KERYX_LLM_URL refusée : {motif} ({adresse}).")
+    ip = ipaddress.ip_address(adresse.split("%", 1)[0])
+    if ip.version == 6 and ip.ipv4_mapped is not None:     # ::ffff:a.b.c.d : c'est l'adresse IPv4 qui est jugée
+        ip = ip.ipv4_mapped
+    if ip.is_loopback:
+        return "locale"
+    return "publique" if ip.is_global else "privée"
+
+
+def _resoudre(hote: str, port: int) -> list[str]:
+    return sorted({str(info[4][0]) for info in socket.getaddrinfo(hote, port, type=socket.SOCK_STREAM)})
+
+
+def controler_url(valeur: str | None, autoriser_public: bool = False) -> Destination:
+    """Contrôle KERYX_LLM_URL : http ou https ; ni identifiants, ni paramètres, ni fragment ; hôte valide. Boucle
+    locale et adresses privées : admises. Adresse publique : refusée, sauf dérogation (KERYX_LLM_AUTORISER_PUBLIC), et
+    alors en https seulement. Un nom d'hôte est jugé sur TOUTES ses adresses résolues ; s'il ne se résout pas, la portée
+    est None et l'appelant décide (le démarrage continue, l'appel du modèle est remis)."""
+    v = (valeur or "").strip()
+    if not v:
+        raise AdresseModeleRefusee("KERYX_LLM_URL est vide : indiquer l'adresse du serveur du modèle (http://hôte:port).")
+    if len(v) > 300 or any(ord(c) <= 32 or ord(c) == 127 for c in v) or "\\" in v:
+        raise AdresseModeleRefusee("KERYX_LLM_URL invalide.")
+    try:
+        u = urlsplit(v)
+        port = u.port
+    except ValueError:
+        raise AdresseModeleRefusee("KERYX_LLM_URL invalide.") from None
+    if u.scheme not in ("http", "https"):
+        raise AdresseModeleRefusee("KERYX_LLM_URL doit commencer par http:// ou https://.")
+    if "@" in u.netloc:
+        raise AdresseModeleRefusee("KERYX_LLM_URL ne doit pas contenir d'identifiants : la clé du serveur se règle par "
+                                   "KERYX_LLM_CLE_API.")
+    if u.query or u.fragment or "?" in v or "#" in v:
+        raise AdresseModeleRefusee("KERYX_LLM_URL ne doit comporter ni paramètres ni fragment.")
+    hote = (u.hostname or "").rstrip(".").lower()
+    if not hote:
+        raise AdresseModeleRefusee("KERYX_LLM_URL doit comporter un nom d'hôte.")
+    if port is not None and not 1 <= port <= 65535:
+        raise AdresseModeleRefusee("KERYX_LLM_URL : port invalide.")
+    chemin = u.path.rstrip("/")
+    if not _PREFIXE.match(chemin) or ".." in chemin.split("/"):
+        raise AdresseModeleRefusee("KERYX_LLM_URL : préfixe de chemin invalide.")
+    try:
+        ipaddress.ip_address(hote.split("%", 1)[0])
+        adresses = [hote]
+    except ValueError:
+        if not _NOM_HOTE.match(hote):
+            raise AdresseModeleRefusee("KERYX_LLM_URL : nom d'hôte invalide (lettres, chiffres, tirets et points).") from None
+        try:
+            adresses = _resoudre(hote, port or (443 if u.scheme == "https" else 80))
+        except OSError:
+            adresses = []
+    portee = max((_portee(a) for a in adresses), key=PORTEES.index) if adresses else None
+    if portee == "publique":
+        if not autoriser_public:
+            raise AdresseModeleRefusee(
+                f"KERYX_LLM_URL désigne une adresse publique ({hote}) : le serveur du modèle doit être sur la machine "
+                "ou sur un réseau privé. Dérogation de l'exploitant : KERYX_LLM_AUTORISER_PUBLIC=true, en https seulement.")
+        if u.scheme != "https":
+            raise AdresseModeleRefusee(
+                f"KERYX_LLM_URL désigne une adresse publique ({hote}) : https obligatoire, le texte des tickets et la "
+                "clé du serveur partiraient en clair.")
+    nom = f"[{hote}]" if ":" in hote else hote
+    return Destination(f"{u.scheme}://{nom}{'' if port is None else f':{port}'}{chemin}", hote, portee)
+
+
+def verifier_reglage(settings: Settings) -> Destination:
+    """Contrôle de démarrage (create_app, keryx travailleur-llm). Lève AdresseModeleRefusee ; un nom qui ne se résout
+    pas ne bloque pas le démarrage : l'adresse est de toute façon recontrôlée à chaque appel du modèle."""
+    d = controler_url(settings.llm_url, settings.llm_autoriser_public)
+    if d.portee is None:
+        log.warning("KERYX_LLM_URL : le nom %s ne se résout pas pour l'instant ; l'adresse sera contrôlée à chaque "
+                    "appel du modèle.", d.hote)
+    elif d.portee == "publique":
+        log.warning("KERYX_LLM_AUTORISER_PUBLIC est réglé : le texte des tickets (alertes, logs ajoutés, commentaires de "
+                    "l'équipe) part vers %s, une adresse publique, hors de la machine et du réseau privé.", d.base)
+    return d
+
+
+def etat_reglage(settings: Settings) -> str:
+    """Libellé pour « État du système » : où se trouve le serveur du modèle, d'après KERYX_LLM_URL."""
+    if not settings.llm_actif:
+        return "non activé"
+    try:
+        portee = controler_url(settings.llm_url, settings.llm_autoriser_public).portee
+    except AdresseModeleRefusee:
+        return "adresse refusée"
+    return {"locale": "adresse locale", "privée": "adresse privée",
+            "publique": "adresse publique autorisée"}.get(portee, "adresse non résolue")
+
+
 # ---------------------------------------------------------------------------------------------- appel du modèle
+class _ConnexionBornee:
+    """Connexion (TCP, puis TLS) bornée à DELAI_CONNEXION_S ; ensuite, délai par lecture égal au délai de l'analyse.
+    L'échéance totale est tenue par appeler_modele, qui reçoit la connexion ouverte dans « sockets »."""
+    sockets: list
+
+    def connect(self):
+        total = self.timeout
+        self.timeout = min(DELAI_CONNEXION_S, total)
+        try:
+            super().connect()
+        finally:
+            self.timeout = total
+        self.sock.settimeout(total)
+        self.sockets.append(self.sock)
+
+
+class _ConnexionHttp(_ConnexionBornee, http.client.HTTPConnection):
+    pass
+
+
+class _ConnexionHttps(_ConnexionBornee, http.client.HTTPSConnection):
+    pass
+
+
+class _GestionnaireHttp(urllib.request.HTTPHandler):
+    def __init__(self, sockets: list):
+        super().__init__()
+        self._sockets = sockets
+
+    def _connexion(self, hote, **kw):
+        c = _ConnexionHttp(hote, **kw)
+        c.sockets = self._sockets
+        return c
+
+    def http_open(self, req):
+        return self.do_open(self._connexion, req)
+
+
+class _GestionnaireHttps(urllib.request.HTTPSHandler):
+    def __init__(self, sockets: list, contexte: ssl.SSLContext):
+        super().__init__(context=contexte)
+        self._sockets, self._tls = sockets, contexte
+
+    def _connexion(self, hote, **kw):
+        c = _ConnexionHttps(hote, **kw)
+        c.sockets = self._sockets
+        return c
+
+    def https_open(self, req):
+        return self.do_open(self._connexion, req, context=self._tls)
+
+
+def _ouvreur(sockets: list) -> urllib.request.OpenerDirector:
+    """Ouvreur construit à la main, sans aucun gestionnaire par défaut : http et https seulement. Ni redirection (un
+    statut 3xx devient une erreur HTTP), ni mandataire (HTTP(S)_PROXY jamais lues), ni ftp, ni file. Sans
+    UnknownHandler, un schéma inconnu renverrait None sans erreur. [RFC 9110, section 15.4 : une redirection suivie ne
+    doit pas emporter Authorization ; Keryx n'en suit aucune]"""
+    contexte = ssl.create_default_context()        # autorités du système (ou SSL_CERT_FILE), nom d'hôte vérifié
+    contexte.minimum_version = ssl.TLSVersion.TLSv1_2
+    ouvreur = urllib.request.OpenerDirector()
+    for g in (_GestionnaireHttp(sockets), _GestionnaireHttps(sockets, contexte), urllib.request.HTTPDefaultErrorHandler(),
+              urllib.request.HTTPErrorProcessor(), urllib.request.UnknownHandler()):
+        ouvreur.add_handler(g)
+    return ouvreur
+
+
 def appeler_modele(settings: Settings, messages: list[dict]) -> dict:
-    """Appelle le serveur du modèle (API compatible OpenAI). Renvoie la réponse JSON du serveur."""
+    """Appelle le serveur du modèle (API compatible OpenAI). Renvoie la réponse JSON du serveur. L'adresse est
+    recontrôlée à chaque appel ; KERYX_LLM_DELAI_S borne la durée complète de l'appel, pas chaque lecture."""
+    try:
+        destination = controler_url(settings.llm_url, settings.llm_autoriser_public)
+    except AdresseModeleRefusee as exc:
+        raise RuntimeError(str(exc)) from None
+    if destination.portee is None:     # rien n'est envoyé à une adresse qui n'a pas pu être contrôlée
+        raise ModeleInjoignable("Serveur du modèle injoignable (nom d'hôte non résolu).")
     corps = {"model": settings.llm_modele, "messages": messages, "temperature": settings.llm_temperature,
              "max_tokens": settings.llm_sortie_max, "stream": False,
              "response_format": {"type": "json_schema", "json_schema": {"name": "analyse", "schema": SCHEMA_REPONSE}}}
-    en_tetes = {"Content-Type": "application/json"}
-    if settings.llm_cle_api:   # facultative : serveur protégé par une clé d'API
-        en_tetes["Authorization"] = "Bearer " + settings.llm_cle_api
-    req = urllib.request.Request(settings.llm_url.rstrip("/") + "/v1/chat/completions",
-                                 data=json.dumps(corps).encode("utf-8"),
-                                 headers=en_tetes, method="POST")
-    # Aucun mandataire : le serveur du modèle est local, les variables HTTP(S)_PROXY ne sont jamais lues.
-    ouvreur = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(destination.base + "/v1/chat/completions", data=json.dumps(corps).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    if settings.llm_cle_api:   # facultative : serveur protégé par une clé d'API ; jamais reprise hors de cette requête
+        req.add_unredirected_header("Authorization", "Bearer " + settings.llm_cle_api)
+    delai = max(1, settings.llm_delai_s)
+    echeance = time.monotonic() + delai
+    sockets: list = []
+    echu = threading.Event()
+
+    def couper() -> None:
+        """À l'échéance, la connexion est coupée : une lecture en attente rend la main, même au goutte à goutte."""
+        echu.set()
+        for s in list(sockets):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    garde = threading.Timer(delai, couper)
+    garde.daemon = True
+    garde.start()
+    trop_lent = RuntimeError("Délai dépassé : le modèle n'a pas répondu à temps (KERYX_LLM_DELAI_S).")
     try:
-        with ouvreur.open(req, timeout=settings.llm_delai_s) as r:
-            return json.loads(r.read(4_000_000).decode("utf-8"))
+        brut = bytearray()
+        with _ouvreur(sockets).open(req, timeout=delai) as r:
+            while len(brut) <= REPONSE_MAX_OCTETS:
+                if echu.is_set() or time.monotonic() >= echeance:
+                    raise TimeoutError
+                morceau = r.read1(min(65536, REPONSE_MAX_OCTETS + 1 - len(brut)))
+                if not morceau:
+                    break
+                brut += morceau
+        if echu.is_set():
+            raise TimeoutError
+        if len(brut) > REPONSE_MAX_OCTETS:
+            raise RuntimeError("Réponse du serveur du modèle trop volumineuse.")
+        return json.loads(brut.decode("utf-8"))
     except urllib.error.HTTPError as exc:
+        exc.close()
+        if 300 <= exc.code < 400:   # jamais suivie : la clé et le texte du ticket ne vont qu'à l'adresse réglée
+            raise RuntimeError(REDIRECTION) from None
         if exc.code in (408, 429, 502, 503, 504):   # serveur occupé ou en cours de chargement : on réessaiera
             raise ModeleInjoignable(f"Serveur du modèle indisponible ({exc.code}).") from None
         raise RuntimeError(f"Le serveur du modèle a répondu {exc.code}.") from None
     except ValueError:
+        if echu.is_set():
+            raise trop_lent from None
         raise RuntimeError("Réponse du serveur du modèle illisible.") from None
-    except (urllib.error.URLError, OSError) as exc:
-        if isinstance(getattr(exc, "reason", exc), TimeoutError):   # trop lent : pas une panne, inutile de rejouer sans fin
-            raise RuntimeError("Délai dépassé : le modèle n'a pas répondu à temps (KERYX_LLM_DELAI_S).") from None
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
+        # trop lent : pas une panne, inutile de rejouer sans fin
+        if echu.is_set() or isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
+            raise trop_lent from None
         raise ModeleInjoignable(f"Serveur du modèle injoignable ({type(exc).__name__}).") from None
+    finally:
+        garde.cancel()
 
 
 def _entier(v, bas: int, haut: int, defaut: int) -> int:

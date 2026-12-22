@@ -35,6 +35,31 @@ export KERYX_LLM_MODELE=modele-local
 # facultatif : export KERYX_LLM_CLE_API=...   (serveur protégé par une clé d'API)
 ```
 
+### Adresse du serveur du modèle
+
+Le texte du ticket, de ses alertes et des logs ajoutés (secrets masqués) part vers le serveur désigné par
+`KERYX_LLM_URL`, et vers lui seul. Keryx contrôle cette adresse au démarrage (une valeur refusée empêche le démarrage,
+avec le motif) et de nouveau à chaque appel :
+
+- `http://` ou `https://` seulement, sans identifiants, paramètres ni fragment ; un préfixe de chemin est admis ;
+- boucle locale (`127.0.0.1`, `::1`) et adresses privées (dont l'adresse d'un pont Docker) : admises en `http://` ou
+  en `https://`. Hors de la machine, préférer `https://` et une clé (`KERYX_LLM_CLE_API`) ;
+- adresse publique : refusée. Dérogation de l'exploitant : `KERYX_LLM_AUTORISER_PUBLIC=true`, en `https://` seulement ;
+  Keryx l'écrit alors au journal à chaque démarrage, et les tickets sortent du réseau privé (ADR-0041) ;
+- adresses de lien local (dont les services de métadonnées), non spécifiées, de multidiffusion ou réservées : toujours
+  refusées ;
+- un nom d'hôte est jugé sur toutes ses adresses résolues. S'il ne se résout pas au démarrage, Keryx démarre, l'écrit
+  au journal, et l'analyse attend en file tant que le nom ne se résout pas.
+
+Keryx ne suit aucune redirection du serveur du modèle : l'analyse passe en erreur (« Le serveur du modèle a répondu par
+une redirection »), et la clé n'est envoyée qu'à l'adresse réglée. Si un mandataire inverse devant le modèle redirige
+(de `http` vers `https`, par exemple), régler directement l'adresse finale. Les variables `HTTP_PROXY` et
+`HTTPS_PROXY` ne sont jamais lues. `KERYX_LLM_DELAI_S` borne la durée complète d'un appel (connexion en 5 s au plus,
+puis toute la réponse) : un serveur qui répond au goutte à goutte ne gèle pas la file. La réponse est bornée à 4 Mo.
+« État du système » (Administration) indique si le serveur est à une adresse locale, privée, ou publique autorisée.
+
+Dans le kit Docker, `127.0.0.1` désigne le conteneur : voir `deploy/docker/.env.example` pour l'adresse à régler.
+
 ### Exemple expérimental (équipe de développement)
 
 À titre d'exemple seulement, sans garantie sur un autre matériel ou un autre modèle : Qwen4-35B-A3B (Q4_K_M, experts sur
