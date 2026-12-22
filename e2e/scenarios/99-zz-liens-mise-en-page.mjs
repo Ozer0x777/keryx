@@ -57,7 +57,7 @@ export default async ({ BASE, check, login }) => {
   for (const role of ['manager', 'analyste', 'client', 'admin']) {
     const p = await login(role)
     const { pb, visites } = await explorer(p, BASE, role)
-    try { (await import('node:fs')).writeFileSync(`/tmp/e2e-liens-${role}.txt`, visites.join('\n') + '\n\n' + pb.join('\n') + '\n') } catch {}
+    if (process.env.E2E_SHOTS) (await import('node:fs')).writeFileSync(`${process.env.E2E_SHOTS}/liens-${role}.txt`, visites.join('\n') + '\n\n' + pb.join('\n') + '\n')
     check(visites.length > 5, `${role} : ${visites.length} pages atteintes en suivant les liens`)
     check(pb.length === 0, `${role} : tous les liens mènent à une page saine${pb.length ? ' — ' + pb.slice(0, 8).join(' ;; ') : ''}`)
     await p.context().close()

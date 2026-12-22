@@ -185,6 +185,8 @@ class FakeWazuhApi:
             if h.command == "PUT":
                 if nom in self.fichiers and q.get("overwrite") != "true":
                     return h._send(200, self._echec(1905, "File could not be updated, it already exists", nom))
+                if b"<!DOCTYPE" in body or b"<!ENTITY" in body:     # pas d'entités : rien à développer
+                    return h._send(200, self._echec(1113, "XML syntax error", nom))
                 try:
                     ET.fromstring(body.decode())
                 except ET.ParseError:

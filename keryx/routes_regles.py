@@ -368,7 +368,7 @@ def register(app, ctx) -> None:
             else:
                 e.statut = "depose"
         except (wa.ApiError, wazuh_regles.Refus) as exc:
-            texte = exc.message if isinstance(exc, wa.ApiError) else str(exc)
+            texte = exc.message
             if depose and not remis:
                 try:
                     wazuh_regles.remettre(s, e.fichier, e.precedent)

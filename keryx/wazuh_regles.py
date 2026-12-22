@@ -36,7 +36,11 @@ _NOM = re.compile(r"^keryx_[A-Z0-9]{1,16}\.xml$")
 
 
 class Refus(Exception):
-    """Envoi impossible pour ce client (message affiché tel quel)."""
+    """Envoi impossible pour ce client : `message`, écrit par Keryx, est affiché tel quel."""
+
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.message = message
 
 
 @dataclass

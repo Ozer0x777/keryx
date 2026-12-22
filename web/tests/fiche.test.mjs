@@ -54,7 +54,7 @@ test('lectures proches : seule la réponse de la dernière lecture est appliqué
 
 test('texte des commentaires : calculé une seule fois tant que le contenu ne change pas', () => {
   let n = 0
-  const texte = memoTexte((html) => { n += 1; return html.replace(/<[^>]+>/g, '') }, 2)
+  const texte = memoTexte((html) => { n += 1; return html.startsWith('<p>') ? html.slice(3, -4) : html }, 2)   // texte du paragraphe
   assert.equal(texte(1, '<p>un</p>'), 'un')
   assert.equal(texte(1, '<p>un</p>'), 'un')
   assert.equal(n, 1)
