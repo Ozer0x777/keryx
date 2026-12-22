@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { t as tr } from '../i18n.js'
-import { MOTIF_MIN, NIVEAUX, ORIGINES, TYPES } from '../reglages.jsx'
+import { APPLICATIONS, MOTIF_MIN, NIVEAUX, ORIGINES, TYPES } from '../reglages.jsx'
 
 // Formulaire d'un réglage (création, modification d'un réglage « à examiner ») : conditions typées, contrôlées aussi
 // par le serveur. `agentsConnus` : agents vus sur la règle (cases à cocher) ; `preuvesPossibles` : tickets proposés
@@ -9,6 +9,7 @@ export default function ReglageForm({ initial = {}, agentsConnus = [], preuvesPo
   const d = initial.definition || {}
   const [type, setType] = useState(initial.type || 'exception')
   const [origine, setOrigine] = useState(initial.origine || 'faux_positifs')
+  const [application, setApplication] = useState(initial.application || 'wazuh_manuel')
   const [motif, setMotif] = useState(initial.motif || '')
   const [agents, setAgents] = useState(new Set(d.agents || []))
   const [autresAgents, setAutresAgents] = useState((d.agents || []).filter((a) => !agentsConnus.includes(a)).join(', '))
@@ -36,7 +37,7 @@ export default function ReglageForm({ initial = {}, agentsConnus = [], preuvesPo
     }
     if (type === 'niveau') definition.niveau_cible = niveau
     if (type === 'nouvelle_regle' && description.trim()) definition.description = description.trim()
-    onSubmit({ type, origine, motif: motif.trim(), definition, ...(preuvesPossibles ? { tickets: [...preuves] } : {}) }).catch((err) => setErreur(err.message))
+    onSubmit({ type, application: type === 'exception' ? application : 'wazuh_manuel', origine, motif: motif.trim(), definition, ...(preuvesPossibles ? { tickets: [...preuves] } : {}) }).catch((err) => setErreur(err.message))
   }
 
   return (
@@ -45,6 +46,15 @@ export default function ReglageForm({ initial = {}, agentsConnus = [], preuvesPo
         {Object.keys(TYPES).map((k) => <option key={k} value={k}>{TYPES[k]}</option>)}</select></label>
       <label>{tr('Origine')}<select value={origine} onChange={(e) => setOrigine(e.target.value)}>
         {Object.keys(ORIGINES).filter((k) => k !== 'seuil' || origine === 'seuil').map((k) => <option key={k} value={k}>{ORIGINES[k]}</option>)}</select></label>
+      {type === 'exception' && (
+        <div className="wide">
+          <label>{tr('Application')}<select value={application} onChange={(e) => setApplication(e.target.value)} aria-describedby="application-aide">
+            {Object.keys(APPLICATIONS).map((k) => <option key={k} value={k}>{APPLICATIONS[k]}</option>)}</select></label>
+          <span id="application-aide" className="muted small">{application === 'keryx'
+            ? tr('Pansement en attendant le réglage dans Wazuh : les alertes visées ne créent plus de ticket mais sont gardées sur la fiche du réglage, jamais pour une criticité Élevée ou Critique, et pour {n} jours au plus.', { n: 90 })
+            : tr('Keryx génère la règle Wazuh à déposer sur le manager.')}</span>
+        </div>
+      )}
       <div className="wide">
         <label>{tr('Motif')}<textarea rows={4} value={motif} maxLength={5000} onChange={(e) => setMotif(e.target.value)} aria-describedby="motif-aide" /></label>
         <span id="motif-aide" className="muted small">{tr('Ce qui a été constaté et pourquoi le réglage est sans risque pour la détection. Au moins {n} caractères pour proposer le réglage.', { n: MOTIF_MIN })}</span>

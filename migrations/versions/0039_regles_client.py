@@ -84,6 +84,7 @@ def upgrade() -> None:
         sa.Column('demande_client_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('version_regles', sa.String(length=120), nullable=True),
         sa.Column('numero_wazuh', sa.Integer(), nullable=True),
+        sa.Column('fin_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('cree_par', sa.String(length=64), nullable=False),
         sa.Column('propose_par', sa.String(length=64), nullable=True),
         sa.Column('propose_at', sa.DateTime(timezone=True), nullable=True),
@@ -135,6 +136,30 @@ def upgrade() -> None:
     )
     with op.batch_alter_table('reglage_events', schema=None) as batch_op:
         batch_op.create_index(batch_op.f('ix_reglage_events_reglage_id'), ['reglage_id'], unique=False)
+    op.create_table(
+        'alertes_ecartees',
+        sa.Column('id', sa.String(length=36), nullable=False),
+        sa.Column('reglage_id', sa.String(length=36), nullable=False),
+        sa.Column('tenant_id', sa.String(length=36), nullable=False),
+        sa.Column('wazuh_id', sa.String(length=64), nullable=True),
+        sa.Column('sha256', sa.String(length=64), nullable=False),
+        sa.Column('received_at', sa.DateTime(timezone=True), nullable=False),
+        sa.Column('payload', sa.Text(), nullable=False),
+        sa.Column('rule_id', sa.String(length=32), nullable=False),
+        sa.Column('agent_name', sa.String(length=200), nullable=True),
+        sa.Column('criticite', sa.String(length=16), nullable=False),
+        sa.Column('ticket_id', sa.String(length=36), nullable=True),
+        sa.Column('ticket_par', sa.String(length=64), nullable=True),
+        sa.ForeignKeyConstraint(['reglage_id'], ['reglages.id']),
+        sa.ForeignKeyConstraint(['tenant_id'], ['tenants.id']),
+        sa.ForeignKeyConstraint(['ticket_id'], ['tickets.id']),
+        sa.PrimaryKeyConstraint('id'),
+    )
+    with op.batch_alter_table('alertes_ecartees', schema=None) as batch_op:
+        batch_op.create_index(batch_op.f('ix_alertes_ecartees_reglage_id'), ['reglage_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_alertes_ecartees_tenant_id'), ['tenant_id'], unique=False)
+        batch_op.create_index(batch_op.f('ix_alertes_ecartees_received_at'), ['received_at'], unique=False)
+        batch_op.create_index('ix_ecartee_tenant_wazuh', ['tenant_id', 'wazuh_id'], unique=False)
     with op.batch_alter_table('tenants', schema=None) as batch_op:
         batch_op.add_column(sa.Column('seuil_reglage', sa.JSON(), nullable=True))
         batch_op.add_column(sa.Column('wazuh_manager_dedie', sa.Boolean(), server_default=sa.false(), nullable=False))
@@ -144,6 +169,7 @@ def downgrade() -> None:
     with op.batch_alter_table('tenants', schema=None) as batch_op:
         batch_op.drop_column('wazuh_manager_dedie')
         batch_op.drop_column('seuil_reglage')
+    op.drop_table('alertes_ecartees')
     op.drop_table('reglage_events')
     op.drop_table('reglage_preuves')
     op.drop_table('reglages')

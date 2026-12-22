@@ -1,4 +1,4 @@
-"""Réglage des règles de détection (ADR-0040, lots 3 à 5) : description du réglage indépendante du format des
+"""Réglage des règles de détection (ADR-0040, lots 3 à 6) : description du réglage indépendante du format des
 règles Wazuh, circuit à six états, contrôle des transitions, ouverture automatique au-delà d'un seuil de faux positifs.
 
 [PDIS IV.2.1.i, j, n : historique des règles créées, modifiées ou retirées et motif ; IV.5.1.e : origine de la
@@ -21,12 +21,15 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import audit, regles
 from .ids import as_utc, utcnow
-from .models import Reglage, ReglageEvent, ReglagePreuve, Tenant, Ticket, WazuhAgent
+from .models import AlerteEcartee, Reglage, ReglageEvent, ReglagePreuve, Tenant, Ticket, WazuhAgent
 
 log = logging.getLogger("keryx.reglages")
 
 TYPES = ("exception", "niveau", "desactivation", "nouvelle_regle")
-APPLICATIONS = ("wazuh_manuel",)          # « keryx » (lot 6) et « wazuh_api » (lot 8) viendront ensuite
+APPLICATIONS = ("wazuh_manuel", "keryx")  # « wazuh_api » (lot 8) ensuite
+FIN_MAX_J = 90                 # exception appliquée par Keryx : mise en service de 90 jours au plus, renouvelable
+ACTIFS = ("deploye", "verifie")
+CRITICITES_PROTEGEES = ("Élevée", "Critique")   # jamais écartées par Keryx
 ORIGINES = ("faux_positifs", "demande_client", "veille", "seuil", "autre")
 STATUTS = ("a_examiner", "propose", "valide", "deploye", "verifie", "abandonne")
 TERMINAUX = ("verifie", "abandonne")
@@ -109,7 +112,8 @@ def incomplet(type_: str, d: Definition) -> str | None:
     return None
 
 
-def controle_transition(r, cible: str, user, motif: str | None, version: str | None) -> str | None:
+def controle_transition(r, cible: str, user, motif: str | None, version: str | None,
+                        fin_jours: int | None = None) -> str | None:
     """Refus d'une transition (message), ou None si elle est permise. `user` : rôle et identifiant."""
     if cible not in TRANSITIONS.get(r.statut, ()):
         return f"Passage impossible : {r.statut} vers {cible}."
@@ -136,6 +140,8 @@ def controle_transition(r, cible: str, user, motif: str | None, version: str | N
     elif cible == "deploye":
         if r.application == "wazuh_manuel" and not (version or "").strip():
             return "Indiquer la version du jeu de règles déployée chez le client."
+        if r.application == "keryx" and not (fin_jours and 1 <= fin_jours <= FIN_MAX_J):
+            return f"Indiquer la durée de mise en service, de 1 à {FIN_MAX_J} jours (renouvelable)."
     elif cible == "verifie" and not manager:
         return "Seul un manager déclare un réglage vérifié."
     return None
@@ -301,3 +307,61 @@ def agents_client(db: DbSession, t: Tenant) -> set[str]:
     vus = db.scalars(select(Ticket.agent_name).where(Ticket.tenant_id == t.id, Ticket.agent_name.is_not(None))
                      .distinct()).all()
     return {a for a in (*parc, *vus) if a and re.match(AGENT, a)}
+
+
+# ---------------------------------------------------------------- exception appliquée par Keryx (lot 6)
+def _valeur(alert: dict, chemin: str):
+    v = alert
+    for k in chemin.split("."):
+        if not isinstance(v, dict) or k not in v:
+            return None
+        v = v[k]
+    return v
+
+
+def correspond(r: Reglage, alert: dict) -> bool:
+    """Mêmes règles qu'une règle Wazuh générée : un agent parmi la liste, une adresse source parmi la liste, et tous
+    les champs (comparaison exacte du texte). Les critères de natures différentes se combinent en « et »."""
+    d = Definition.model_validate(r.definition or {})
+    if not (d.agents or d.ips or d.champs):
+        return False          # une exception sans critère ne s'applique jamais
+    agent = _valeur(alert, "agent.name")
+    if d.agents and agent not in d.agents:
+        return False
+    if d.ips:
+        try:
+            ip = ipaddress.ip_address(str(_valeur(alert, "data.srcip") or "").strip())
+        except ValueError:
+            return False
+        if not any(ip in ipaddress.ip_network(n, strict=False) for n in d.ips):
+            return False
+    for c in d.champs:
+        v = _valeur(alert, c.nom)
+        if v is None or isinstance(v, (dict, list)) or str(v) != c.valeur:
+            return False
+    return True
+
+
+def actifs(db: DbSession, tenant_id: str, rule_id: str, now: datetime) -> list[Reglage]:
+    """Exceptions appliquées par Keryx en service sur cette règle : déployées ou vérifiées, avant leur fin."""
+    items = db.scalars(select(Reglage).where(
+        Reglage.tenant_id == tenant_id, Reglage.rule_id == rule_id, Reglage.application == "keryx",
+        Reglage.type == "exception", Reglage.statut.in_(ACTIFS)).order_by(Reglage.seq)).all()
+    return [r for r in items if r.fin_at is not None and as_utc(r.fin_at) > now]
+
+
+def ecarter(db: DbSession, tenant_id: str, alert: dict, *, rule_id: str, criticite: str, agent_name: str | None,
+            raw: str, sha256: str, wazuh_id: str | None, now: datetime, actor: str) -> Reglage | None:
+    """Écarte l'alerte si une exception appliquée par Keryx la vise : ni ticket ni notification, mais l'alerte est
+    conservée, rattachée au réglage, et l'écart est inscrit au journal d'audit. Jamais pour une criticité Élevée ou
+    Critique. Appelée sous le verrou d'ingestion du client."""
+    if criticite in CRITICITES_PROTEGEES:
+        return None
+    r = next((x for x in actifs(db, tenant_id, rule_id, now) if correspond(x, alert)), None)
+    if r is None:
+        return None
+    db.add(AlerteEcartee(reglage_id=r.id, tenant_id=tenant_id, wazuh_id=wazuh_id, sha256=sha256, received_at=now,
+                         payload=raw, rule_id=rule_id, agent_name=agent_name, criticite=criticite))
+    audit.record(db, actor, "reglage.alerte_ecartee", "reglage", r.ref, tenant_id,
+                 {"rule_id": rule_id, "agent": agent_name, "alert_sha256": sha256, "wazuh_id": wazuh_id})
+    return r

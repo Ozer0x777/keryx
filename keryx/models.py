@@ -608,6 +608,8 @@ class Reglage(Base):
     version_regles: Mapped[str | None] = mapped_column(String(120), nullable=True)   # déclarée au déploiement
     # Numéro de la règle Wazuh 4.x générée (110000 à 119999), attribué à la validation, jamais réutilisé (lot 5).
     numero_wazuh: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Exception appliquée par Keryx à l'ingestion (lot 6) : fin obligatoire, 90 jours au plus, renouvelable.
+    fin_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cree_par: Mapped[str] = mapped_column(String(64))
     propose_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
     propose_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -632,6 +634,26 @@ class ReglagePreuve(Base):
     ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id"), index=True)
     ajoute_par: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AlerteEcartee(Base):
+    """Alerte écartée à l'ingestion par une exception appliquée par Keryx (ADR-0040, lot 6) : ni ticket ni notification,
+    mais conservée telle quelle (même empreinte, même rétention qu'une alerte brute), rattachée au réglage et consultable
+    sur sa fiche ; l'équipe peut en faire un ticket. [PDIS IV.2.1.aa : aucune alerte supprimée sans trace]"""
+    __tablename__ = "alertes_ecartees"
+    __table_args__ = (Index("ix_ecartee_tenant_wazuh", "tenant_id", "wazuh_id"),)
+    id: Mapped[str] = _id()
+    reglage_id: Mapped[str] = mapped_column(ForeignKey("reglages.id"), index=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    wazuh_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    payload: Mapped[str] = mapped_column(Text)
+    rule_id: Mapped[str] = mapped_column(String(32))
+    agent_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    criticite: Mapped[str] = mapped_column(String(16))
+    ticket_id: Mapped[str | None] = mapped_column(ForeignKey("tickets.id"), nullable=True)   # ticket ouvert ensuite
+    ticket_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class ReglageEvent(Base):

@@ -58,6 +58,7 @@ from .models import (
     Portail,
     PortailMesure,
     RawAlert,
+    AlerteEcartee,
     Reglage,
     ReglageEvent,
     ReglagePreuve,
@@ -164,6 +165,9 @@ def export_client(db: DbSession, settings: Settings, tenant: Tenant, out) -> dic
         **projete,
         # Hors projection, mais au client : les alertes viennent de son système ; le journal est filtré par _journal.
         "alertes-brutes.json": _rows(db, RawAlert, RawAlert.tenant_id == tenant.id),
+        # Alertes écartées par une exception de Keryx (ADR-0040, lot 6) : elles viennent aussi de son système.
+        "alertes-ecartees.json": [{k: v for k, v in x.items() if k in ("id", "wazuh_id", "sha256", "received_at", "payload")}
+                                  for x in _rows(db, AlerteEcartee, AlerteEcartee.tenant_id == tenant.id)],
         "journal-audit.json": _journal(db, tenant, refs, visibles),
     }
     manifeste = {"client": tenant.key, "nom": tenant.name, "genere_le": rfc3339(utcnow()), "keryx": __version__,
@@ -250,6 +254,7 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
         ("boites_de_reception", InboxItem, InboxItem.ticket_ref.in_(refs)),
         ("horodatages", Timestamp, Timestamp.tenant_id == tenant.id),
         # Réglages des règles (ADR-0040) : internes, jamais exportés ; avant les tickets qu'ils citent en preuve.
+        ("alertes_ecartees", AlerteEcartee, AlerteEcartee.tenant_id == tenant.id),
         ("reglages_preuves", ReglagePreuve, ReglagePreuve.reglage_id.in_(select(Reglage.id).where(Reglage.tenant_id == tenant.id))),
         ("reglages_historique", ReglageEvent, ReglageEvent.reglage_id.in_(select(Reglage.id).where(Reglage.tenant_id == tenant.id))),
         ("reglages", Reglage, Reglage.tenant_id == tenant.id),

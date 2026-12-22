@@ -14,12 +14,12 @@ from datetime import timedelta
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, astreinte, audit, observables, regles
+from . import analyse_llm, astreinte, audit, observables, reglages, regles
 from .config import Settings
 from .db import verrouiller_ligne
 from .ids import as_utc, parse_wazuh_timestamp, utcnow
 from .mitre import enrich
-from .models import TERMINAL_STATUSES, Notification, RawAlert, Tenant, Ticket, TicketEvent, tlp_initial
+from .models import TERMINAL_STATUSES, AlerteEcartee, Notification, RawAlert, Reglage, Tenant, Ticket, TicketEvent, tlp_initial
 from .notify import queue_new_ticket
 from .sanitize import clean_html, esc
 from .severity import criticite_initiale, importance_from_alert
@@ -34,7 +34,7 @@ class AlertRejected(ValueError):
 
 @dataclass
 class IngestResult:
-    status: str            # created | merged | ignored | battement
+    status: str            # created | merged | ignored | battement | duplicate | ecartee
     ticket: Ticket | None
     reason: str | None = None
     notifications: list[Notification] = field(default_factory=list)
@@ -157,7 +157,10 @@ MAX_RAW_PER_TICKET = 500
 _CRIT_RANK = {"Faible": 1, "Moyenne": 2, "Élevée": 3, "Critique": 4}
 
 
-def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict, actor: str) -> IngestResult:
+def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict, actor: str,
+                 exceptions: bool = True) -> IngestResult:
+    """`exceptions` : appliquer les exceptions de Keryx (ADR-0040, lot 6) ; faux pour faire un ticket d'une alerte
+    écartée."""
     if not isinstance(alert, dict):
         raise AlertRejected("Le corps doit être un objet JSON.")
     original, alert = alert, _sans_controle(alert)
@@ -210,10 +213,23 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
                                                 RawAlert.wazuh_id == wazuh_id).limit(1)).first()
         if dup:
             return IngestResult("duplicate", db.get(Ticket, dup.ticket_id))
+        if exceptions:
+            ecartee = db.scalars(select(AlerteEcartee).where(AlerteEcartee.tenant_id == tenant.id,
+                                                             AlerteEcartee.wazuh_id == wazuh_id).limit(1)).first()
+            if ecartee:
+                return IngestResult("ecartee", None, db.get(Reglage, ecartee.reglage_id).ref)
 
     # Catalogue des règles du client (PDIS IV.2.1.i, ADR-0040), sous le verrou du client pris plus haut.
     regles.observer(db, tenant.id, rule_id, _str(rule.get("description"), 500) or "Alerte Wazuh", level,
                     _str_list(rule.get("groups")), now)
+
+    # Exception appliquée par Keryx (ADR-0040, lot 6) : alerte écartée mais gardée, jamais une Élevée ou une Critique.
+    if exceptions:
+        r = reglages.ecarter(db, tenant.id, alert, rule_id=rule_id, criticite=crit,
+                             agent_name=_str(agent.get("name"), 200) or None, raw=raw, sha256=raw_hash,
+                             wazuh_id=wazuh_id, now=now, actor=actor)
+        if r is not None:
+            return IngestResult("ecartee", None, r.ref)
 
     # Dédoublonnage : même client, même règle, même agent, ticket encore ouvert, vu récemment.
     window_start = now - timedelta(minutes=settings.dedup_minutes)

@@ -15,14 +15,23 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
+import json
+
+from fastapi.responses import JSONResponse
+from starlette.background import BackgroundTask
+
 from . import audit, regles, reglages, wazuh_xml
+from .ingest import AlertRejected, ingest_alert
+from .notify import send_pending
 from .db import verrouiller_ligne
 from .ids import as_utc, rfc3339, utcnow
-from .models import Reglage, ReglageEvent, ReglagePreuve, RegleClient, Tenant, Ticket, User
+from .models import AlerteEcartee, Reglage, ReglageEvent, ReglagePreuve, RegleClient, Tenant, Ticket, User
 
 REGLE = r"^[A-Za-z0-9_.-]{1,32}$"     # même forme que la criticité imposée par règle (routes_politique.py)
 MAX_TICKETS_DETAIL = 50
 REF_TICKET = r"^[A-Z0-9]{1,16}-[0-9]{1,9}$"
+KERYX_EXCEPTION = "Keryx n'applique que des exceptions ciblées : choisir « Dans Wazuh, à la main » pour ce type de réglage."
+ECARTEES_PAGE = 50
 
 
 class ReglageIn(BaseModel):
@@ -30,7 +39,7 @@ class ReglageIn(BaseModel):
     client: str = Field(max_length=16)
     rule_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
     type: Literal["exception", "niveau", "desactivation", "nouvelle_regle"]
-    application: Literal["wazuh_manuel"] = "wazuh_manuel"
+    application: Literal["wazuh_manuel", "keryx"] = "wazuh_manuel"
     origine: Literal["faux_positifs", "demande_client", "veille", "seuil", "autre"]
     motif: str = Field(default="", max_length=5000)
     definition: reglages.Definition = Field(default_factory=reglages.Definition)
@@ -41,6 +50,7 @@ class ReglageIn(BaseModel):
 class ReglagePatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["exception", "niveau", "desactivation", "nouvelle_regle"] | None = None
+    application: Literal["wazuh_manuel", "keryx"] | None = None
     origine: Literal["faux_positifs", "demande_client", "veille", "seuil", "autre"] | None = None
     motif: str | None = Field(default=None, max_length=5000)
     definition: reglages.Definition | None = None
@@ -52,6 +62,13 @@ class StatutIn(BaseModel):
     statut: Literal["a_examiner", "propose", "valide", "deploye", "verifie", "abandonne"]
     motif: str | None = Field(default=None, max_length=2000)
     version_regles: str | None = Field(default=None, max_length=120)
+    fin_jours: int | None = Field(default=None, ge=1, le=reglages.FIN_MAX_J)   # exception appliquée par Keryx
+
+
+class ProlongerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    jours: int = Field(ge=1, le=reglages.FIN_MAX_J)
+    motif: str = Field(min_length=reglages.COMMENTAIRE_MIN, max_length=2000)
 
 
 class PreuvesIn(BaseModel):
@@ -61,6 +78,7 @@ class PreuvesIn(BaseModel):
 
 def register(app, ctx) -> None:
     get_db, current_user, require_role = ctx.get_db, ctx.current_user, ctx.require_role
+    settings = ctx.settings
 
     def perimetre(user: User, client: str | None) -> dict:
         tenants = {t.id: t for t in user.tenants}
@@ -146,8 +164,11 @@ def register(app, ctx) -> None:
 
     evenement = reglages.evenement
 
-    def resume(r: Reglage, tenant: Tenant, description: str | None, nb_preuves: int) -> dict:
+    def resume(r: Reglage, tenant: Tenant, description: str | None, nb_preuves: int, nb_ecartees: int = 0) -> dict:
+        actif = (r.application == "keryx" and r.statut in reglages.ACTIFS and r.fin_at is not None
+                 and as_utc(r.fin_at) > utcnow())
         return {"ref": r.ref, "client": tenant.key, "rule_id": r.rule_id, "regle_description": description,
+                "fin_at": rfc3339(r.fin_at) if r.fin_at else None, "ecartees": nb_ecartees, "actif_keryx": actif,
                 "type": r.type, "application": r.application, "origine": r.origine, "statut": r.statut,
                 "motif": r.motif, "cree_par": r.cree_par, "propose_par": r.propose_par, "valide_par": r.valide_par,
                 "deploye_at": rfc3339(r.deploye_at) if r.deploye_at else None, "preuves": nb_preuves,
@@ -166,7 +187,8 @@ def register(app, ctx) -> None:
                              .where(ReglagePreuve.reglage_id == r.id).order_by(Ticket.created_at.desc())).all()
         events = db.scalars(select(ReglageEvent).where(ReglageEvent.reglage_id == r.id)
                             .order_by(ReglageEvent.created_at, ReglageEvent.id)).all()
-        return {**resume(r, tenant, descriptions(db, [r]).get((r.tenant_id, r.rule_id)), len(preuves)),
+        nb_ecartees = db.scalar(select(func.count()).select_from(AlerteEcartee).where(AlerteEcartee.reglage_id == r.id))
+        return {**resume(r, tenant, descriptions(db, [r]).get((r.tenant_id, r.rule_id)), len(preuves), nb_ecartees),
                 "definition": r.definition or {}, "version_regles": r.version_regles, "numero_wazuh": r.numero_wazuh,
                 "demande_client_at": rfc3339(r.demande_client_at) if r.demande_client_at else None,
                 "transitions": list(reglages.TRANSITIONS[r.statut]),
@@ -178,6 +200,88 @@ def register(app, ctx) -> None:
                                   for t, p in preuves],
                 "historique": [{"at": rfc3339(e.created_at), "par": e.actor, "action": e.action, "details": e.details}
                                for e in events]}
+
+    # ------------------------------------------------------------------ exception appliquée par Keryx (lot 6)
+    def charger_ecartee(user: User, ident: str, db: DbSession) -> AlerteEcartee:
+        e = db.get(AlerteEcartee, ident)
+        if e is None or e.tenant_id not in {t.id for t in user.tenants}:
+            raise HTTPException(404, "Alerte écartée inconnue.")
+        return e
+
+    def apercu(e: AlerteEcartee, refs: dict) -> dict:
+        try:
+            a = json.loads(e.payload)
+        except ValueError:      # pragma: no cover - payload toujours écrit par l'ingestion
+            a = {}
+        data = a.get("data") if isinstance(a.get("data"), dict) else {}
+        return {"id": e.id, "recue_le": rfc3339(e.received_at), "agent": e.agent_name, "criticite": e.criticite,
+                "srcip": str(data.get("srcip"))[:64] if data.get("srcip") is not None else None,
+                "extrait": str(a.get("full_log") or "")[:300], "sha256": e.sha256, "wazuh_id": e.wazuh_id,
+                "ticket": refs.get(e.ticket_id), "ticket_par": e.ticket_par}
+
+    @app.get("/api/v1/reglages/{ref}/ecartees")
+    def lister_ecartees(ref: str = Path(max_length=40), limit: int = Query(default=ECARTEES_PAGE, ge=1, le=200),
+                        offset: int = Query(default=0, ge=0), user: User = Depends(current_user),
+                        db: DbSession = Depends(get_db)):
+        """Alertes écartées par le réglage, les plus récentes d'abord [PDIS IV.2.1.aa : rien n'est supprimé sans trace]."""
+        require_role(user, "analyst", "manager")
+        r, _ = charger(user, ref, db)
+        cond = AlerteEcartee.reglage_id == r.id
+        items = db.scalars(select(AlerteEcartee).where(cond).order_by(AlerteEcartee.received_at.desc(),
+                                                                      AlerteEcartee.id).limit(limit).offset(offset)).all()
+        ids = [e.ticket_id for e in items if e.ticket_id]
+        refs = dict(db.execute(select(Ticket.id, Ticket.ref).where(Ticket.id.in_(ids))).all()) if ids else {}
+        return {"total": db.scalar(select(func.count()).select_from(AlerteEcartee).where(cond)),
+                "items": [apercu(e, refs) for e in items]}
+
+    @app.get("/api/v1/alertes-ecartees/{ident}")
+    def lire_ecartee(ident: str = Path(max_length=36), user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        require_role(user, "analyst", "manager")
+        e = charger_ecartee(user, ident, db)
+        return {**apercu(e, {}), "alerte": json.loads(e.payload)}
+
+    @app.post("/api/v1/alertes-ecartees/{ident}/ticket", status_code=201)
+    def ticket_depuis_ecartee(ident: str = Path(max_length=36), user: User = Depends(current_user),
+                              db: DbSession = Depends(get_db)):
+        """L'équipe juge qu'une alerte écartée mérite un ticket : elle repasse par l'ingestion, sans les exceptions de
+        Keryx (dédoublonnage, criticité, notifications comme une alerte reçue)."""
+        require_role(user, "analyst", "manager")
+        e = charger_ecartee(user, ident, db)
+        if e.ticket_id:
+            raise HTTPException(409, "Un ticket a déjà été ouvert pour cette alerte.")
+        tenant = db.get(Tenant, e.tenant_id)
+        try:
+            res = ingest_alert(db, settings, tenant, json.loads(e.payload), actor=user.username, exceptions=False)
+        except AlertRejected as exc:      # pragma: no cover - l'alerte a déjà passé l'ingestion
+            db.rollback()
+            raise HTTPException(422, str(exc)) from exc
+        e = verrouiller_ligne(db, AlerteEcartee, e.id)
+        if res.ticket is None or e.ticket_id:
+            db.rollback()
+            raise HTTPException(409, "Un ticket a déjà été ouvert pour cette alerte.")
+        e.ticket_id, e.ticket_par = res.ticket.id, user.username
+        evenement(db, db.get(Reglage, e.reglage_id), user.username, "alerte_ticket",
+                  {"ticket": res.ticket.ref, "alert_sha256": e.sha256})
+        notif_ids = [n.id for n in res.notifications if n.status in ("en_attente", "sans_destinataire")]
+        commit(db)
+        return JSONResponse({"ticket": res.ticket.ref, "status": res.status}, status_code=201,
+                            background=BackgroundTask(send_pending, ctx.SessionLocal, settings, notif_ids) if notif_ids else None)
+
+    @app.post("/api/v1/reglages/{ref}/prolonger")
+    def prolonger(body: ProlongerIn, ref: str = Path(max_length=40), user: User = Depends(current_user),
+                  db: DbSession = Depends(get_db)):
+        """Renouvelle une exception appliquée par Keryx (manager, motif) : nouvelle fin à 90 jours au plus d'aujourd'hui."""
+        require_role(user, "manager")
+        r, tenant = charger(user, ref, db, verrou=True)
+        if r.application != "keryx" or r.statut not in reglages.ACTIFS:
+            raise HTTPException(409, "Seule une exception appliquée par Keryx, déployée ou vérifiée, se prolonge.")
+        now = utcnow()
+        avant = r.fin_at
+        r.fin_at, r.updated_at = now + timedelta(days=body.jours), now
+        evenement(db, r, user.username, "prolongation", {"fin_avant": rfc3339(avant) if avant else None,
+                                                         "fin": rfc3339(r.fin_at), "motif": body.motif.strip()})
+        commit(db)
+        return vue_complete(db, r, tenant)
 
     # ------------------------------------------------------------------ règle Wazuh 4.x générée (ADR-0040, lot 5)
     def wazuh5(t: Tenant) -> dict | None:
@@ -216,6 +320,9 @@ def register(app, ctx) -> None:
         base = {"format": wazuh_xml.FORMAT, "fichier": wazuh_xml.nom_fichier(t.key),
                 "dans_fichier": r.statut in wazuh_xml.STATUTS_FICHIER, "numero": r.numero_wazuh,
                 "provisoire": r.numero_wazuh is None, "xml": None, "avertissements": [], "partage": None}
+        if r.application != "wazuh_manuel":
+            return {**base, "dans_fichier": False, "disponible": False, "generable": False,
+                    **raison(wazuh_xml.message("Exception appliquée par Keryx à l'ingestion : aucune règle Wazuh."))}
         v5 = wazuh5(t)
         if v5:
             return {**base, "disponible": False, "generable": False, **raison(v5)}
@@ -242,7 +349,7 @@ def register(app, ctx) -> None:
             raise HTTPException(409, v5["texte"])
         partage = reglages.manager_partage(db, t)
         agents = reglages.agents_client(db, t)
-        items = db.scalars(select(Reglage).where(Reglage.tenant_id == t.id,
+        items = db.scalars(select(Reglage).where(Reglage.tenant_id == t.id, Reglage.application == "wazuh_manuel",
                                                  Reglage.statut.in_(wazuh_xml.STATUTS_FICHIER)).order_by(Reglage.seq)).all()
         cat = catalogue_de(db, t, {r.rule_id for r in items})
         inclus, exclus, regles_ok, attribues = [], [], [], False
@@ -318,8 +425,10 @@ def register(app, ctx) -> None:
         nb = dict(db.execute(select(ReglagePreuve.reglage_id, func.count()).where(
             ReglagePreuve.reglage_id.in_([r.id for r in items])).group_by(ReglagePreuve.reglage_id)).all()) if items else {}
         desc = descriptions(db, items)
-        return {"total": total, "items": [resume(r, tenants[r.tenant_id], desc.get((r.tenant_id, r.rule_id)), nb.get(r.id, 0))
-                                          for r in items]}
+        ec = dict(db.execute(select(AlerteEcartee.reglage_id, func.count()).where(
+            AlerteEcartee.reglage_id.in_([r.id for r in items])).group_by(AlerteEcartee.reglage_id)).all()) if items else {}
+        return {"total": total, "items": [resume(r, tenants[r.tenant_id], desc.get((r.tenant_id, r.rule_id)),
+                                                 nb.get(r.id, 0), ec.get(r.id, 0)) for r in items]}
 
     @app.post("/api/v1/reglages", status_code=201)
     def creer_reglage(body: ReglageIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
@@ -332,6 +441,8 @@ def register(app, ctx) -> None:
             if db.scalars(select(RegleClient.id).where(RegleClient.tenant_id == tid,
                                                        RegleClient.rule_id == body.rule_id)).first() is None:
                 raise HTTPException(422, "Règle inconnue pour ce client : elle doit avoir déjà produit une alerte.")
+        if body.application == "keryx" and body.type != "exception":
+            raise HTTPException(422, KERYX_EXCEPTION)
         tickets = preuves_valides(db, tenant, body.rule_id, body.tickets)
         demande = body.demande_client_at or (utcnow() if body.origine == "demande_client" else None)
         r = reglages.nouveau(db, tenant, rule_id=body.rule_id, type=body.type, origine=body.origine,
@@ -356,7 +467,9 @@ def register(app, ctx) -> None:
         if r.statut != "a_examiner":
             raise HTTPException(409, "Seul un réglage « à examiner » se modifie ; un réglage proposé doit d'abord être renvoyé.")
         changes = {}
-        for champ in ("type", "origine", "motif", "demande_client_at"):
+        if (body.application or r.application) == "keryx" and (body.type or r.type) != "exception":
+            raise HTTPException(422, KERYX_EXCEPTION)
+        for champ in ("type", "application", "origine", "motif", "demande_client_at"):
             v = getattr(body, champ)
             if v is not None:
                 v = v.strip() if isinstance(v, str) else v
@@ -379,7 +492,7 @@ def register(app, ctx) -> None:
                        db: DbSession = Depends(get_db)):
         require_role(user, "analyst", "manager")
         r, tenant = charger(user, ref, db, verrou=True)
-        refus = reglages.controle_transition(r, body.statut, user, body.motif, body.version_regles)
+        refus = reglages.controle_transition(r, body.statut, user, body.motif, body.version_regles, body.fin_jours)
         if refus:
             raise HTTPException(409, refus)
         avant, now, qui = r.statut, utcnow(), user.username
@@ -398,6 +511,9 @@ def register(app, ctx) -> None:
                 details["numero_wazuh"] = numero
         elif body.statut == "valide":            # retrait d'un réglage déployé
             r.deploye_par, r.deploye_at = None, None
+            if r.application == "keryx":
+                details["fin_avant"] = rfc3339(r.fin_at) if r.fin_at else None
+                r.fin_at = None                  # l'exception cesse aussitôt
         elif body.statut == "a_examiner":        # renvoi : la proposition est à refaire
             r.propose_par, r.propose_at = None, None
         elif body.statut == "deploye":
@@ -409,6 +525,10 @@ def register(app, ctx) -> None:
                 details["version_regles"] = {"avant": t.version_regles, "apres": version}
                 # La version déclarée devient celle du client : chaque nouveau ticket la porte (PDIS IV.2.1.w).
                 t.version_regles = version
+            elif r.application == "keryx":
+                # Exception appliquée par Keryx : en service jusqu'à la fin choisie, 90 jours au plus.
+                r.fin_at = now + timedelta(days=body.fin_jours)
+                details["fin"] = rfc3339(r.fin_at)
         elif body.statut == "verifie":
             r.verifie_par, r.verifie_at = qui, now
         elif body.statut == "abandonne":

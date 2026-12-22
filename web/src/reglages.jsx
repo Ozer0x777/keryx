@@ -29,11 +29,17 @@ export const ORIGINES = {
 // Message du serveur (raison, avertissement) : modèle français et paramètres, traduits comme les textes de l'interface.
 export const texteMessage = (m) => (m ? t(m.modele, m.params) : '')
 
+export const APPLICATIONS = {
+  get wazuh_manuel() { return t('Dans Wazuh, déployé à la main') }, get keryx() { return t('Par Keryx, à l’ingestion (temporaire)') },
+}
+export const FIN_MAX_J = 90
+
 export const NIVEAUX = ['informational', 'low', 'medium', 'high', 'critical']
 export const MOTIF_MIN = 20
 
 // Libellé d'une transition, vu depuis l'état courant (« valide » depuis « déployé » est un retrait).
-export function libelleTransition(de, vers) {
+export function libelleTransition(de, vers, application) {
+  if (vers === 'deploye' && application === 'keryx') return t('Mettre en service dans Keryx')
   if (de === 'deploye' && vers === 'valide') return t('Retirer (repasser en « Validé »)')
   if (de === 'propose' && vers === 'a_examiner') return t('Renvoyer pour reprise')
   return { propose: t('Proposer'), valide: t('Valider'), deploye: t('Déclarer déployé'), verifie: t('Déclarer vérifié'), abandonne: t('Abandonner') }[vers] || vers
@@ -47,6 +53,11 @@ export async function demanderTransition(ask, api, r, vers) {
   if (vers === 'a_examiner' || vers === 'abandonne' || retrait) {
     fields.push({ name: 'motif', type: 'textarea', label: t('Motif'), minLength: 10, maxLength: 2000 })
   }
+  if (vers === 'deploye' && r.application === 'keryx') {
+    fields.push({ name: 'fin_jours', type: 'number', label: t('Durée de mise en service (jours, {n} au plus)', { n: FIN_MAX_J }), initial: '30',
+      validate: (v) => (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= FIN_MAX_J ? '' : t('Entre 1 et {n} jours.', { n: FIN_MAX_J })),
+      hint: t('Keryx écartera les alertes visées jusqu’à cette date, sauf celles de criticité Élevée ou Critique. Prolongeable par un manager.') })
+  }
   if (vers === 'deploye' && r.application === 'wazuh_manuel') {
     // Version proposée : nom et empreinte du fichier de règles généré (lot 5), si Keryx peut le générer pour ce client.
     const versionSuggeree = await api(`/fichier-regles/${encodeURIComponent(r.client)}`).then((f) => f.version_suggeree).catch(() => '')
@@ -56,12 +67,13 @@ export async function demanderTransition(ask, api, r, vers) {
         : t('Reportée sur chaque nouveau ticket du client (PDIS IV.2.1.w).') })
   }
   const out = await ask({
-    title: t('{a} le réglage {ref} ?', { a: libelleTransition(r.statut, vers), ref: r.ref }),
-    body: <p>{vers === 'deploye' ? t("Déclarez le déploiement une fois le réglage en service dans Wazuh : Keryx n'écrit rien dans Wazuh.")
+    title: t('{a} le réglage {ref} ?', { a: libelleTransition(r.statut, vers, r.application), ref: r.ref }),
+    body: <p>{vers === 'deploye' && r.application === 'keryx' ? t('Les alertes visées ne créeront plus de ticket : elles seront gardées et listées sur la fiche du réglage.')
+      : vers === 'deploye' ? t("Déclarez le déploiement une fois le réglage en service dans Wazuh : Keryx n'écrit rien dans Wazuh.")
       : vers === 'valide' && !retrait ? t('La validation est faite par un manager autre que celui qui a proposé le réglage.')
         : t('Le changement est inscrit à l\'historique du réglage et au journal d\'audit.')}</p>,
-    fields, confirm: libelleTransition(r.statut, vers), danger: vers === 'abandonne' || retrait,
-    action: (values) => api(`/reglages/${encodeURIComponent(r.ref)}/statut`, { method: 'POST', json: { statut: vers, ...values } }),
+    fields, confirm: libelleTransition(r.statut, vers, r.application), danger: vers === 'abandonne' || retrait,
+    action: (values) => api(`/reglages/${encodeURIComponent(r.ref)}/statut`, { method: 'POST', json: { statut: vers, ...values, ...(values.fin_jours ? { fin_jours: Number(values.fin_jours) } : {}) } }),
   })
   return out ? out.result : null
 }

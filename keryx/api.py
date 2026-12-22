@@ -736,6 +736,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             commit(db)
             if result.status == "ignored":
                 return JSONResponse({"status": "ignored", "reason": result.reason}, status_code=202)
+            if result.status == "ecartee":
+                # Exception appliquée par Keryx (ADR-0040, lot 6) : alerte gardée, rattachée au réglage, sans ticket.
+                return JSONResponse({"status": "ecartee", "reglage": result.reason}, status_code=202)
             if result.status == "battement":
                 return JSONResponse({"status": "battement"}, status_code=202,
                                     background=BackgroundTask(send_pending, SessionLocal, settings, notif_ids) if notif_ids else None)

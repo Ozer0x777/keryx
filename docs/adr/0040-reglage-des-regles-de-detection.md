@@ -97,9 +97,23 @@
   inscrit au journal d'audit avec l'empreinte (`reglage.export_wazuh`), version proposée au déploiement : nom et
   empreinte du fichier. Manager en Wazuh 5 (version relevée par le parc) : refus explicite, le générateur Sigma reste à
   écrire. Raisons et avertissements renvoyés avec leur modèle et leurs paramètres, traduits par l'interface.
+- **Lot 6, tel qu'implémenté** : application « Par Keryx, à l'ingestion », réservée aux exceptions ciblées (un
+  changement de niveau ou une désactivation se règle dans Wazuh). Mise en service déclarée avec une durée de 1 à
+  90 jours (`reglages.fin_at`) ; un manager la prolonge avec un motif (nouvelle fin comptée du jour, 90 jours au
+  plus) ; le retrait (retour en « validé ») l'arrête aussitôt ; passé la fin, elle ne s'applique plus. Active : déployée
+  ou vérifiée et avant sa fin. À l'ingestion, sous le verrou du client et après le catalogue (l'alerte compte toujours
+  dans les alertes de la règle), une alerte d'une criticité autre qu'Élevée ou Critique que vise une exception active
+  du client sur la même règle (mêmes critères que la règle générée : un agent parmi la liste, une adresse source parmi
+  les réseaux, tous les champs à l'identique, natures combinées en « et ») est écartée : table `alertes_ecartees`
+  (alerte telle que reçue, empreinte SHA-256, identifiant Wazuh, agent, criticité), audit `reglage.alerte_ecartee`,
+  réponse 202 `{"status": "ecartee"}` ; la même alerte renvoyée n'est pas écartée deux fois. Ni ticket ni
+  notification. Sur la fiche : liste des alertes écartées, alerte complète, bouton « Ouvrir un ticket » qui la repasse
+  par l'ingestion sans les exceptions (dédoublonnage, criticité, notifications habituels), une seule fois ; compteur sur
+  la carte du Kanban. Rétention : celle des alertes brutes (`conserver_contexte` compris) ; remises dans l'archive de
+  restitution (`alertes-ecartees.json`) et détruites avec le client. Pas de règle Wazuh générée pour ces exceptions.
 - **Lots** : 1. catalogue et indicateurs (fait) ; 2. composant Kanban commun (fait) ; 3. réglages : API, Kanban, fiche (fait) ;
   4. entrée automatique et seuils (fait) ; 5. générateur XML 4.x et export du fichier du client (fait) ; 6. exception appliquée par
-  Keryx ; 7. vérification avant et après, bulletin d'état des règles et registre exportable ; 8. envoi par Keryx à
+  Keryx (fait) ; 7. vérification avant et après, bulletin d'état des règles et registre exportable ; 8. envoi par Keryx à
   Wazuh (managers dédiés, Wazuh 4.x).
 - **Exigences** (PDIS v2.0, lu le 21/12/2026) :
   - **IV.2.1.i** : liste par commanditaire des règles mises en œuvre ou l'ayant été, avec dates d'introduction et de

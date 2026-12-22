@@ -6,10 +6,52 @@ import { useConfirm } from '../components/Confirm.jsx'
 import ReglageForm from '../components/ReglageForm.jsx'
 import { t as tr } from '../i18n.js'
 import { formatUtc, VERDICTS } from '../labels.js'
-import { demanderTransition, libelleTransition, ORIGINES, STATUTS, texteMessage, TYPES } from '../reglages.jsx'
+import { useAuth } from '../App.jsx'
+import { APPLICATIONS, demanderTransition, FIN_MAX_J, libelleTransition, ORIGINES, STATUTS, texteMessage, TYPES } from '../reglages.jsx'
 
 // Fiche d'un réglage (ADR-0040) : intention, conditions, preuves, historique et actions permises par son état.
-const ACTIONS = { create: 'Création', update: 'Modification', statut: "Changement d'état", preuve_ajout: 'Preuves ajoutées', preuve_retrait: 'Preuve retirée' }
+const ACTIONS = { create: 'Création', update: 'Modification', statut: "Changement d'état", preuve_ajout: 'Preuves ajoutées', preuve_retrait: 'Preuve retirée',
+  numero_wazuh: 'Numéro de règle attribué', prolongation: 'Prolongation', alerte_ticket: 'Ticket ouvert depuis une alerte écartée' }
+
+// Alertes écartées par une exception appliquée par Keryx (lot 6) : gardées, consultables, et l'équipe peut en faire un ticket.
+function Ecartees({ r, onChange }) {
+  const [data, setData] = useState(null)
+  const [erreur, setErreur] = useState('')
+  const [ouverte, setOuverte] = useState({})
+  const [status, track] = useActionStatus()
+  const charger = () => api(`/reglages/${encodeURIComponent(r.ref)}/ecartees`).then(setData).catch((e) => setErreur(e.message))
+  useEffect(() => { charger() }, [r.ref, r.ecartees]) // eslint-disable-line react-hooks/exhaustive-deps
+  const voir = async (e) => {
+    if (ouverte[e.id]) { setOuverte({ ...ouverte, [e.id]: null }); return }
+    const x = await api(`/alertes-ecartees/${e.id}`)
+    setOuverte({ ...ouverte, [e.id]: JSON.stringify(x.alerte, null, 2) })
+  }
+  const ticket = (e) => track(() => api(`/alertes-ecartees/${e.id}/ticket`, { method: 'POST' }).then(() => { charger(); onChange() }), tr('Ticket ouvert.'))
+  if (erreur) return <p className="error" role="alert">{erreur}</p>
+  if (!data) return <p className="muted">{tr('Chargement…')}</p>
+  if (!data.items.length) return <p className="muted">{tr('Aucune alerte écartée pour l’instant.')}</p>
+  return (
+    <>
+      <ActionStatus state={status} />
+      <ul className="plain-list ecartees">
+        {data.items.map((e) => (
+          <li key={e.id}>
+            <span className="mono small muted">{formatUtc(e.recue_le)}</span> <span className="mono">{e.agent || '?'}</span>
+            {e.srcip && <span className="mono small"> · {e.srcip}</span>} <span className="muted small">· {tr(e.criticite)}</span>
+            {e.extrait && <div className="small muted mono ecartee-extrait" translate="no">{e.extrait}</div>}
+            <div className="row wrap gap">
+              <button type="button" className="link small" aria-expanded={Boolean(ouverte[e.id])} onClick={() => voir(e).catch((x) => setErreur(x.message))}>{ouverte[e.id] ? tr('Masquer l’alerte') : tr('Voir l’alerte')}</button>
+              {e.ticket ? <Link className="mono small" to={`/tickets/${encodeURIComponent(e.ticket)}`}>{e.ticket}</Link>
+                : <button type="button" className="link small" onClick={() => ticket(e)}>{tr('Ouvrir un ticket')}</button>}
+            </div>
+            {ouverte[e.id] && <pre className="code-bloc" tabIndex={0} translate="no" aria-label={tr('Alerte écartée')}>{ouverte[e.id]}</pre>}
+          </li>
+        ))}
+      </ul>
+      {data.total > data.items.length && <p className="muted small">{tr('{n} alertes plus anciennes non affichées.', { n: data.total - data.items.length })}</p>}
+    </>
+  )
+}
 
 // Règle Wazuh 4.x générée pour ce réglage (lot 5) : aperçu, numéro, avertissements, ou raison de ne pas la générer.
 function RegleWazuh({ r }) {
@@ -47,6 +89,7 @@ function Conditions({ r }) {
 }
 
 export default function ReglageFiche() {
+  const { me } = useAuth()
   const { ref } = useParams()
   const [qs] = useSearchParams()
   const navigate = useNavigate()
@@ -61,7 +104,7 @@ export default function ReglageFiche() {
   if (!r) return <p className="muted">{tr('Chargement…')}</p>
   const url = `/reglages/${encodeURIComponent(r.ref)}`
   const transition = async (vers) => { const out = await demanderTransition(ask, api, r, vers); if (out) setR(out) }
-  const enregistrer = (v) => api(url, { method: 'PATCH', json: { type: v.type, origine: v.origine, motif: v.motif, definition: v.definition } })
+  const enregistrer = (v) => api(url, { method: 'PATCH', json: { type: v.type, application: v.application, origine: v.origine, motif: v.motif, definition: v.definition } })
     .then((out) => { setR(out); setEdition(false) })
   const ajouter = (e) => {
     e.preventDefault()
@@ -71,6 +114,22 @@ export default function ReglageFiche() {
   }
   const retirer = (t) => track(() => api(`${url}/preuves/${encodeURIComponent(t)}`, { method: 'DELETE' }).then(setR), tr('Preuve retirée.'))
   const clos = r.transitions.length === 0
+  const keryx = r.application === 'keryx'
+  const prolonger = async () => {
+    const out = await ask({
+      title: tr('Prolonger l’exception {ref} ?', { ref: r.ref }),
+      body: <p>{tr('Nouvelle fin comptée à partir d’aujourd’hui. Le réglage dans Wazuh reste à faire : cette exception n’est qu’un pansement.')}</p>,
+      fields: [
+        { name: 'jours', type: 'number', label: tr('Durée (jours, {n} au plus)', { n: FIN_MAX_J }), initial: '30',
+          validate: (v) => (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= FIN_MAX_J ? '' : tr('Entre 1 et {n} jours.', { n: FIN_MAX_J })) },
+        { name: 'motif', type: 'textarea', label: tr('Motif'), minLength: 10, maxLength: 2000 },
+      ],
+      confirm: tr('Prolonger'),
+      action: (v) => api(`${url}/prolonger`, { method: 'POST', json: { jours: Number(v.jours), motif: v.motif } }),
+    })
+    if (out) setR(out.result)
+  }
+  const recharger = () => api(url).then(setR)
   return (
     <>
       <header className="page-head">
@@ -83,7 +142,8 @@ export default function ReglageFiche() {
       </header>
       {dialog}
       <div className="row wrap gap">
-        {r.transitions.map((v, i) => <button key={v} type="button" className={v === 'abandonne' || (r.statut === 'deploye' && v === 'valide') ? 'danger' : i === 0 ? 'primary' : undefined} onClick={() => transition(v).catch((e) => setErreur(e.message))}>{libelleTransition(r.statut, v)}</button>)}
+        {r.transitions.map((v, i) => <button key={v} type="button" className={v === 'abandonne' || (r.statut === 'deploye' && v === 'valide') ? 'danger' : i === 0 ? 'primary' : undefined} onClick={() => transition(v).catch((e) => setErreur(e.message))}>{libelleTransition(r.statut, v, r.application)}</button>)}
+        {keryx && ['deploye', 'verifie'].includes(r.statut) && me.role === 'manager' && <button type="button" onClick={() => prolonger().catch((e) => setErreur(e.message))}>{tr('Prolonger…')}</button>}
         {r.statut === 'a_examiner' && !edition && <button type="button" onClick={() => setEdition(true)}>{tr('Modifier')}</button>}
       </div>
       <ActionStatus state={status} />
@@ -99,11 +159,12 @@ export default function ReglageFiche() {
             <h2>{tr('Réglage')}</h2>
             <dl className="kv">
               <dt>{tr('Origine')}</dt><dd>{ORIGINES[r.origine]}{r.demande_client_at ? ` · ${tr('demande du {d}', { d: formatUtc(r.demande_client_at) })}` : ''}</dd>
-              <dt>{tr('Application')}</dt><dd>{tr('Dans Wazuh, déployé à la main')}</dd>
+              <dt>{tr('Application')}</dt><dd>{APPLICATIONS[r.application]}
+                {keryx && r.fin_at && <> · {r.actif_keryx ? tr('en service jusqu’au {d}', { d: formatUtc(r.fin_at) }) : tr('expirée le {d}', { d: formatUtc(r.fin_at) })}</>}</dd>
               <dt>{tr('Créé par')}</dt><dd>{r.cree_par === 'keryx' ? tr('Keryx, seuil de faux positifs franchi') : r.cree_par} · {formatUtc(r.created_at)}</dd>
               {r.propose_par && <><dt>{tr('Proposé par')}</dt><dd>{r.propose_par} · {formatUtc(r.dates.propose)}</dd></>}
               {r.valide_par && <><dt>{tr('Validé par')}</dt><dd>{r.valide_par} · {formatUtc(r.dates.valide)}</dd></>}
-              {r.dates.deploye && <><dt>{tr('Déployé')}</dt><dd>{r.deploye_par} · {formatUtc(r.dates.deploye)} · <span className="mono">{r.version_regles}</span></dd></>}
+              {r.dates.deploye && <><dt>{tr('Déployé')}</dt><dd>{r.deploye_par} · {formatUtc(r.dates.deploye)}{r.version_regles && <> · <span className="mono">{r.version_regles}</span></>}</dd></>}
               {r.dates.verifie && <><dt>{tr('Vérifié')}</dt><dd>{r.verifie_par} · {formatUtc(r.dates.verifie)}</dd></>}
               {r.dates.clos && <><dt>{tr('Abandonné')}</dt><dd>{r.clos_par} · {formatUtc(r.dates.clos)}</dd></>}
             </dl>
@@ -141,7 +202,14 @@ export default function ReglageFiche() {
           </section>
         </div>
       )}
-      {!edition && r.type !== 'nouvelle_regle' && (
+      {!edition && keryx && (
+        <section className="card section" aria-label={tr('Alertes écartées')}>
+          <h2>{tr('Alertes écartées ({n})', { n: r.ecartees })}</h2>
+          <p className="banner" role="note">{tr('Pansement : Wazuh produit toujours ces alertes. Keryx les garde sans ouvrir de ticket, jamais pour une criticité Élevée ou Critique. Régler la règle dans Wazuh puis retirer cette exception.')}</p>
+          <Ecartees r={r} onChange={() => recharger().catch((e) => setErreur(e.message))} />
+        </section>
+      )}
+      {!edition && !keryx && r.type !== 'nouvelle_regle' && (
         <section className="card section" aria-label={tr('Règle Wazuh 4.x')}>
           <h2>{tr('Règle Wazuh 4.x')}</h2>
           <RegleWazuh r={r} />

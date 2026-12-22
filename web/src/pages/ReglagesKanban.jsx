@@ -80,6 +80,7 @@ export default function ReglagesKanban() {
             <div className="kcard-tags">
               <span className="pill">{ORIGINES[r.origine]}</span>
               {r.preuves > 0 && <span className="pill">{tr('{n} preuve(s)', { n: r.preuves })}</span>}
+              {r.application === 'keryx' && <span className="pill">{r.actif_keryx ? tr('Keryx · {n} écartée(s)', { n: r.ecartees }) : tr('Keryx · inactive')}</span>}
             </div>
           </>
         )}

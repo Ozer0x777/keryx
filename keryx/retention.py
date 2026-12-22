@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import audit
 from .config import MIN_RETENTION_MONTHS, Settings
-from .models import TERMINAL_STATUSES, AnalyseLlm, LogAnalyse, Observable, RawAlert, SystemSetting, Tenant, Ticket
+from .models import TERMINAL_STATUSES, AlerteEcartee, AnalyseLlm, LogAnalyse, Observable, RawAlert, SystemSetting, Tenant, Ticket
 
 SETTING_KEY = "retention_months"
 MENTION_PURGE = "[contenu retiré à l'échéance de la durée de conservation des alertes brutes]"
@@ -56,9 +56,14 @@ def run(db: DbSession, settings: Settings, now: datetime, actor: str, dry_run: b
                      AnalyseLlm.prompt.is_not(None), AnalyseLlm.prompt != MENTION_PURGE)
         c_logs = (LogAnalyse.tenant_id == tenant.id, LogAnalyse.ticket_id.in_(ids), LogAnalyse.created_at < cutoff,
                   LogAnalyse.contenu != MENTION_PURGE)
+        # Alertes écartées par une exception de Keryx (ADR-0040, lot 6) : même durée qu'une alerte brute.
+        c_ecartees = (AlerteEcartee.tenant_id == tenant.id, AlerteEcartee.received_at < cutoff)
+        ecartees = db.scalar(select(func.count()).select_from(AlerteEcartee).where(*c_ecartees)) or 0
         prompts = db.scalar(select(func.count()).select_from(AnalyseLlm).where(*c_prompts)) or 0
         logs = db.scalar(select(func.count()).select_from(LogAnalyse).where(*c_logs)) or 0
-        if (count or prompts or logs) and not dry_run:
+        if (count or prompts or logs or ecartees) and not dry_run:
+            if ecartees:
+                db.execute(delete(AlerteEcartee).where(*c_ecartees))
             if count:
                 db.execute(delete(RawAlert).where(*cond))
                 # Les éléments relevés dans ces alertes suivent la même durée.
@@ -72,8 +77,9 @@ def run(db: DbSession, settings: Settings, now: datetime, actor: str, dry_run: b
                            .execution_options(synchronize_session=False))
             audit.record(db, actor, "retention.purge", "tenant", tenant.key, tenant.id,
                          {"alertes_supprimees": count, "avant_le": cutoff.date().isoformat(), "mois": months,
+                          **({"alertes_ecartees_supprimees": ecartees} if ecartees else {}),
                           **({"textes_envoyes_au_modele_effaces": prompts, "logs_ajoutes_effaces": logs}
                              if prompts or logs else {})})
         report.append({"client": tenant.key, "months": months, "before": cutoff.date().isoformat(), "alerts": count,
-                       "prompts": prompts, "logs": logs, "conserve": False})
+                       "prompts": prompts, "logs": logs, "ecartees": ecartees, "conserve": False})
     return report
