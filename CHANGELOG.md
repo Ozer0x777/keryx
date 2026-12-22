@@ -4,6 +4,38 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.16.1] : 2026-12-22
+
+**À lire avant la mise à jour** : aucune migration. Correctifs issus de l'audit de la 0.16.0 (ADR-0041). Trois réglages peuvent empêcher le démarrage s'ils étaient permissifs : `KERYX_LLM_URL` vers une adresse publique (refusée sauf `KERYX_LLM_AUTORISER_PUBLIC=true`, en https), `KERYX_LLM_URL` avec identifiants, paramètres ou fragment, et `KERYX_TSA_URL` en `http://` (https exigé, sauf `KERYX_TSA_ALLOW_HTTP=true` sans identifiant). Un serveur de modèle joint seulement par une redirection doit être réglé sur son adresse finale. La clé `syslog` de `GET /api/v1/admin/system` ne vaut plus « configuré » (voir Modifié).
+
+### Sécurité
+
+- Analyse par modèle de langage : Keryx ne suit plus aucune redirection du serveur du modèle. En 0.16.0, une redirection 301, 302 ou 303 était suivie et la clé `KERYX_LLM_CLE_API` renvoyée à la nouvelle adresse, y compris vers un autre hôte ; une redirection vers `ftp://` était suivie aussi. Toute redirection met maintenant l'analyse en erreur.
+- `KERYX_LLM_URL` est contrôlée au démarrage, par `keryx travailleur-llm` et à chaque appel : `http` ou `https`, sans identifiants, paramètres ni fragment ; boucle locale et adresses privées admises ; adresse publique refusée, sauf `KERYX_LLM_AUTORISER_PUBLIC=true`, en `https` seulement et avec avertissement au journal (ADR-0041).
+- Horodatage RFC 3161 : `KERYX_TSA_URL` doit être en `https`. `http` n'est admis qu'avec `KERYX_TSA_ALLOW_HTTP=true` et sans identifiant (`KERYX_TSA_USER`, `KERYX_TSA_PASSWORD`, `KERYX_TSA_BEARER`), qui partait en clair. Les variables `HTTP_PROXY` et `HTTPS_PROXY` ne sont plus lues, la réponse est bornée à 64 Kio.
+- Un compte retiré d'un client par l'Admin (ou un compte client déplacé vers un autre client, ou un compte qui change de nature) n'apprend plus rien des tickets de ce client : ses tickets ouverts sont désaffectés, avec un événement au registre du ticket et une entrée au journal d'audit, et sa cloche est vidée de ce qui porte sur eux. Une seule fonction décide désormais qui est prévenu pour un ticket : l'assigné s'il est actif, analyste ou manager et affecté au client, sinon l'équipe du client. Cela vaut pour la réponse du client, la décision d'une mesure d'endiguement, les mentions et l'alerte d'échéance [PDIS IV.3.8.g, PRIS IV.3.d, ISO/IEC 27002:2022 5.18].
+- Export syslog du journal d'audit : les échecs d'envoi ne sont plus ignorés en silence. Ils sont comptés, écrits au journal de l'application (au plus une fois par minute) et affichés dans Administration, État du système, avec le dernier envoi accepté et la dernière erreur ; un bandeau d'alerte apparaît dans l'administration (ASVS 5.0 16.3.4).
+- Documentation corrigée : l'export syslog est en UDP, en clair, sans garantie de livraison ni rattrapage, et n'inclut ni la ligne de commande, ni les tâches de fond, ni les journaux des portails. Il ne remplace pas le point de contrôle archivé (ADR-0007, complément du 22/12/2026 ; couverture PDIS IV.3.9.c et IV.3.9.k nuancée). Correction prévue en 0.17.0 (ADR-0041).
+
+### Corrigé
+
+- `KERYX_LLM_DELAI_S` borne la durée complète d'un appel du modèle (connexion en 5 s au plus) : un serveur qui répond au goutte à goutte ne gèle plus la file. Une réponse du modèle de plus de 4 Mo donne l'erreur « trop volumineuse ».
+- Kit Docker : `KERYX_LLM_CLE_API` est transmise au conteneur ; l'exemple `KERYX_LLM_URL=http://127.0.0.1:18085`, inutilisable depuis le conteneur, est remplacé par l'adresse de la passerelle du réseau ou de la machine du modèle.
+- `docs/securite.md`, `docs/configuration.md` et la matrice des flux disent maintenant que le texte du ticket part vers le serveur de modèle désigné par l'exploitant.
+- Envoi des règles au manager Wazuh : le retour arrière, le rechargement et l'envoi répondent 409 avec ce qu'il faut corriger quand l'adresse de l'API du manager a été retirée ou est devenue invalide, ou quand le compte d'écriture a été effacé, au lieu d'une erreur 500 ; l'envoi reste dans son état, sans verrou.
+- `keryx synchroniser` ne démarre plus aucune tâche de fond, relève de la file d'analyses du modèle local comprise : avec `KERYX_LLM_ACTIF=true`, la commande pouvait prendre une analyse puis l'abandonner en se terminant, ce qui bloquait la file jusqu'à l'expiration du délai.
+- `KERYX_SYSLOG_HOST` accepte une adresse IPv6 (auparavant aucun envoi ne partait, sans erreur visible).
+- Une entrée très longue du journal d'audit (ancienne version d'une description de ticket) n'était pas envoyée du tout, ou pouvait être coupée par le récepteur au milieu des détails.
+- Un résolveur de noms lent ne ralentit plus chaque requête lors de l'export syslog : la résolution est gardée en mémoire et un seul fil l'attend.
+
+### Modifié
+
+- Décisions issues de l'audit de la 0.16.0, argumentées dans l'ADR-0041 : détails du journal exportés masqués par défaut (0.17.0), objets communs réservés aux managers de tous les clients (0.17.0), modèle sur une adresse publique refusé par défaut (0.16.1), Row-Level Security après le filtre de l'ORM et la séparation des rôles PostgreSQL, worker en option en tout-en-un et par défaut en mode console (0.18.0).
+- Nouveau réglage `KERYX_SYSLOG_MAX_OCTETS` (1024 par défaut, ramené entre 480 et 65 507), transmis par le kit Docker. Au-delà de cette taille, l'en-tête et le bloc structuré restent intacts et le message devient `{"tronque":true,"octets":N,"details_sha256":"…"}` (RFC 5424 §6.1, RFC 5426 §3.2). Les lignes de plus de 1 024 octets ne portent donc plus leurs détails.
+- `GET /api/v1/admin/system` : la clé `syslog` vaut « non configuré », « configuré, aucun envoi depuis le démarrage », « à jour » ou « en échec » (la valeur « configuré » disparaît) ; nouvel objet `audit_export` (protocole, destination, dernier succès, échecs, dernière erreur) ; nouvelle clé `modele` (serveur du modèle : adresse locale, privée, publique autorisée).
+- Horodatage : le certificat de l'autorité est vérifié avec les autorités du système ou celles de `SSL_CERT_FILE` (dans le kit : `KERYX_CA_BUNDLE`), TLS 1.2 au minimum. Hors kit et sans `SSL_CERT_FILE`, la confiance passe du lot `certifi` au magasin du système.
+- Nouveaux réglages : `KERYX_LLM_AUTORISER_PUBLIC`, `KERYX_TSA_ALLOW_HTTP`, `KERYX_SYSLOG_MAX_OCTETS`.
+
 ## [0.16.0] : 2026-12-22
 
 **À lire avant la mise à jour** : migrations 0038 (nouvelles tables, colonne `source` des commentaires) et 0039 (catalogue des règles, rempli à partir des tickets existants ; réglages des règles ; alertes écartées ; envois des règles à Wazuh), appliquées par l'image au démarrage. La fonction d'analyse est coupée par défaut. Le retour en 0037 est destructeur : il supprime les analyses, les logs ajoutés, les évaluations et les commentaires de l'analyse automatique et de retour ; sauvegarder la base avant. L'archive de restitution change de contenu (voir Sécurité) : un outil qui la relisait doit être adapté. Nouvelle variable facultative `KERYX_DEPOT_PIECE_USER_LIMIT` (30 dépôts de pièce par minute et par compte par défaut).
