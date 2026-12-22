@@ -52,3 +52,25 @@
   du pare-feu (`e2e/scenarios/97-portail-separe.mjs`). Le découpage est terminé.
 - **Conséquences** : une VM, une base et un certificat par client à exploiter ; un délai (quelques secondes) entre
   une réponse du SOC et son affichage sur le portail ; le mode tout-en-un reste disponible et inchangé.
+- **Complément du 21/12/2026 : réouverture d'un ticket clos** (décision 6). Le client pouvait demander la
+  réouverture, mais aucune transition ne sortait d'un état clos : l'équipe ne pouvait que refuser. Règle retenue, la
+  plus simple :
+  1. un ticket clos (clôturé, faux positif, retour d'expérience) se rouvre vers « En évaluation », par la route de
+     changement de statut (`POST /api/v1/tickets/{ref}/status`, statut `en_evaluation`, champ `reason`). Un seul
+     statut d'arrivée : le ticket reprend le cycle normal. La réouverture efface le verdict et la date de
+     qualification : le ticket rouvert doit être requalifié avant de passer en réponse ou d'être reclos en faux positif
+     (sans cela, l'ancien verdict suffisait à le reclore sans réexamen). La gravité, les dommages et la synthèse sont
+     gardés ; l'ancien verdict est noté dans l'événement interne `motif_reouverture` (`ancien_verdict`) et reste
+     lisible dans les événements `qualification` antérieurs. Conséquence : l'échéance de qualification, comptée depuis
+     la création du ticket, s'applique de nouveau tant que le ticket n'est pas requalifié ;
+  2. seuls l'analyste et le manager du client rouvrent. Le client demande, il ne rouvre pas ; la demande peut toujours
+     être refusée avec un motif visible. L'équipe peut aussi rouvrir sans demande (clôture par erreur, récidive) ;
+  3. un motif d'au moins 10 caractères est obligatoire. Il reste interne (événement `motif_reouverture`, qui note si
+     la réouverture répond à une demande du client), comme le motif d'un faux positif ; pour expliquer la réouverture
+     au client, l'équipe publie un commentaire visible ;
+  4. le client voit le changement de statut au registre (`reouverture: true`) et reçoit la notification « Réponse du
+     SOC » dans le portail ; sa demande est soldée ; la date de clôture est effacée jusqu'à la clôture suivante ;
+  5. l'acquittement d'origine (ADR-0032) n'est pas réécrit ; le journal d'audit reçoit `ticket.statut` et
+     `ticket.motif_reouverture`.
+  Reste à faire côté interface : le bouton de réouverture sur la fiche d'un ticket clos (`web/src/labels.js`,
+  `web/src/transitions.jsx`) et un type de notification propre à la réouverture (`INBOX_KINDS_CLIENT`).

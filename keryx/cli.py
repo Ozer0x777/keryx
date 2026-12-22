@@ -124,7 +124,7 @@ def _main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("add-client"); c.add_argument("key"); c.add_argument("name")
     sub.add_parser("purge", help="Supprime les alertes brutes arrivées en fin de rétention (--apply pour exécuter)").add_argument(
         "--apply", action="store_true")
-    ex = sub.add_parser("export-client", help="Restitution : toutes les données d'un client dans une archive ZIP (PDIS IV.5.2.b)")
+    ex = sub.add_parser("export-client", help="Restitution : les données remises à un client, dans une archive ZIP (PDIS IV.5.2.b)")
     ex.add_argument("client"); ex.add_argument("out")
     de = sub.add_parser("destroy-client", help="Fin de prestation : détruit toutes les données d'un client (PDIS IV.5.2.f), "
                                                "après un export ; simulation sans --confirm")
@@ -159,6 +159,24 @@ def _main(argv: list[str] | None = None) -> int:
     sub.add_parser("checkpoint")
     sc = sub.add_parser("set-contacts"); sc.add_argument("client_key"); sc.add_argument("emails", nargs="*")
     sub.add_parser("gen-key")
+    tl = sub.add_parser("travailleur-llm", help="Traite la file d'analyses du modèle de langage local, une à la fois "
+                                                "(ADR-0039 ; KERYX_LLM_ACTIF=true)")
+    tl.add_argument("--une-fois", action="store_true", help="vide la file puis s'arrête")
+    al = sub.add_parser("analyser-llm", help="Met en file l'analyse des plus anciens tickets ouverts sans analyse "
+                                            "(ADR-0039 ; KERYX_LLM_ACTIF=true)")
+    al.add_argument("--nombre", type=int, default=10, help="nombre de tickets (10 par défaut)")
+    al.add_argument("--client", help="clé du client")
+    al.add_argument("--ref", help="un ticket précis, par sa référence")
+    al.add_argument("--refaire", action="store_true", help="y compris les tickets déjà analysés (nouvelle version)")
+    al.add_argument("--criticite", action="append", choices=("Critique", "Élevée", "Moyenne", "Faible"),
+                    help="seulement cette criticité initiale (à répéter pour plusieurs)")
+    fl = sub.add_parser("file-llm", help="File d'analyses du modèle local : état, suspendre, reprendre ou annuler les analyses "
+                                        "en attente (ADR-0039)")
+    g = fl.add_mutually_exclusive_group()
+    g.add_argument("--suspendre", action="store_true", help="met de côté les analyses en attente (réversible)")
+    g.add_argument("--reprendre", action="store_true", help="remet en attente les analyses suspendues")
+    g.add_argument("--annuler", action="store_true", help="abandonne les analyses en attente ou suspendues")
+    fl.add_argument("--origine", help="seulement les analyses demandées par cet acteur ou ce préfixe (ex. cli:)")
     # Portail séparé par client (ADR-0027, ADR-0037)
     pk = sub.add_parser("pki", help="Autorité interne de synchronisation console et portails (TLS mutuel)")
     pk.add_argument("action", choices=("init", "console", "portail"))
@@ -220,6 +238,40 @@ def _main(argv: list[str] | None = None) -> int:
     db = _session(settings)
     _OPEN.append(db)
     actor = f"cli:{os.environ.get('USER', 'admin')}"
+
+    if args.cmd == "analyser-llm":
+        if not settings.llm_actif:
+            print("Analyse par modèle local désactivée : KERYX_LLM_ACTIF=true pour l'activer.", file=sys.stderr)
+            return 2
+        from . import analyse_llm
+        mis = analyse_llm.mettre_en_file_les_premiers(db, args.nombre, actor, args.client, args.ref, args.refaire,
+                                                  args.criticite)
+        db.commit()
+        for t, a in mis:
+            print(f"{t.ref} : analyse n°{a.version} en file")
+        print(f"{len(mis)} ticket(s) mis en file.")
+        return 0
+
+    if args.cmd == "file-llm":
+        from . import analyse_llm
+        for flag, fonction, verbe in ((args.suspendre, analyse_llm.suspendre, "suspendue(s)"),
+                                      (args.reprendre, analyse_llm.reprendre, "remise(s) en attente"),
+                                      (args.annuler, analyse_llm.annuler, "annulée(s)")):
+            if flag:
+                n = fonction(db, args.origine)
+                db.commit()
+                print(f"{n} analyse(s) {verbe}.")
+        etat = analyse_llm.compter(db)
+        print("File : " + (", ".join(f"{k} {v}" for k, v in sorted(etat.items())) or "vide"))
+        return 0
+
+    if args.cmd == "travailleur-llm":
+        if not settings.llm_actif:
+            print("Analyse par modèle local désactivée : KERYX_LLM_ACTIF=true pour l'activer.", file=sys.stderr)
+            return 2
+        from . import analyse_llm
+        analyse_llm.boucle(make_session_factory(db.get_bind()), settings, une_fois=args.une_fois)
+        return 0
 
     if args.cmd == "declarer-portail":
         import base64
@@ -301,7 +353,8 @@ def _main(argv: list[str] | None = None) -> int:
         from .api import create_app
         from .models import Portail
         app = create_app(__import__("dataclasses").replace(settings, sync_interval_s=0, wazuh_agents_poll_s=0,
-                                                          astreinte_tick_s=0, notify_retry_interval_s=0))
+                                                          astreinte_tick_s=0, notify_retry_interval_s=0,
+                                                          reglages_seuil_s=0))
         code = 0
         for p in db.scalars(select(Portail).where(Portail.actif.is_(True))).all():
             r = synchro.synchroniser(app, app.state.SessionLocal, app.state.settings, app.state.box, p.id,

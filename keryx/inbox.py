@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
-from .models import InboxItem, Ticket, User
+from .models import InboxItem, Ticket, User, UserTenant
 
 
 def push(db: DbSession, user: User, kind: str, ticket_ref: str, actor: str | None = None,
@@ -29,6 +29,9 @@ def push(db: DbSession, user: User, kind: str, ticket_ref: str, actor: str | Non
 
 def prevenir_clients(db: DbSession, t: Ticket, kind: str, actor: str | None = None) -> None:
     """Prévient les comptes Client actifs du client du ticket (cloche), selon leurs préférences."""
-    for u in db.scalars(select(User).where(User.role == "client", User.active.is_(True))).all():
-        if t.tenant_id in [x.id for x in u.tenants]:
-            push(db, u, kind, t.ref, actor=actor)
+    # Filtre en base, par la table d'association : seuls les comptes rattachés au client du ticket sont chargés.
+    comptes = (select(User).join(UserTenant, UserTenant.user_id == User.id)
+               .where(UserTenant.tenant_id == t.tenant_id, User.role == "client", User.active.is_(True))
+               .order_by(User.id))
+    for u in db.scalars(comptes).all():
+        push(db, u, kind, t.ref, actor=actor)

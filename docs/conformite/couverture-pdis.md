@@ -26,7 +26,7 @@ Statuts :
 |---|---|---|---|
 | IV.1.g | Consentement du client avant toute communication d'informations | Couvert | Recherche VirusTotal refusée tant que le manager n'a pas enregistré l'accord du client (« Politique des clients »), `test_virustotal.py` |
 | IV.2.1.b, c | Catégories d'incidents redoutés ; recommandé : ETSI GS ISI | Partiel | Classification ETSI GS ISI sur le ticket (`routes_isi.py`) ; la liste des incidents redoutés est un document du prestataire |
-| IV.2.1.g à p | Règles de détection : marquage, liste versionnée, bulletin mensuel, registre des ajouts | Wazuh | Les règles vivent dans Wazuh ; Keryx ne tient ni liste versionnée ni bulletin d'état des règles |
+| IV.2.1.g à p | Règles de détection : marquage, liste versionnée, bulletin mensuel, registre des ajouts | Partiel | Catalogue des règles par client tenu par l'ingestion, avec indicateurs par règle (`routes_regles.py`, ADR-0040, `test_regles.py`) ; le marquage (h), les dates d'introduction et de retrait (i) et le bulletin d'état (j) viennent avec les lots suivants de l'ADR-0040 ; l'écriture des règles reste dans Wazuh |
 | IV.2.1.q, r | Qualification (véracité, gravité) selon une échelle établie avec le client | Couvert | Verdict, dommages et importance, grille de gravité par client (`severity.py`), gravité proposée (ADR-0028) |
 | IV.2.1.s | Recommandé : échelle de gravité de l'annexe C d'ISO/IEC 27035 | Partiel | Échelle à quatre niveaux propre à Keryx, réglable par client ; non alignée mot pour mot sur l'annexe C |
 | IV.2.1.t, u | Recherche en sources ouvertes : méthode, marquage, prudence | Partiel | Recherches VirusTotal tracées au journal d'audit ; le marquage des règles n'est pas consulté ; la requête part du serveur (voir IV.3.10.a) |
@@ -67,7 +67,7 @@ Statuts :
 | IV.4.3 | Comités opérationnels et stratégiques | Organisation | Rapports périodiques et pilotage de Keryx comme supports |
 | IV.5.1.b | Capitalisation sur les incidents | Partiel | Retour d'expérience obligatoire pour les incidents graves, synthèse (mode opératoire, périmètre) ; le processus est un document du prestataire |
 | IV.5.1.e, f, g | Indicateurs opérationnels et stratégiques minimaux | Couvert | Ceux des tickets, des notifications et du portail, disponibilité des portails séparés comprise (pilotage) ; ceux des évènements et des collecteurs relèvent de Wazuh ; voir le détail ci-dessous |
-| IV.5.2.b | Restituer au client ses données sur demande | Couvert | Export complet d'un client en ZIP avec manifeste d'empreintes, sans secret (manager, `keryx export-client`) ; `test_restitution.py` |
+| IV.5.2.b | Restituer au client ses données sur demande | Couvert | Export d'un client en ZIP avec manifeste d'empreintes (manager, `keryx export-client`) : ce que le client voit dans l'API et sur son portail (projection client), ses alertes brutes et son journal d'audit filtré ; ni secret, ni écrit de travail de l'équipe (ADR-0039, décision 11) ; `test_restitution.py`, `test_revue5_restitution.py` |
 | IV.5.2.f | Détruire les informations du client à la fin | Couvert | `keryx destroy-client` : simulation par défaut, export préalable exigé, fichiers et données supprimés, comptes Client désactivés, journal d'audit |
 | IV.5.3.6 | Conservation : 6 mois pour les évènements ; toute la durée de la prestation pour les incidents, leur contexte et les notifications | Couvert | Contexte conservé toute la prestation par défaut ; la purge ne s'applique qu'aux clients pour lesquels l'Admin la choisit ; `test_ops.py` |
 

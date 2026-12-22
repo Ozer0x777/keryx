@@ -24,8 +24,8 @@ from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .ids import as_utc, rfc3339, utcnow
 from .mitre import valid_technique
-from .models import (ROLES, ApiKey, MitreMapping, Notification, Session, Tenant, Ticket, User, WazuhAgent,
-                     WebAuthnCredential)
+from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, MitreMapping, Notification, Session, Tenant, Ticket,
+                     User, WazuhAgent, WebAuthnCredential)
 
 SILENT_KEY_HOURS = 24
 
@@ -79,11 +79,16 @@ class ClientPatchIn(BaseModel):
     wazuh_api_user: str | None = Field(default=None, max_length=128)
     wazuh_api_password: str | None = Field(default=None, max_length=256)
     wazuh_api_group: str | None = Field(default=None, max_length=128)
+    # Envoi des règles par Keryx (ADR-0040, lot 8) : compte d'écriture distinct, accord écrit du client obligatoire.
+    wazuh_regles_user: str | None = Field(default=None, max_length=128)
+    wazuh_regles_password: str | None = Field(default=None, max_length=256)
+    wazuh_regles_accord: str | None = Field(default=None, max_length=300)
 
 
 WAZUH_FIELDS = ("wazuh_dashboard_url", "wazuh_indexer_url", "wazuh_index_pattern", "wazuh_indexer_source", "wazuh_indexer_user",
                 "wazuh_indexer_password", "wazuh_tls_verify", "wazuh_ca_pem",
-                "wazuh_api_url", "wazuh_api_user", "wazuh_api_password", "wazuh_api_group")
+                "wazuh_api_url", "wazuh_api_user", "wazuh_api_password", "wazuh_api_group",
+                "wazuh_regles_user", "wazuh_regles_password", "wazuh_regles_accord")
 
 
 class ApiKeyCreateIn(BaseModel):
@@ -153,7 +158,22 @@ def register(app, ctx) -> None:
         return {"username": u.username, "display_name": u.display_name, "role": u.role, "email": u.email,
                 "active": u.active, "enrolled": u.enrolled, "sso": bool(u.oidc_sub), "clients": [t.key for t in u.tenants],
                 "last_login_at": rfc3339(u.last_login_at), "recovery_codes_left": len(u.recovery_codes or []),
-                "locked": bool(u.locked_until and as_utc(u.locked_until) > utcnow())}
+                "locked": bool(u.locked_until and as_utc(u.locked_until) > utcnow()),
+                "compte_de_service": compte_de_service(u)}
+
+    def compte_de_service(u: User) -> bool:
+        return u.role == ROLE_SERVICE_LLM or u.username.lower() == NOM_SERVICE_LLM
+
+    def refuser_compte_de_service(db: DbSession, acteur: User, u: User, operation: str) -> None:
+        """Le compte auteur des analyses automatiques (ADR-0039) n'a ni mot de passe, ni second facteur, ni session, et
+        n'écrit que des commentaires internes. Lui donner un rôle, un secret ou un client ferait signer de son nom des
+        écrits d'une personne : aucune route d'administration ne le modifie. Le refus est tracé."""
+        if compte_de_service(u):
+            audit.record(db, acteur.username, "user.compte_de_service_refuse", "user", u.id, None, {"operation": operation})
+            commit(db)
+            raise HTTPException(409, "Compte de service de l'analyse automatique : il ne peut être ni modifié, ni "
+                                     "désactivé, ni doté d'un mot de passe ou d'un second facteur. Pour arrêter "
+                                     "l'analyse automatique, régler KERYX_LLM_ACTIF=false.")
 
     def drop_webauthn(db: DbSession, u: User) -> None:
         db.execute(delete(WebAuthnCredential).where(WebAuthnCredential.user_id == u.id))
@@ -225,6 +245,8 @@ def register(app, ctx) -> None:
         require_role(user, "admin")
         tenants = tenants_by_keys(db, body.clients)
         check_role_clients(body.role, tenants)
+        if body.username.lower() == NOM_SERVICE_LLM:
+            raise HTTPException(409, "Cet identifiant est réservé au compte de service de l'analyse automatique.")
         if db.scalars(select(User).where(User.username == body.username)).first():
             raise HTTPException(409, "Cet identifiant existe déjà.")
         u = User(username=body.username, display_name=body.display_name, role=body.role, email=body.email,
@@ -243,6 +265,7 @@ def register(app, ctx) -> None:
                     db: DbSession = Depends(get_db)):
         require_role(user, "admin")
         u = get_user(db, username)
+        refuser_compte_de_service(db, user, u, "modification")
         sent = body.model_fields_set
         # Le courriel d'un compte n'est jamais modifiable : c'est la clé de liaison de son identité SSO (la liaison se
         # fait sur le courriel vérifié). Le changer, l'ajouter ou l'effacer permettrait de rattacher le compte à une
@@ -286,6 +309,7 @@ def register(app, ctx) -> None:
         """Réinitialisation de la 2FA, réservée à l'Admin et tracée [plan : exigences fonctionnelles]."""
         require_role(user, "admin")
         u = get_user(db, username)
+        refuser_compte_de_service(db, user, u, "reinitialisation_2fa")
         require_enrollment(u)
         drop_webauthn(db, u)  # une réinitialisation de la 2FA retire aussi les clés de sécurité
         u.failed_attempts, u.locked_until = 0, None
@@ -300,6 +324,7 @@ def register(app, ctx) -> None:
                              db: DbSession = Depends(get_db)):
         require_role(user, "admin")
         u = get_user(db, username)
+        refuser_compte_de_service(db, user, u, "reinitialisation_mot_de_passe")
         u.password_hash = security.hash_password(body.password)
         u.failed_attempts, u.locked_until = 0, None
         drop_sessions(db, u)
@@ -325,6 +350,9 @@ def register(app, ctx) -> None:
                 # Parc d'agents : adresse, groupe et état du dernier relevé ; du compte, seul un indicateur.
                 "wazuh_api_url": t.wazuh_api_url, "wazuh_api_group": t.wazuh_api_group,
                 "wazuh_api_credentials_set": bool(t.wazuh_api_user and t.wazuh_api_password),
+                # Envoi des règles (ADR-0040, lot 8) : du compte d'écriture, seul un indicateur ; l'accord est une référence.
+                "wazuh_regles_credentials_set": bool(t.wazuh_regles_user and t.wazuh_regles_password),
+                "wazuh_regles_accord": t.wazuh_regles_accord,
                 "wazuh_agents_polled_at": rfc3339(t.wazuh_agents_polled_at), "wazuh_agents_error": t.wazuh_agents_error,
                 "tickets": tickets, "created_at": rfc3339(t.created_at)}
 
@@ -376,6 +404,36 @@ def register(app, ctx) -> None:
             t.wazuh_agents_error = None
         return credentials
 
+    def apply_wazuh_regles(t: Tenant, body: ClientPatchIn, sent: set, trust_before: tuple, url_avant: str | None) -> str:
+        """Compte d'écriture des règles (ADR-0040, lot 8). Mêmes règles que le compte de lecture : une adresse d'API ou une
+        confiance TLS changée l'emporte ; il exige l'adresse de l'API et la référence de l'accord écrit du client, dont
+        le retrait l'emporte aussi."""
+        state = "inchanges"
+        nouveaux = "wazuh_regles_user" in sent and bool(body.wazuh_regles_user) and "wazuh_regles_password" in sent \
+            and bool(body.wazuh_regles_password)
+        confiance = (t.wazuh_tls_verify, t.wazuh_ca_pem) != trust_before and (t.wazuh_tls_verify is False or t.wazuh_ca_pem != trust_before[1])
+        if (t.wazuh_regles_user or t.wazuh_regles_password) and not nouveaux and (confiance or t.wazuh_api_url != url_avant):
+            t.wazuh_regles_user = t.wazuh_regles_password = None
+            state = "effaces"
+        if "wazuh_regles_accord" in sent:
+            t.wazuh_regles_accord = wz.clean_text(body.wazuh_regles_accord, 300) or None
+        for name, validate in (("wazuh_regles_user", wz.validate_username), ("wazuh_regles_password", wz.validate_password)):
+            if name in sent:
+                value = getattr(body, name)
+                setattr(t, name, box.encrypt(validate(value), f"{name}:{t.id}") if value else None)
+                state = "definis" if value else "effaces"
+        if not t.wazuh_regles_accord and (t.wazuh_regles_user or t.wazuh_regles_password):
+            if "wazuh_regles_accord" in sent and not nouveaux:
+                t.wazuh_regles_user = t.wazuh_regles_password = None      # accord retiré : le compte n'est plus utilisable
+                state = "effaces"
+            else:
+                raise wz.ConfigError("Indiquer la référence de l'accord écrit du client avant le compte d'écriture des règles.")
+        if bool(t.wazuh_regles_user) != bool(t.wazuh_regles_password):
+            raise wz.ConfigError("Indiquer ensemble l'identifiant et le mot de passe du compte d'écriture des règles.")
+        if t.wazuh_regles_user and not t.wazuh_api_url:
+            raise wz.ConfigError("Indiquer l'adresse de l'API Wazuh avant le compte d'écriture des règles.")
+        return state
+
     def apply_wazuh(db: DbSession, t: Tenant, body: ClientPatchIn, sent: set) -> dict:
         """Applique les réglages du contexte Wazuh (ADR-0021) et renvoie ce qui en est tracé dans l'audit : des noms
         d'hôte et des indicateurs, jamais un identifiant ni un mot de passe. Lève ConfigError (422) sans rien enregistrer."""
@@ -399,7 +457,9 @@ def register(app, ctx) -> None:
                 and (t.wazuh_indexer_user or t.wazuh_indexer_password) and not (new_user and new_password):
             t.wazuh_indexer_user = t.wazuh_indexer_password = None
             credentials = "effaces"
+        url_api_avant = t.wazuh_api_url
         api_credentials = apply_wazuh_api(db, t, body, sent, trust_before)
+        regles_credentials = apply_wazuh_regles(t, body, sent, trust_before, url_api_avant)
         if "wazuh_indexer_url" in sent:
             previous = t.wazuh_indexer_url
             if (body.wazuh_indexer_url or "").strip():
@@ -434,6 +494,7 @@ def register(app, ctx) -> None:
         dashboard = urlsplit(t.wazuh_dashboard_url).hostname if t.wazuh_dashboard_url else None
         return {"tableau_de_bord": dashboard, "api": wz.parse_indexer_url(t.wazuh_api_url, True).label if t.wazuh_api_url else None,
                 "groupe_api": t.wazuh_api_group, "identifiants_api": api_credentials,
+                "identifiants_regles": regles_credentials, "accord_regles": t.wazuh_regles_accord,
                 "indexeur": wz.parse_indexer_url(t.wazuh_indexer_url, True).label if t.wazuh_indexer_url else None,
                 "motif_index": t.wazuh_index_pattern, "source_indexeur": t.wazuh_indexer_source,
                 "verification_tls": t.wazuh_tls_verify,

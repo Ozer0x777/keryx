@@ -1,19 +1,15 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../App.jsx'
-import { t, t as tr } from '../i18n.js'
+import { t } from '../i18n.js'
 import { ROLES } from '../labels.js'
 import NotificationBell from './NotificationBell.jsx'
 import ChaineBanner from './ChaineBanner.jsx'
 import Logo from './Logo.jsx'
 
-function Shield() {
-  return <Logo size={30} />
-}
-
 // Titre de page propre à chaque écran (RGAA 8.5) : « Écran — Keryx ».
 const TITLES = [
-  [/^\/tickets\/[^/]+\/rapport-analyse/, "Rapport d'analyse"], [/^\/tickets\/[^/]+\/point-situation/, 'Point de situation'], [/^\/tickets\/[^/]+\/rapport/, "Rapport d'incident"], [/^\/tickets\/[^/]+/, 'Ticket'], [/^\/tickets/, 'Tickets'], [/^\/kanban/, 'Kanban'],
+  [/^\/tickets\/[^/]+\/rapport-analyse/, "Rapport d'analyse"], [/^\/tickets\/[^/]+\/point-situation/, 'Point de situation'], [/^\/tickets\/[^/]+\/rapport/, "Rapport d'incident"], [/^\/tickets\/[^/]+/, 'Ticket'], [/^\/tickets/, 'Tickets'], [/^\/kanban/, 'Kanban'], [/^\/regles\/reglages\/nouveau/, 'Proposer un réglage'], [/^\/regles\/reglages\/[^/]+/, 'Réglage'], [/^\/regles\/reglages/, 'Réglages des règles'], [/^\/regles\/fichier/, 'Fichier de règles Wazuh'], [/^\/regles\/bulletin/, 'Bulletin d’état des règles'], [/^\/regles/, 'Règles de détection'],
   [/^\/accueil/, 'Accueil'], [/^\/pilotage/, 'Pilotage'], [/^\/rapports/, 'Rapports'], [/^\/politique/, 'Politique des clients'], [/^\/mitre/, 'Table MITRE'], [/^\/audit/, "Journal d'audit"], [/^\/profil/, 'Mon profil'],
   [/^\/admin\/comptes/, 'Comptes'], [/^\/admin\/clients/, 'Clients'], [/^\/admin\/cles/, "Clés d'API"], [/^\/admin\/astreinte/, "Canaux d'astreinte"], [/^\/admin\/mitre/, 'MITRE'],
   [/^\/admin\/revue/, 'Revue des comptes'], [/^\/admin\/audit/, "Journal d'audit"], [/^\/admin\/systeme/, 'État du système'], [/^\/admin/, 'Administration'],
@@ -34,12 +30,13 @@ export default function Layout() {
     ? [['/admin', t('Administration')]]
     : me.role === 'client'
       ? [['/accueil', t('Accueil')], ['/tickets', t('Mes incidents')], ['/parc', t('Mon parc')], ['/rapports', t('Rapports')]]
-      : [['/tickets', t('Tickets')], ['/kanban', t('Kanban')], ['/parc', t('Parc Wazuh')], ['/pilotage', t('Pilotage')], ['/rapports', t('Rapports')], ...(me.role === 'manager' ? [['/politique', t('Politique des clients')], ['/mitre', t('Table MITRE')], ['/audit', t("Journal d'audit")]] : [])]
+      // Le manager pilote : le Pilotage est en tête de son menu ; l'analyste garde sa file de tickets en premier.
+      : [...(me.role === 'manager' ? [['/pilotage', t('Pilotage')]] : []), ['/tickets', t('Tickets')], ['/kanban', t('Kanban')], ['/parc', t('Parc Wazuh')], ['/regles', t('Règles')], ...(me.role === 'manager' ? [] : [['/pilotage', t('Pilotage')]]), ['/rapports', t('Rapports')], ...(me.role === 'manager' ? [['/politique', t('Politique des clients')], ['/mitre', t('Table MITRE')], ['/audit', t("Journal d'audit")]] : [])]
   return (
     <div className="shell">
       <a className="skip" href="#contenu">{t('Aller au contenu')}</a>
       <nav className={`sidebar${menuOpen ? ' menu-open' : ''}`} aria-label={t('Navigation principale')}>
-        <div className="brand"><Shield /><span>{tr("Keryx")}</span></div>
+        <div className="brand"><Logo height={28} /></div>
         {me.role !== 'admin' && <NotificationBell />}
         <button type="button" className="menu-toggle" aria-expanded={menuOpen} aria-controls="nav-body" onClick={() => setMenuOpen(!menuOpen)}>
           {menuOpen ? t('Fermer') : t('Menu')}

@@ -44,7 +44,7 @@ outils d'analyse, organisation).
 | VI.6.c, e | [ELEVE, CRISE] Retour d'expérience et ses rubriques | Partiel | Retour d'expérience obligatoire pour les incidents graves, en texte libre |
 | VI.7 | Rapport : qualification, cadre, synthèse managériale, résultats, annexes | Couvert | Rapport d'analyse imprimable en cinq parties (VI.7.1 à VI.7.5) : cadre saisi dans « Cadre du rapport d'analyse », reste repris du ticket ; champ non renseigné signalé |
 | VI.7.5.b, c, d | [ELEVE] Annexes : registres des informations collectées et des actions, plan et registre de crise | Couvert | Annexes du rapport d'analyse : registre des informations et supports collectés, registre des actions, plan d'action et registre de crise, critères de sortie, retour d'expérience ; note de cadrage : pièce du ticket |
-| VI.8.b, c | Restitution, effacement ou destruction ; conservation hors ligne | Couvert | Export complet puis `keryx destroy-client` |
+| VI.8.b, c | Restitution, effacement ou destruction ; conservation hors ligne | Couvert | Export de ce que le client voit (`keryx export-client`, ADR-0039 décision 11) puis `keryx destroy-client` |
 | VI.8.d | [ELEVE] Recommandé : procès-verbal de destruction | Couvert | `keryx destroy-client --pv` : tickets, pièces (empreintes) et mesures d'endiguement identifiés, date et mode de destruction ; fichier créé avant la destruction, qui n'a pas lieu s'il ne peut l'être |
 
 ## Hors du logiciel

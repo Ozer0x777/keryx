@@ -115,6 +115,7 @@ La fiche rappelle aussi ses risques résiduels : le démon Docker tourne sous ro
 | 21 | Sonde de disponibilité, hors de l'hôte | `caddy`, chemin `/healthz` | 443/tcp | HTTPS, une requête par minute | `entree` | recommandé : mesure de la disponibilité (PDIS IV.5.1.e) |
 | 22 | Administrateur | démon Docker de l'hôte | SSH de l'hôte | hors kit | : | administration |
 | 23 | `keycloak` | `keryx` | 8000/tcp | HTTP, jeton de déconnexion signé (canal arrière) | `keycloak-keryx` | profil `sso` |
+| 24 | `keryx` | serveur du modèle de langage local | 18085/tcp ou celui réglé | HTTP, sur la machine de l'équipe, rien ne sort vers un tiers (ADR-0039) | `keryx-sortie` | sortie ouverte, `KERYX_LLM_ACTIF=true` |
 
 Quatre flux internes sont en clair (4, 10, 13, 23) : chacun reste sur un réseau `internal` à deux conteneurs, sur la même machine. Le flux 23 ne porte qu'un jeton de déconnexion signé par Keycloak, que Keryx vérifie. Pour le flux 13, Keryx chiffre chaque pièce avant l'envoi et signe chaque requête : ni le contenu ni le secret ne circulent (ADR-0019). Si ces services sont répartis sur plusieurs machines, ces flux doivent passer en TLS (PDIS IV.3.8.e).
 

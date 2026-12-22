@@ -112,6 +112,7 @@ textarea { resize: vertical; }
 /* Ordinateur : le bloc de navigation se fond dans la barre latérale ; le bouton « Menu » n'existe que sur téléphone. */
 .menu-toggle { display: none; }
 .nav-body { display: contents; }
+.brand .logo { width: auto; display: block; }
 .sidebar .brand { order: 0; } .sidebar .nav-section { order: 1; } .sidebar .nav-link { order: 2; } .sidebar .bell { order: 3; }
 .sidebar .nav-profile { order: 4; } .sidebar-user { order: 5; } .nav-logout { order: 6; }
 .nav-logout { background: none; border-color: #2E3A4C; color: #C9D1DC; min-height: 32px; padding: 4px 10px; font-size: 12px; margin-top: 12px; }
@@ -165,7 +166,7 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--surface);
 .chip { display: inline-block; padding: 1px 7px; border-radius: 4px; background: var(--accent-bg); color: var(--accent-dark); font-size: 12px; text-decoration: none; }
 
 /* Kanban */
-.kanban { display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 12px; overflow-x: auto; align-items: start; }
+.kanban { position: relative; display: grid; grid-template-columns: repeat(var(--kanban-cols, 5), minmax(220px, 1fr)); gap: 12px; overflow-x: auto; align-items: start; }
 .column { background: var(--surface-sunken); border-radius: var(--radius); padding: 10px; min-height: 200px; }
 .column.droppable { outline: 2px dashed var(--accent); }
 .column-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 8px; }
@@ -173,7 +174,7 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--surface);
 .kcard { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 10px; margin-bottom: 8px; cursor: grab; }
 .kcard-title { font-weight: 600; margin: 4px 0 8px; display: block; color: var(--text); text-decoration: none; }
 .kcard .move { margin-top: 8px; width: 100%; min-height: 36px; font-size: 13px; }
-.kcard-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.kcard-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; font-size: 12px; color: var(--muted); }
 .kcard-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
 .kcard-meta span:last-child { text-align: right; }
 .kcard-tags { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; }
@@ -229,6 +230,26 @@ label.check input { flex: none; }
 .parc-detail h2 { margin: 2px 0; font-size: 18px; }
 .parc-detail h3 { margin: 0 0 6px; }
 .parc-detail p { margin: 0; }
+/* Catalogue des règles (ADR-0040) : liste et détail côte à côte, l'un sous l'autre sur écran étroit. */
+.regles-layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.regles-layout > div:first-child { flex: 3 1 640px; min-width: 0; }
+.regle-detail { flex: 1 1 320px; max-width: 440px; min-width: 0; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.regle-detail h2 { margin: 2px 0; font-size: 18px; }
+.regle-detail h3 { margin: 0 0 6px; }
+.regle-detail p { margin: 0; }
+.regle-detail ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+table.grid tr.selected td { background: var(--surface-3); }
+.grid td .pill + .pill { margin-left: 4px; }
+/* Réglages des règles (ADR-0040) : formulaire sur deux colonnes, fiche en trois blocs. */
+.reglage-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 16px; }
+.reglage-form label { display: flex; flex-direction: column; gap: 4px; }
+.reglage-form label.check { flex-direction: row; align-items: center; min-height: 44px; }
+.reglage-form .wide { grid-column: 1 / -1; }
+.reglage-form fieldset { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; display: grid; gap: 8px; }
+.reglage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; margin-top: 12px; }
+.pre-wrap { white-space: pre-wrap; }
+.etat-reglage { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 3px 10px; }
+.etat-reglage .dot { width: 8px; height: 8px; border-radius: 50%; }
 .pill .dot { width: 7px; height: 7px; margin-right: 6px; background: currentColor; vertical-align: 1px; }
 .grid tr.selected td { background: var(--accent-bg); }
 .danger-text { color: var(--danger); }
@@ -265,6 +286,7 @@ label.check input { flex: none; }
 .section-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .alert-extra { margin-top: 14px; border-top: 1px solid var(--border); }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .gravity { padding: 8px 0 12px; }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
 .kv dt { color: var(--muted); font-size: 12px; font-weight: 600; }
@@ -276,7 +298,16 @@ label.check input { flex: none; }
 .timeline li > span { overflow-wrap: anywhere; min-width: 0; }
 .comment { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 10px; }
 .comment.internal { background: var(--warn-soft); border-color: var(--warn-border); }
+.comment.llm { background: var(--accent-bg); border-color: var(--accent); }
+.analyses-llm { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
+.analyses-llm li { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; }
 .comment-head { font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+/* Destination du commentaire en cours, dite avant l'envoi ; brouillon resté sur un ticket clos. */
+.comment-dest { margin: 6px 0 0; padding: 6px 10px; border-radius: var(--radius); border: 1px solid var(--border); font-size: 13px; }
+.comment-dest.interne { background: var(--warn-soft); border-color: var(--warn-border); }
+.comment-dest.client { background: var(--danger-bg-soft); border-color: var(--danger-border); }
+.draft-kept { border: 1px dashed var(--border-strong); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 10px; }
+.reload-error .small-btn, .error .small-btn { margin-left: 8px; }
 
 /* Éditeur et contenu riche */
 .editor { border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); margin-bottom: 10px; }
@@ -446,10 +477,10 @@ form.row { align-items: flex-end; }
 .filters input[type=search] { min-width: 260px; width: 100%; }
 select.narrow-select { max-width: 260px; }
 /* Kanban : titre aligné à gauche entre le point et le compteur ; cinq colonnes visibles sans rognage */
-.kanban { grid-template-columns: repeat(5, minmax(190px, 1fr)); max-width: 100%; }
+.kanban { grid-template-columns: repeat(var(--kanban-cols, 5), minmax(170px, 1fr)); max-width: 100%; }
 /* Téléphone : une colonne à la fois, qu'on fait glisser dans le tableau (la page, elle, ne défile pas de côté). */
 @media (max-width: 800px) {
-  .kanban { grid-template-columns: repeat(5, 85%); scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+  .kanban { grid-template-columns: repeat(var(--kanban-cols, 5), 85%); scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
   .kanban .column { scroll-snap-align: start; }
 }
 .column-head { justify-content: flex-start; gap: 8px; }
@@ -481,6 +512,7 @@ select.narrow-select { max-width: 260px; }
   /* Barre compacte : logo, cloche, bouton « Menu » ; la navigation se déplie sous la barre. */
   .sidebar { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; }
   .sidebar .brand { padding: 0; margin-right: auto; font-size: 16px; }
+  .sidebar .brand .logo { height: 22px; }
   .sidebar .bell { order: 1; }
   .sidebar .bell-btn { width: auto; min-height: 44px; padding: 8px 10px; }
   .menu-toggle { display: inline-flex; order: 2; min-height: 44px; padding: 8px 14px; background: none; border: 1px solid #2E3A4C; color: #E8ECF2; border-radius: 8px; font-weight: 600; }
@@ -811,3 +843,16 @@ tr.current td { background: var(--accent-bg); }
   padding: 10px 0; background: var(--surface); border-top: 1px solid transparent; }
 .save-bar.dirty { border-top-color: var(--border); box-shadow: 0 -6px 12px -10px rgba(0,0,0,.25); }
 .save-bar.dirty > .small { color: var(--warn-text); }
+
+/* Règle et fichier Wazuh générés (ADR-0040, lot 5) : XML lisible, sans élargir la page sur téléphone. */
+.code-bloc { margin: 8px 0 0; background: #0F141B; color: #E6EAF0; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+  padding: 10px 12px; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow-y: auto; }
+.avertissements { margin: 6px 0 0; padding-left: 18px; }
+.avertissements li { margin: 2px 0; }
+.kv + .row { margin-top: 14px; }
+.steps { margin: 6px 0; padding-left: 20px; }
+.steps li { margin: 3px 0; }
+.ecartees li, .envois li { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.ecartees li:last-child, .envois li:last-child { border-bottom: 0; }
+.envois .row { margin-top: 6px; }
+.ecartee-extrait { margin: 4px 0; overflow-wrap: anywhere; }

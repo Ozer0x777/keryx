@@ -1,0 +1,89 @@
+# Analyse des tickets par un modèle de langage local
+
+Décision : ADR-0039. Fonction facultative, coupée par défaut (`KERYX_LLM_ACTIF=false`). Réglages : `docs/configuration.md`.
+
+## Ce que fait la fonction
+
+1. Un ticket qui arrive est mis en file (une ligne dans `analyses_llm`). Une nouvelle occurrence d'un ticket existant
+   n'en crée pas.
+2. Un seul travailleur traite la file, une analyse à la fois, par priorité (relance d'un analyste, puis criticité, puis ticket récent). Il envoie au modèle le ticket, ses
+   alertes brutes, les commentaires de l'équipe (analystes et managers ; jamais ceux du client) et les logs ajoutés,
+   dans la limite du contexte.
+3. Le modèle répond en français : faits relevés (chacun avec le champ de l'alerte qui le porte), points à trancher,
+   niveau de confiance, éléments manquants, et au besoin une demande de logs. Keryx contrôle ce qu'il a écrit (champs et
+   valeurs retrouvés dans l'alerte, liens et identifiants, confiance plafonnée) et le signale dans le commentaire. Keryx en fait un commentaire **interne**, étiqueté « ANALYSE AUTOMATIQUE », écrit par le compte de service
+   `service-llm`.
+4. L'analyste donne son avis sur chaque version d'analyse : « Utile » ou « À corriger ». « À corriger » demande un
+   commentaire, publié en commentaire interne visible de toute l'équipe SOC du client, jamais du client. Un avis par
+   analyste et par version : un nouvel avis remplace le précédent, commentaire compris.
+5. Si le modèle demande des logs, le ticket garde l'analyse en « logs demandés ». L'analyste colle les logs
+   (« Ajouter des logs ») puis clique sur « Relancer l'analyse » : une nouvelle version est mise en file.
+
+Le modèle ne qualifie rien, ne change ni la gravité ni le statut, n'acquitte pas le ticket et n'écrit jamais au client.
+Le compte `service-llm` n'a pas de mot de passe utilisable et son rôle n'est admis dans aucun mode de connexion.
+
+## Mise en route
+
+Keryx n'impose aucun modèle. Le serveur doit parler l'API OpenAI (`/v1/chat/completions`) avec les sorties JSON
+contraintes (`response_format` de type `json_schema`), par exemple `llama-server`. **Le choix du modèle, ses réglages et
+la validation de la qualité sont à la charge de l'exploitant** : voir « Valider un modèle » plus bas. Puis :
+
+```
+export KERYX_LLM_ACTIF=true
+export KERYX_LLM_URL=http://127.0.0.1:18085
+export KERYX_LLM_MODELE=modele-local
+# facultatif : export KERYX_LLM_CLE_API=...   (serveur protégé par une clé d'API)
+```
+
+### Exemple expérimental (équipe de développement)
+
+À titre d'exemple seulement, sans garantie sur un autre matériel ou un autre modèle : Qwen4-35B-A3B (Q4_K_M, experts sur
+le processeur, 8 Go de VRAM), `KERYX_LLM_CONTEXTE_MAX=16384`, `KERYX_LLM_SORTIE_MAX=4096`, `KERYX_LLM_TEMPERATURE=1.0`,
+`KERYX_LLM_DELAI_S=900`. Une analyse y dure environ deux minutes. D'autres modèles ont été essayés : leurs résultats
+dépendent du prompt, de la quantification et des alertes, et ne sont pas reproduits ici.
+
+### Valider un modèle
+
+1. Choisir 30 à 50 tickets de l'exploitant, de natures variées.
+2. Les remettre en file : `keryx analyser-llm --ref REF --refaire` (un ticket) ou `--nombre N --refaire --criticite Critique`.
+3. Relire les analyses avec les alertes brutes : faits exacts, questions utiles, demandes de logs justifiées. La ligne
+   « Contrôles Keryx » du commentaire donne la part de faits retrouvés dans l'alerte.
+4. Ne confier l'analyse automatique qu'ensuite, et rejouer l'échantillon à chaque changement de modèle ou de prompt.
+
+- Dans le processus Keryx : la file est relevée toutes les `KERYX_LLM_POLL_S` secondes.
+- Ou à part : `keryx travailleur-llm` (`--une-fois` vide la file puis s'arrête). Mettre alors `KERYX_LLM_POLL_S=0` sur
+  le processus web.
+- Le travailleur n'a aucune porte d'entrée HTTP : il lit et écrit directement en base.
+
+## Limites à connaître
+
+- Un modèle local se trompe : le résultat est un brouillon. Les avis des analystes servent à le
+  mesurer.
+- Le contexte est borné : les logs trop gros sont raccourcis (début et fin conservés), le modèle en est prévenu et peut
+  demander la partie manquante.
+- Le texte des tickets, des alertes et des logs est transmis comme donnée délimitée, jamais comme consigne ; le modèle n'a
+  aucun outil.
+- Les évaluations sont conservées mais le modèle ne les lit pas (ADR-0039, décision 7).
+- Chaque analyse écrit au journal d'audit (`analyse_llm.*`) : version, modèle, version du prompt, taille du contexte,
+  durée, empreinte du texte envoyé. Le texte exact envoyé est gardé avec l'analyse. L'Admin voit ces entrées sans leurs
+  détails.
+- Un ticket clos n'accepte plus ni logs, ni relance, ni avis (409).
+- Logs ajoutés : 20 dépôts et 2 Mo cumulés par ticket, en plus de `KERYX_LLM_LOG_MAX_OCTETS` par dépôt. Au-delà,
+  joindre le reste en pièce.
+- Le compte `service-llm` ne se gère pas dans l'administration : toute modification est refusée (409). Pour arrêter
+  la fonction, `KERYX_LLM_ACTIF=false`.
+
+## Données : rétention, restitution, retour arrière
+
+- **Rétention.** Le texte envoyé au modèle et les logs ajoutés suivent la durée de conservation des alertes brutes : à
+  la purge d'un ticket clos (`keryx purge`, ou l'écran d'administration), leur texte est remplacé par une mention.
+  La ligne, le nom et l'empreinte du log restent. Le commentaire de l'analyse automatique, lui, est conservé : c'est un
+  travail versé au dossier du ticket, gardé comme les commentaires des analystes, même s'il cite des valeurs des
+  alertes (comptes, adresses, commandes). Il suit la durée de conservation du ticket (ADR-0039, décision 12).
+- **Restitution au client.** L'archive de restitution ne contient que ce que le client voit déjà dans l'API et sur son
+  portail (projection client, ADR-0039, décision 11). Elle ne contient donc ni les commentaires internes, ni les
+  analyses automatiques, ni les retours d'évaluation, ni les logs ajoutés, ni les événements internes. Ces données sont
+  détruites avec le client et comptées dans la simulation de destruction.
+- **Retour en 0037.** Il détruit les analyses, les logs ajoutés, les évaluations, et les commentaires de l'analyse
+  automatique et de retour (sinon ils reviendraient comme des commentaires d'analystes après une remontée). Sauvegarder
+  la base avant.

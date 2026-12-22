@@ -1,7 +1,9 @@
 import { t as tr } from '../i18n.js'
+import { ORIGINES } from '../reglages.jsx'
 
 // Indicateurs minimaux de PDIS IV.5.1.e, f, g que Keryx produit (tickets, notifications, comptes du portail), pour
-// les comités opérationnels et stratégiques. Ceux des évènements, des collecteurs et des règles relèvent de Wazuh.
+// les comités opérationnels et stratégiques, dont les règles réglées par l'équipe (ADR-0040, lot 7). Ceux des évènements
+// et des collecteurs relèvent de Wazuh.
 const h = (v) => (v == null ? '—' : `${v} h`)
 const mn = (v) => (v == null ? '—' : v < 120 ? `${Math.round(v)} min` : `${Math.round(v / 6) / 10} h`)
 const CRIT = ['Critique', 'Élevée', 'Moyenne', 'Faible']
@@ -23,7 +25,7 @@ export default function IndicateursPdis({ d }) {
   return (
     <section className="card section" aria-label={tr('Indicateurs PDIS')}>
       <h2>{tr('Indicateurs PDIS (IV.5.1)')}</h2>
-      <p className="muted small">{tr("Indicateurs que Keryx produit pour les comités. Ceux des évènements, des collecteurs et des règles de détection se lisent dans Wazuh.")}</p>
+      <p className="muted small">{tr('Indicateurs que Keryx produit pour les comités. Ceux des évènements et des collecteurs se lisent dans Wazuh.')}</p>
       <h3>{tr('Durée entre création et clôture')}</h3>
       <p>{tr('Minimale {a}, moyenne {b}, maximale {c} ({n} ticket(s) clos)', { a: h(r.min), b: h(r.moyenne), c: h(r.max), n: r.n })}</p>
       <h3>{tr('Délai entre détection et notification du client, par gravité')}</h3>
@@ -38,6 +40,13 @@ export default function IndicateursPdis({ d }) {
       <h3>{tr('Les 20 règles les plus déclenchées')}</h3>
       <Tableau label={tr('Règles les plus déclenchées')} head={[tr('Règle'), tr('Description'), tr('Alertes')]}
         rows={d.regles_les_plus_declenchees.map((x) => [x.regle, x.description, x.alertes])} />
+      {d.regles && <>
+        <h3>{tr('Règles de détection')}</h3>
+        <p>{tr('{n} règle(s) connue(s). Délai moyen de mise à jour après une demande du client : {d} ({k} demande(s)).', { n: d.regles.connues, d: d.regles.delai_demande_client_j.moyenne == null ? '—' : tr('{n} j', { n: d.regles.delai_demande_client_j.moyenne }), k: d.regles.delai_demande_client_j.n })}</p>
+        <Tableau label={tr('Règles créées, modifiées ou retirées par mois')} head={[tr('Mois'), tr('Créées'), tr('Modifiées'), tr('Retirées'), tr('Par origine')]}
+          rows={d.regles.par_mois.map((m) => [m.mois, m.creees, m.modifiees, m.retirees,
+            Object.entries(m.par_origine).map(([k, v]) => `${ORIGINES[k] || k} : ${v.creees + v.modifiees + v.retirees}`).join(', ') || '—'])} />
+      </>}
       <h3>{tr('Envoi des notifications')}</h3>
       <Tableau label={tr('Envoi des notifications par mois')} head={[tr('Mois'), tr('Envoyées'), tr('Échecs'), tr('Réussite')]}
         rows={(d.notifications_par_mois || []).map((m) => [m.mois, m.envoyees, m.echecs, m.reussite_pourcent == null ? '—' : `${m.reussite_pourcent} %`])} />

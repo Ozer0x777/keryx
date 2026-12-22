@@ -14,11 +14,12 @@ from datetime import timedelta
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import astreinte, audit, observables
+from . import analyse_llm, astreinte, audit, observables, reglages, regles
 from .config import Settings
+from .db import verrouiller_ligne
 from .ids import as_utc, parse_wazuh_timestamp, utcnow
 from .mitre import enrich
-from .models import Notification, RawAlert, Tenant, Ticket, TicketEvent, tlp_initial
+from .models import TERMINAL_STATUSES, AlerteEcartee, Notification, RawAlert, Reglage, Tenant, Ticket, TicketEvent, tlp_initial
 from .notify import queue_new_ticket
 from .sanitize import clean_html, esc
 from .severity import criticite_initiale, importance_from_alert
@@ -33,7 +34,7 @@ class AlertRejected(ValueError):
 
 @dataclass
 class IngestResult:
-    status: str            # created | merged | ignored | battement
+    status: str            # created | merged | ignored | battement | duplicate | ecartee
     ticket: Ticket | None
     reason: str | None = None
     notifications: list[Notification] = field(default_factory=list)
@@ -156,7 +157,10 @@ MAX_RAW_PER_TICKET = 500
 _CRIT_RANK = {"Faible": 1, "Moyenne": 2, "Élevée": 3, "Critique": 4}
 
 
-def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict, actor: str) -> IngestResult:
+def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict, actor: str,
+                 exceptions: bool = True) -> IngestResult:
+    """`exceptions` : appliquer les exceptions de Keryx (ADR-0040, lot 6) ; faux pour faire un ticket d'une alerte
+    écartée."""
     if not isinstance(alert, dict):
         raise AlertRejected("Le corps doit être un objet JSON.")
     original, alert = alert, _sans_controle(alert)
@@ -198,8 +202,9 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
     wazuh_id = _str(alert.get("id"), 64) or None
 
     # Sérialise l'ingestion par client (PostgreSQL : verrou de ligne ; SQLite : sans effet, déjà sérialisé) :
-    # deux alertes simultanées de même règle et même agent ne créent plus deux tickets.
-    db.execute(select(Tenant.id).where(Tenant.id == tenant.id).with_for_update())
+    # deux alertes simultanées de même règle et même agent ne créent plus deux tickets. FOR NO KEY UPDATE : les
+    # ingestions s'excluent entre elles sans bloquer l'ajout de lignes rattachées au client par une autre requête.
+    db.execute(select(Tenant.id).where(Tenant.id == tenant.id).with_for_update(key_share=True))
 
     # Idempotence : une alerte déjà reçue (même identifiant Wazuh) n'est pas comptée deux fois
     # (le script Wazuh réessaie après un délai dépassé).
@@ -208,6 +213,23 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
                                                 RawAlert.wazuh_id == wazuh_id).limit(1)).first()
         if dup:
             return IngestResult("duplicate", db.get(Ticket, dup.ticket_id))
+        if exceptions:
+            ecartee = db.scalars(select(AlerteEcartee).where(AlerteEcartee.tenant_id == tenant.id,
+                                                             AlerteEcartee.wazuh_id == wazuh_id).limit(1)).first()
+            if ecartee:
+                return IngestResult("ecartee", None, db.get(Reglage, ecartee.reglage_id).ref)
+
+    # Catalogue des règles du client (PDIS IV.2.1.i, ADR-0040), sous le verrou du client pris plus haut.
+    regles.observer(db, tenant.id, rule_id, _str(rule.get("description"), 500) or "Alerte Wazuh", level,
+                    _str_list(rule.get("groups")), now)
+
+    # Exception appliquée par Keryx (ADR-0040, lot 6) : alerte écartée mais gardée, jamais une Élevée ou une Critique.
+    if exceptions:
+        r = reglages.ecarter(db, tenant.id, alert, rule_id=rule_id, criticite=crit,
+                             agent_name=_str(agent.get("name"), 200) or None, raw=raw, sha256=raw_hash,
+                             wazuh_id=wazuh_id, now=now, actor=actor)
+        if r is not None:
+            return IngestResult("ecartee", None, r.ref)
 
     # Dédoublonnage : même client, même règle, même agent, ticket encore ouvert, vu récemment.
     window_start = now - timedelta(minutes=settings.dedup_minutes)
@@ -216,10 +238,16 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
             Ticket.tenant_id == tenant.id,
             Ticket.rule_id == rule_id,
             Ticket.agent_id == agent_id,
-            Ticket.status.in_(("nouveau", "en_evaluation", "en_reponse")),
+            Ticket.status.not_in(TERMINAL_STATUSES),
         ).order_by(Ticket.last_seen_at.desc())
     ).all()
     existing = next((t for t in candidates if as_utc(t.last_seen_at) >= window_start), None)
+    if existing is not None:
+        # Verrou de ligne du ticket avant le journal d'audit (même ordre que l'API), puis relecture : un ticket clos
+        # entre-temps par l'équipe ne reçoit plus l'alerte, un nouveau ticket est ouvert.
+        existing = verrouiller_ligne(db, Ticket, existing.id)
+        if existing is not None and existing.status in TERMINAL_STATUSES:
+            existing = None
 
     if existing:
         existing.occurrences += 1
@@ -268,4 +296,6 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
     notifications += astreinte.queue_new_ticket(db, settings, tenant, ticket, actor)   # équipe (ADR-0032)
     audit.record(db, actor, "ticket.create", "ticket", ref, tenant.id,
                  {"rule_id": rule_id, "level": level, "alert_sha256": raw_hash})
+    if settings.llm_actif:   # analyse assistée par le modèle local, mise en file (ADR-0039)
+        analyse_llm.mettre_en_file(db, ticket, "systeme")
     return IngestResult("created", ticket, notifications=notifications)

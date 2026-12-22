@@ -27,6 +27,10 @@ from .db import Base
 from .ids import utcnow, uuid7
 
 ROLES = ("admin", "manager", "analyst", "client")
+# Compte de service du modèle de langage local (ADR-0039). Volontairement absent de ROLES et de modes.ROLES : aucun mode
+# ne l'admet à la connexion, aucune session ne peut donc lui appartenir, et un Admin ne peut pas en créer un.
+ROLE_SERVICE_LLM = "service_llm"
+NOM_SERVICE_LLM = "service-llm"
 
 # Statuts calqués sur les phases ISO/IEC 27035-1 (détection → évaluation → réponse → enseignements).
 STATUSES = (
@@ -83,6 +87,11 @@ class Tenant(Base):
     # client, et version du jeu de règles de détection en service (reportée sur chaque ticket créé).
     niveau_classification_defaut: Mapped[str | None] = mapped_column(String(40), nullable=True)
     version_regles: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Seuil de faux positifs qui ouvre seul un réglage « à examiner » (ADR-0040, lot 4) ; vide : valeurs par défaut.
+    seuil_reglage: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # Manager Wazuh dédié à ce client, déclaré par le manager (ADR-0040, lot 5). Faux par défaut : le manager est
+    # tenu pour partagé, et les règles générées sont limitées aux agents du client, sans désactivation.
+    wazuh_manager_dedie: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Stratégie de notification (PDIS IV.2.3.b, d) : criticité minimale par contact (adresse -> criticité ; absent :
     # toutes) réglée par l'Admin avec les contacts ; moyen secondaire (un canal déclaré par l'Admin, choisi par le
     # manager), utilisé quand le courriel échoue, et date de son dernier essai réussi (au moins tous les six mois).
@@ -143,6 +152,11 @@ class Tenant(Base):
     wazuh_api_user: Mapped[str | None] = mapped_column(Text, nullable=True)       # chiffré, jamais renvoyé par l'API
     wazuh_api_password: Mapped[str | None] = mapped_column(Text, nullable=True)   # chiffré, jamais renvoyé par l'API
     wazuh_api_group: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Envoi des règles par Keryx (ADR-0040, lot 8) : second compte d'API, dédié à l'écriture de keryx_<CLE>.xml, ouvert
+    # avec l'accord écrit du client (référence obligatoire). Chiffré, jamais renvoyé par l'API.
+    wazuh_regles_user: Mapped[str | None] = mapped_column(Text, nullable=True)
+    wazuh_regles_password: Mapped[str | None] = mapped_column(Text, nullable=True)
+    wazuh_regles_accord: Mapped[str | None] = mapped_column(String(300), nullable=True)
     wazuh_manager_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     wazuh_agents_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     wazuh_agents_error: Mapped[str | None] = mapped_column(String(300), nullable=True)   # dernier échec du relevé, vide si réussi
@@ -242,6 +256,7 @@ class Ticket(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "seq"),
         Index("ix_ticket_dedup", "tenant_id", "rule_id", "agent_id", "status"),
+        Index("ix_ticket_regle_periode", "tenant_id", "rule_id", "created_at"),   # indicateurs par règle (ADR-0040)
     )
     id: Mapped[str] = _id()
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
@@ -339,6 +354,63 @@ class Comment(Base):
     author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     body_html: Mapped[str] = mapped_column(Text)
     visible_client: Mapped[bool] = mapped_column(Boolean, default=False)
+    # « humain » ou « llm » : un commentaire du modèle local est étiqueté comme tel (ADR-0039).
+    source: Mapped[str] = mapped_column(String(8), default="humain", server_default="humain")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+STATUTS_ANALYSE = ("en_attente", "en_cours", "terminee", "attente_logs", "erreur", "suspendue", "annulee")
+
+
+class AnalyseLlm(Base):
+    """Analyse d'un ticket par le modèle de langage local : une ligne par version, traitée une à la fois (ADR-0039).
+    [exigences à vérifier avant fusion, voir l'ADR]"""
+    __tablename__ = "analyses_llm"
+    __table_args__ = (UniqueConstraint("ticket_id", "version", name="uq_analyse_llm_version"),)
+    id: Mapped[str] = _id()
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"), index=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    statut: Mapped[str] = mapped_column(String(16), default="en_attente", index=True)
+    demandee_par: Mapped[str] = mapped_column(String(120))        # nom d'utilisateur, ou « systeme » à l'arrivée du ticket
+    modele: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    version_prompt: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    jetons_contexte: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    duree_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comment_id: Mapped[str | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"), nullable=True)
+    # Demande de logs du modèle : {"equipement": ..., "debut": ..., "fin": ..., "type": ..., "motif": ...}
+    demande_logs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    erreur: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt: Mapped[str | None] = mapped_column(Text, nullable=True)   # texte exact envoyé au modèle, conservé pour l'audit
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LogAnalyse(Base):
+    """Logs ajoutés à un ticket par un analyste à la demande du modèle local, ou de sa propre initiative (ADR-0039).
+    Texte brut borné, empreinte SHA-256 ; distinct des pièces jointes, qui sont des preuves analysées en binaire."""
+    __tablename__ = "logs_analyse"
+    id: Mapped[str] = _id()
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"), index=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    auteur_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    nom: Mapped[str] = mapped_column(String(200))
+    contenu: Mapped[str] = mapped_column(Text)
+    sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EvaluationLlm(Base):
+    """Pouce haut (+1) ou bas (-1) d'un analyste sur une version d'analyse. Conservée, jamais lue par le modèle tant que
+    le réglage llm_retours_actifs est faux (ADR-0039)."""
+    __tablename__ = "evaluations_llm"
+    __table_args__ = (UniqueConstraint("analyse_id", "analyste_id", name="uq_evaluation_llm"),)
+    id: Mapped[str] = _id()
+    analyse_id: Mapped[str] = mapped_column(ForeignKey("analyses_llm.id", ondelete="CASCADE"), index=True)
+    analyste_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[int] = mapped_column(Integer)
+    comment_id: Mapped[str | None] = mapped_column(ForeignKey("comments.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -495,6 +567,139 @@ class WazuhAgent(Base):
     status_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)          # vu par Keryx
     missed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")   # relevés consécutifs sans cet agent
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class RegleClient(Base):
+    """Règle de détection Wazuh vue chez un client : liste des règles par client et historique (PDIS IV.2.1.i), base
+    du catalogue des règles et du suivi de leur réglage (ADR-0040). Tenue par l'ingestion : une ligne par règle et par
+    client, jamais partagée entre clients (PDIS IV.3.8.g). Données internes à l'équipe : ni portail ni restitution."""
+    __tablename__ = "regles_client"
+    __table_args__ = (UniqueConstraint("tenant_id", "rule_id", name="uq_regle_client"),)
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    rule_id: Mapped[str] = mapped_column(String(32))
+    # Description, niveau et groupes de la dernière alerte reçue (une mise à jour de Wazuh peut les changer).
+    description: Mapped[str] = mapped_column(String(500), default="")
+    niveau: Mapped[int] = mapped_column(Integer, default=0)
+    groupes: Mapped[list] = mapped_column(JSON, default=list)
+    # alerte : connue par les alertes reçues ; api : lue dans l'API du manager (lot ultérieur, ADR-0040).
+    source: Mapped[str] = mapped_column(String(8), default="alerte", server_default="alerte")
+    premiere_vue_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    derniere_vue_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Alertes reçues au-dessus du seuil d'ingestion (tickets créés ou complétés), hors doublons ; sans limite de durée.
+    alertes_total: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class Reglage(Base):
+    """Réglage d'une règle de détection chez un client (ADR-0040) : intention décrite indépendamment du format des
+    règles Wazuh, circuit à six états suivi sur un Kanban, validé par un manager autre que l'auteur. Historique des
+    créations, modifications et retraits de règles [PDIS IV.2.1.i, j, n ; IV.5.1.e, f]. Interne à l'équipe."""
+    __tablename__ = "reglages"
+    __table_args__ = (UniqueConstraint("tenant_id", "seq", name="uq_reglage_seq"),
+                      UniqueConstraint("numero_wazuh", name="uq_reglage_numero_wazuh"),
+                      Index("ix_reglage_regle", "tenant_id", "rule_id", "statut"))
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    ref: Mapped[str] = mapped_column(String(40), unique=True)          # ACME-R12
+    rule_id: Mapped[str | None] = mapped_column(String(64), nullable=True)   # vide : nouvelle règle
+    type: Mapped[str] = mapped_column(String(16))           # exception | niveau | desactivation | nouvelle_regle
+    application: Mapped[str] = mapped_column(String(16))    # wazuh_manuel (lot 3) ; keryx, wazuh_api plus tard
+    origine: Mapped[str] = mapped_column(String(16))        # faux_positifs | demande_client | veille | seuil | autre
+    statut: Mapped[str] = mapped_column(String(16), default="a_examiner", index=True)
+    motif: Mapped[str] = mapped_column(Text, default="")
+    definition: Mapped[dict] = mapped_column(JSON, default=dict)   # conditions typées, voir keryx/reglages.py
+    demande_client_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # IV.5.1.f
+    version_regles: Mapped[str | None] = mapped_column(String(120), nullable=True)   # déclarée au déploiement
+    # Numéro de la règle Wazuh 4.x générée (110000 à 119999), attribué à la validation, jamais réutilisé (lot 5).
+    numero_wazuh: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Exception appliquée par Keryx à l'ingestion (lot 6) : fin obligatoire, 90 jours au plus, renouvelable.
+    fin_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cree_par: Mapped[str] = mapped_column(String(64))
+    propose_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    propose_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    valide_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    valide_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deploye_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    deploye_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verifie_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    verifie_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    clos_par: Mapped[str | None] = mapped_column(String(64), nullable=True)      # abandon
+    clos_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ReglagePreuve(Base):
+    """Ticket du même client et de la même règle qui justifie un réglage (faux positif répété, par exemple)."""
+    __tablename__ = "reglage_preuves"
+    __table_args__ = (UniqueConstraint("reglage_id", "ticket_id", name="uq_reglage_preuve"),)
+    id: Mapped[str] = _id()
+    reglage_id: Mapped[str] = mapped_column(ForeignKey("reglages.id", ondelete="CASCADE"), index=True)
+    ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id"), index=True)
+    ajoute_par: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AlerteEcartee(Base):
+    """Alerte écartée à l'ingestion par une exception appliquée par Keryx (ADR-0040, lot 6) : ni ticket ni notification,
+    mais conservée telle quelle (même empreinte, même rétention qu'une alerte brute), rattachée au réglage et consultable
+    sur sa fiche ; l'équipe peut en faire un ticket. [PDIS IV.2.1.aa : aucune alerte supprimée sans trace]"""
+    __tablename__ = "alertes_ecartees"
+    __table_args__ = (Index("ix_ecartee_tenant_wazuh", "tenant_id", "wazuh_id"),)
+    id: Mapped[str] = _id()
+    reglage_id: Mapped[str] = mapped_column(ForeignKey("reglages.id"), index=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    wazuh_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    payload: Mapped[str] = mapped_column(Text)
+    rule_id: Mapped[str] = mapped_column(String(32))
+    agent_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    criticite: Mapped[str] = mapped_column(String(16))
+    ticket_id: Mapped[str | None] = mapped_column(ForeignKey("tickets.id"), nullable=True)   # ticket ouvert ensuite
+    ticket_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class EnvoiRegles(Base):
+    """Envoi du fichier de règles d'un client à son manager Wazuh par Keryx (ADR-0040, lot 8) : contenu envoyé et
+    contenu remplacé (pour le retour arrière), résultat du rejeu des alertes conservées, rechargement décidé par un
+    humain. `verrou` (identifiant du client tant que l'envoi est en cours, unique) empêche deux envois simultanés
+    sans bloquer l'ingestion. Interne à l'équipe, détruit avec le client."""
+    __tablename__ = "envois_regles"
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    verrou: Mapped[str | None] = mapped_column(String(36), nullable=True, unique=True)
+    statut: Mapped[str] = mapped_column(String(16))   # en_cours | refuse | depose | recharge | annule | erreur
+    par: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    fichier: Mapped[str] = mapped_column(String(40))
+    sha256: Mapped[str] = mapped_column(String(64))
+    contenu: Mapped[str] = mapped_column(Text, default="")
+    precedent: Mapped[str | None] = mapped_column(Text, nullable=True)        # None : pas de fichier avant l'envoi
+    precedent_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reglages: Mapped[list] = mapped_column(JSON, default=list)                 # références incluses dans le fichier
+    essai: Mapped[dict] = mapped_column(JSON, default=dict)                    # rejeu par logtest
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)           # erreur, ou message du rechargement
+    version_wazuh: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    recharge_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    recharge_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deployes: Mapped[list] = mapped_column(JSON, default=list)                 # réglages déclarés déployés au rechargement
+    version_avant: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    annule_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    annule_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ReglageEvent(Base):
+    """Historique d'un réglage (création, modification, changement d'état, preuves), affiché sur sa fiche."""
+    __tablename__ = "reglage_events"
+    id: Mapped[str] = _id()
+    reglage_id: Mapped[str] = mapped_column(ForeignKey("reglages.id", ondelete="CASCADE"), index=True)
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(40))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class WazuhAgentEvent(Base):

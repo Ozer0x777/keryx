@@ -122,6 +122,39 @@ function WazuhApiSettings({ client, v, set }) {
   )
 }
 
+// Envoi des règles par Keryx (ADR-0040, lot 8) : second compte de l'API du manager, réservé à l'écriture du fichier
+// keryx_<CLE>.xml, ouvert avec l'accord écrit du client. Utilisé seulement si le manager est déclaré dédié au client.
+function WazuhReglesSettings({ client, v, set }) {
+  const id = `wzreg-${client.key}`
+  return (
+    <>
+      <h3>{tr('Envoi des règles par Keryx')} <span className="muted small">({client.wazuh_regles_credentials_set ? tr('compte enregistré') : tr("désactivé : rien n'est réglé")})</span></h3>
+      <p className="muted small">{tr("Keryx dépose le fichier keryx_{cle}.xml du client sur son manager, le teste puis, sur décision d'un manager, recharge les règles. Seulement sur un manager déclaré dédié à ce client dans la Politique.", { cle: client.key })}</p>
+      <label>{tr("Référence de l'accord écrit du client")}
+        <input value={v.accord} maxLength={300} aria-describedby={`${id}-acc`} placeholder={tr('Accord du 20/12/2026, réf. …')}
+          onChange={(e) => set({ accord: e.target.value })} />
+      </label>
+      <p className="field-hint wz-hint" id={`${id}-acc`}>{tr('Obligatoire : sans accord écrit du client, Keryx n’écrit rien dans son manager. Effacer la référence efface le compte.')}</p>
+      <div className="grid2">
+        <label>{tr("Compte d'écriture des règles : identifiant")}
+          <input value={v.regUser} maxLength={128} autoComplete="off" spellCheck={false} disabled={v.regDrop}
+            aria-describedby={`${id}-cred`} onChange={(e) => set({ regUser: e.target.value })} />
+        </label>
+        <label>{tr("Compte d'écriture des règles : mot de passe")}
+          <input type="password" value={v.regPassword} maxLength={256} autoComplete="new-password" disabled={v.regDrop}
+            aria-describedby={`${id}-cred`} onChange={(e) => set({ regPassword: e.target.value })} />
+        </label>
+      </div>
+      <p className="field-hint wz-hint" id={`${id}-cred`}>{client.wazuh_regles_credentials_set
+        ? tr("Un compte est enregistré (chiffré) ; il n'est jamais réaffiché. Laisser ces champs vides pour le conserver.")
+        : tr('Compte distinct du compte de lecture. Droits : rules:read et rules:delete limités à rule:file:keryx_{cle}.xml, rules:update et logtest:run ; manager:read et manager:restart pour recharger depuis Keryx (sinon, rechargement à la main).', { cle: client.key })}</p>
+      {client.wazuh_regles_credentials_set && (
+        <label className="check"><input type="checkbox" checked={v.regDrop} onChange={(e) => set({ regDrop: e.target.checked })} /> {tr("Effacer le compte enregistré")}</label>
+      )}
+    </>
+  )
+}
+
 function ClientEditor({ client, onSaved }) {
   const [emails, setEmails] = useState((client.contact_emails || []).join(', '))
   const [seuils, setSeuils] = useState(client.contacts_criticite || {})
@@ -137,6 +170,7 @@ function ClientEditor({ client, onSaved }) {
     sourceName: (client.wazuh_indexer_source || '').replace(/^(manager|cluster):/, ''),
     user: '', password: '', dropCredentials: false, verify: client.wazuh_tls_verify !== false, ca: client.wazuh_ca_pem || '',
     apiUrl: client.wazuh_api_url || '', apiGroup: client.wazuh_api_group || '', apiUser: '', apiPassword: '', apiDrop: false,
+    accord: client.wazuh_regles_accord || '', regUser: '', regPassword: '', regDrop: false,
   })
   const [status, track] = useActionStatus()
   const g = grid || DEFAULT_GRID
@@ -151,6 +185,9 @@ function ClientEditor({ client, onSaved }) {
     const apiCredentials = wz.apiDrop
       ? { wazuh_api_user: null, wazuh_api_password: null }
       : { ...(wz.apiUser ? { wazuh_api_user: wz.apiUser } : {}), ...(wz.apiPassword ? { wazuh_api_password: wz.apiPassword } : {}) }
+    const regCredentials = wz.regDrop
+      ? { wazuh_regles_user: null, wazuh_regles_password: null }
+      : { ...(wz.regUser ? { wazuh_regles_user: wz.regUser } : {}), ...(wz.regPassword ? { wazuh_regles_password: wz.regPassword } : {}) }
     const ok = await track(() => api(`/admin/clients/${client.key}`, { method: 'PATCH', json: {
       contact_emails: emails.split(/[,\s;]+/).filter(Boolean),
       contacts_criticite: Object.fromEntries(listeContacts.filter((e) => seuils[e] && seuils[e] !== 'Faible').map((e) => [e, seuils[e]])),
@@ -161,9 +198,10 @@ function ClientEditor({ client, onSaved }) {
       wazuh_dashboard_url: wz.dashboard.trim() || null, wazuh_indexer_url: wz.indexer.trim() || null,
       wazuh_index_pattern: wz.pattern.trim() || null, wazuh_indexer_source: wz.sourceName.trim() ? `${wz.sourceKind}:${wz.sourceName.trim()}` : null, wazuh_tls_verify: wz.verify, wazuh_ca_pem: wz.ca.trim() || null,
       wazuh_api_url: wz.apiUrl.trim() || null, wazuh_api_group: wz.apiGroup.trim() || null,
-      ...credentials, ...apiCredentials } }))
+      wazuh_regles_accord: wz.accord.trim() || null,
+      ...credentials, ...apiCredentials, ...regCredentials } }))
     if (!ok) return
-    setWz((x) => ({ ...x, user: '', password: '', dropCredentials: false, apiUser: '', apiPassword: '', apiDrop: false }))   // un secret saisi ne reste pas dans le formulaire
+    setWz((x) => ({ ...x, user: '', password: '', dropCredentials: false, apiUser: '', apiPassword: '', apiDrop: false, regUser: '', regPassword: '', regDrop: false }))   // un secret saisi ne reste pas dans le formulaire
     onSaved()
   }
   return (
@@ -205,6 +243,7 @@ function ClientEditor({ client, onSaved }) {
         </tbody></table></div>
       <WazuhSettings client={client} v={wz} set={(patch) => setWz((x) => ({ ...x, ...patch }))} />
       <WazuhApiSettings client={client} v={wz} set={(patch) => setWz((x) => ({ ...x, ...patch }))} />
+      <WazuhReglesSettings client={client} v={wz} set={(patch) => setWz((x) => ({ ...x, ...patch }))} />
       <div className="row gap end wrap"><ActionStatus state={status} /><button className="primary">{tr("Enregistrer")}</button></div>
     </form>
   )

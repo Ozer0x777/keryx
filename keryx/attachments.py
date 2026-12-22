@@ -4,8 +4,10 @@
 [PRIS VI.2.4] conservation / restitution / destruction tracées ;
 [PRIS IV.3.q] codes malveillants : jamais supprimés, isolés, jamais servis au client ;
 [ISO/IEC 27037, RFC 3227] intégrité (SHA-256) et chaîne de possession.
-Règles : 20 Mo maximum, archives jamais décompressées, stockage hors racine web sous nom aléatoire,
-images ré-encodées (métadonnées supprimées), SVG refusé.
+Règles : 20 Mo maximum, archives jamais extraites sur disque (seulement lues en mémoire pour vérifier qu'elles sont
+analysables, dans la limite d'une taille décompressée et d'un taux de compression), stockage hors racine web sous nom
+aléatoire, images ré-encodées (métadonnées supprimées), SVG refusé. La décompression est bornée par dépôt, tous niveaux
+d'imbrication confondus (ADR-0008, complément du 21/12/2026).
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ import socket
 import struct
 import warnings
 import zipfile
+import zlib
 from dataclasses import dataclass
 
 from PIL import Image
@@ -29,6 +32,19 @@ log = logging.getLogger("keryx.attachments")
 ZIP_MAGIC = (b"PK\x03\x04", b"PK\x05\x06")
 IMAGE_FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 MAX_IMAGE_PIXELS = 40_000_000
+# Archive très compressée : le contrôle « analysable » lit chaque entrée en entier. Sans plafond, quelques mégaoctets
+# déposés suffisent à occuper le processeur plusieurs secondes à chaque dépôt. Les tailles sont celles déclarées par
+# l'archive, et la lecture d'une entrée s'arrête à sa taille déclarée : le plafond borne donc bien le travail.
+# MAX_DECOMPRESSE vaut pour une archive prise seule (répertoire central) et, cumulé, pour tout un dépôt : les archives
+# imbriquées puisent dans le même budget (voir BudgetDecompression), sinon des dizaines d'archives qui passent chacune
+# le contrôle feraient décompresser des dizaines de gigaoctets pour un dépôt de 20 Mo.
+MAX_DECOMPRESSE = 100 * 1024 * 1024      # octets décompressés par dépôt, tous niveaux d'imbrication confondus
+MAX_TAUX_COMPRESSION = 100               # taille décompressée / taille de l'archive
+SEUIL_TAUX = 10 * 1024 * 1024            # en dessous, le taux n'est pas regardé (un petit fichier très régulier)
+MAX_ENTREES = 10_000                     # par archive, et cumulé par dépôt
+MAX_IMBRIQUEE = 50 * 1024 * 1024         # une archive imbriquée plus grosse n'est pas ouverte (ni gardée en mémoire)
+BLOC_LECTURE = 1024 * 1024
+TROP_VOLUMINEUSE = "archive trop volumineuse une fois décompressée"
 
 
 class AttachmentRejected(ValueError):
@@ -85,6 +101,26 @@ def _reencode_image(data: bytes) -> tuple[bytes, str]:
     return out.getvalue(), IMAGE_FORMATS[fmt]
 
 
+def depassement_archive(data: bytes) -> str | None:
+    """Motif pour lequel une archive ZIP est trop coûteuse à contrôler, ou None. Ne lit que son répertoire central,
+    sans rien décompresser. Une archive illisible renvoie None : elle est traitée comme « non analysable »."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            infos = z.infolist()
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, ValueError, OSError):
+        return None
+    if len(infos) > MAX_ENTREES:
+        return f"elle contient {len(infos)} entrées ({MAX_ENTREES} au plus)"
+    total = sum(i.file_size for i in infos)
+    if total > MAX_DECOMPRESSE:
+        return (f"son contenu décompressé ferait {total // (1024 * 1024)} Mo "
+                f"({MAX_DECOMPRESSE // (1024 * 1024)} Mo au plus)")
+    if total > SEUIL_TAUX and total > MAX_TAUX_COMPRESSION * max(1, len(data)):
+        return (f"son taux de compression est anormal (contenu {total // max(1, len(data))} fois plus gros que "
+                f"l'archive, {MAX_TAUX_COMPRESSION} au plus)")
+    return None
+
+
 def prepare(data: bytes, settings: Settings, max_bytes: int | None = None) -> Prepared:
     limit = min(max_bytes or settings.max_attachment_bytes, settings.max_attachment_bytes)
     if not data:
@@ -94,6 +130,9 @@ def prepare(data: bytes, settings: Settings, max_bytes: int | None = None) -> Pr
     original = hashlib.sha256(data).hexdigest()
     kind = sniff(data)
     if kind == "zip":
+        motif = depassement_archive(data)
+        if motif:
+            raise AttachmentRejected(f"Archive refusée : {motif}. La scinder, ou déclarer une preuve externe.")
         return Prepared("fichier", data, "application/zip", original, original)
     if kind in ("png", "jpeg", "webp"):
         content, ctype = _reencode_image(data)
@@ -114,24 +153,62 @@ def isole(status: str | None) -> bool:
     return status in ISOLES
 
 
-def non_analysable(content: bytes, kind: str, profondeur: int = 0) -> str | None:
-    """Motif pour lequel une pièce ne peut pas être analysée, ou None. Ne lit que les archives ZIP."""
+class BudgetDecompression:
+    """Ce qu'un dépôt peut faire décompresser, tous niveaux d'imbrication confondus : un seul objet, partagé par la
+    récursion de non_analysable. Deux comptes, pour ne pas se fier au seul répertoire central : les tailles déclarées
+    (refus avant toute lecture) et les octets réellement décompressés (refus pendant la lecture)."""
+
+    def __init__(self, octets: int | None = None, entrees: int | None = None):
+        self.octets = MAX_DECOMPRESSE if octets is None else octets
+        self.entrees = MAX_ENTREES if entrees is None else entrees
+        self.declares = self.lus = self.vues = 0
+
+    def annoncer(self, infos) -> bool:
+        """Compte les entrées et les tailles déclarées d'une archive avant de la lire ; False si le budget est dépassé."""
+        self.vues += len(infos)
+        self.declares += sum(i.file_size for i in infos)
+        return self.declares <= self.octets and self.vues <= self.entrees
+
+    def lire(self, n: int) -> bool:
+        """Compte n octets décompressés ; False si le budget est dépassé."""
+        self.lus += n
+        return self.lus <= self.octets
+
+
+def non_analysable(content: bytes, kind: str, profondeur: int = 0, budget: BudgetDecompression | None = None) -> str | None:
+    """Motif pour lequel une pièce ne peut pas être analysée, ou None. Ne lit que les archives ZIP. budget : celui du
+    dépôt, transmis tel quel aux archives imbriquées (créé ici pour l'archive déposée)."""
     if kind != "fichier" or not content.startswith(b"PK\x03\x04"):
         return None                       # seules les archives ZIP sont ouvertes ; le reste va à l'antivirus seul
+    budget = budget or BudgetDecompression()
+    # Avant toute décompression : une archive (ou une archive imbriquée) au-delà des plafonds n'est pas lue.
+    if depassement_archive(content):
+        return TROP_VOLUMINEUSE
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as z:
             infos = z.infolist()
             if any(i.flag_bits & 0x1 for i in infos):
                 return "archive chiffrée"
-            if z.testzip() is not None:
-                return "archive endommagée"
+            if not budget.annoncer(infos):   # cumul du dépôt, sur les tailles déclarées : rien n'est encore lu
+                return TROP_VOLUMINEUSE
             for i in infos:
-                if profondeur + 1 >= PROFONDEUR_MAX or i.file_size > 50 * 1024 * 1024:
-                    continue
-                with z.open(i) as f:
-                    tete = f.read(4)
-                if tete == b"PK\x03\x04":
-                    motif = non_analysable(z.read(i), "fichier", profondeur + 1)
+                # Une seule lecture par entrée : elle vérifie son intégrité (CRC) et, si c'est une archive, la garde
+                # pour l'ouvrir à son tour. Chaque bloc décompressé est compté dans le budget du dépôt.
+                ouvrir = profondeur + 1 < PROFONDEUR_MAX and i.file_size <= MAX_IMBRIQUEE
+                blocs: list[bytes] | None = None
+                try:
+                    with z.open(i) as f:
+                        while bloc := f.read(BLOC_LECTURE):
+                            if not budget.lire(len(bloc)):
+                                return TROP_VOLUMINEUSE
+                            if blocs is None:
+                                blocs = [bloc] if ouvrir and bloc.startswith(b"PK\x03\x04") else []
+                            elif blocs:
+                                blocs.append(bloc)
+                except (zipfile.BadZipFile, zlib.error):
+                    return "archive endommagée"
+                if blocs:
+                    motif = non_analysable(b"".join(blocs), "fichier", profondeur + 1, budget)
                     if motif:
                         return f"{motif} (dans « {i.filename[:80]} »)"
     except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, ValueError, OSError):

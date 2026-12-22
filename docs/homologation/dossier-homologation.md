@@ -20,7 +20,7 @@ Voir `docs/matrice-tracabilite.md` (exigence → fonction → code → test) et 
 | Authentification | Argon2id, TOTP obligatoire (secret chiffré AES-256-GCM, anti-rejeu), codes de secours, clés WebAuthn en option, SSO OIDC (PKCE, jeton vérifié, liaison par courriel vérifié), activation du compte par code à usage unique, verrouillage après échecs, limites de débit par IP et par identifiant (partagées en base avec PostgreSQL) |
 | Sessions | Cookie HttpOnly/SameSite, jeton CSRF en double soumission sur toute route qui modifie, rotation à l'élévation, expiration absolue et par inactivité |
 | Autorisation | Cloisonnement par client dans la couche d'accès (un ticket d'un autre client est « introuvable »), Admin sans accès au contenu (détails d'audit masqués), contrôle de rôle avant validation du corps |
-| Données | HTML assaini côté serveur (liste blanche), CSP stricte sans source externe, images ré-encodées, archives jamais décompressées, quarantaine chiffrée, empreintes SHA-256, chaîne de possession, horodatage RFC 3161 optionnel |
+| Données | HTML assaini côté serveur (liste blanche), CSP stricte sans source externe, images ré-encodées, archives jamais extraites sur disque, quarantaine chiffrée, empreintes SHA-256, chaîne de possession, horodatage RFC 3161 optionnel |
 | Traçabilité | Journal d'audit chaîné et scellé (HMAC), consultable, point de contrôle exportable et horodatable, export syslog RFC 5424, registre des actions par ticket |
 | Exploitation | Migrations versionnées (testées sur base remplie), sauvegarde chiffrée par blocs (AES-GCM) avec restauration vérifiée, SBOM CycloneDX, dépendances figées avec empreintes, intégration continue |
 

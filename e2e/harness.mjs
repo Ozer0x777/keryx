@@ -49,7 +49,22 @@ export function startIndexer(alertId) {
   ready.catch(() => {})
   return { ready, stop: () => proc.kill('SIGTERM') }
 }
-export const WAZUH_ALERT_ID = 'e2e-wazuh-1'   // alerte du scénario « contexte Wazuh », connue du faux indexeur
+export const WAZUH_ALERT_ID = 'e2e-wazuh-1'
+
+// Faux manager Wazuh (tests/fake_wazuh_api.py, le même que celui des tests pytest) : API REST en HTTPS local, fichiers
+// de règles, logtest et rechargement (envoi des règles, ADR-0040 lot 8). `ready` donne son adresse, le fichier de son
+// autorité et le compte d'écriture des règles attendu.
+export function startWazuhApi() {
+  const dir = mkdtempSync(join(tmpdir(), 'keryx-manager-'))
+  const port = 19300 + Math.floor(Math.random() * 250)
+  const proc = spawn(PY, [join(ROOT, 'tests', 'fake_wazuh_api.py'), dir, String(port)], { stdio: ['ignore', 'pipe', 'ignore'] })
+  const ready = new Promise((resolve, reject) => {
+    proc.stdout.once('data', (b) => resolve(JSON.parse(String(b).split('\n')[0])))
+    proc.once('exit', () => reject(new Error('faux manager Wazuh arrêté avant d\'être prêt')))
+  })
+  ready.catch(() => {})
+  return { ready, stop: () => proc.kill('SIGTERM') }
+}   // alerte du scénario « contexte Wazuh », connue du faux indexeur
 
 // Faux VirusTotal (tests/fake_virustotal.py, le même que celui des tests pytest) : HTTP sur la boucle locale. Keryx y est
 // envoyé par le réglage d'essai KERYX_VIRUSTOTAL_URL : rien ne part vers le vrai service. `ready` donne la clé d'API

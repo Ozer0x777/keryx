@@ -23,6 +23,7 @@ def test_export_complet_sans_secret(app, db, world, alert):
     ingest(app, world["keys"]["DELTA"], alert(ALERT_CRITICAL))
     a = login(app, db, "analyst_acme")
     a.post(f"/api/v1/tickets/{ref}/comments", json={"body_html": "<p>Commentaire interne</p>"})
+    a.post(f"/api/v1/tickets/{ref}/comments", json={"body_html": "<p>Réponse au client</p>", "visible_client": True})
     adm = login(app, db, "admin")
     adm.patch("/api/v1/admin/clients/ACME", json={"wazuh_indexer_url": "https://idx.acme.example:9200",
                                                  "wazuh_index_pattern": "wazuh-alerts-*", "wazuh_indexer_source": "manager:acme",
@@ -37,7 +38,8 @@ def test_export_complet_sans_secret(app, db, world, alert):
         assert hashlib.sha256(z.read(name)).hexdigest() == digest
     tickets = json.loads(z.read("tickets.json"))
     assert [t["ref"] for t in tickets] == [ref]                                    # rien de DELTA
-    assert json.loads(z.read("commentaires.json"))[0]["body_html"].startswith("<p>Commentaire interne")
+    # L'archive est remise au client : le commentaire visible y est, le commentaire interne non (ADR-0039).
+    assert [c["body_html"] for c in json.loads(z.read("commentaires.json"))] == ["<p>Réponse au client</p>"]
     assert json.loads(z.read("alertes-brutes.json"))
     tout = b"".join(z.read(n) for n in z.namelist())
     assert b"MotDePasseSecret" not in tout and b"DELTA-" not in tout

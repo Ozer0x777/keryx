@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from . import audit, observables, recherche, sla
+from .db import verrouiller_ligne
 from .ids import rfc3339, utcnow
 from .inbox import push
 from .models import (INBOX_KINDS_CLIENT, INBOX_KINDS_EQUIPE, LINK_KINDS, InboxItem, RawAlert, SavedFilter, Template, Ticket, TicketEvent,
@@ -57,6 +58,14 @@ class PrefsIn(BaseModel):
 
 
 FILTER_KEYS = {"status", "client", "rex_en_attente", "q", "assignee", "overdue", "severity", "sort", "order"}
+
+
+def verrouiller_tickets(db: DbSession, tickets: list[Ticket]) -> set[str]:
+    """Verrou de ligne de plusieurs tickets, toujours par identifiant croissant, quel que soit l'ordre de la demande :
+    deux écritures croisées (fusion de A vers B et de B vers A, affectations en masse) attendent l'une après l'autre au
+    lieu de s'interbloquer sous PostgreSQL (ADR-0002). Les tickets sont relus : les contrôles qui suivent portent sur
+    leur état sous verrou. Renvoie les identifiants des tickets supprimés entre-temps."""
+    return {ident for ident in sorted({t.id for t in tickets}) if verrouiller_ligne(db, Ticket, ident) is None}
 
 
 def register(app, ctx) -> None:
@@ -160,8 +169,11 @@ def register(app, ctx) -> None:
         """Fusion manuelle : ce ticket est un doublon de l'autre. Les alertes brutes et les commentaires sont
         rattachés au ticket conservé, ce ticket est clos en faux positif avec un lien « doublon »."""
         staff(user)
-        src = load_ticket(db, user, ref)
-        dst = load_ticket(db, user, body.into)
+        # Cloisonnement d'abord, sans verrou ; puis les deux lignes verrouillées dans un ordre stable et relues.
+        src = load_ticket(db, user, ref, verrou=False)
+        dst = load_ticket(db, user, body.into, verrou=False)
+        if verrouiller_tickets(db, [src, dst]):
+            raise HTTPException(404, "Ticket introuvable.")
         require_open(src)
         require_open(dst)
         if src.id == dst.id or src.tenant_id != dst.tenant_id:
@@ -208,10 +220,22 @@ def register(app, ctx) -> None:
             target = db.scalars(select(User).where(User.username == body.username)).first()
             if target is None or not target.active or target.role not in ("analyst", "manager"):
                 raise HTTPException(422, "Utilisateur inconnu ou inactif.")
-        results = []
+        # Cloisonnement d'abord, sans verrou (un refus est tracé et validé tout de suite) ; puis les lignes verrouillées
+        # dans un ordre stable et relues ; les contrôles et l'affectation viennent après, dans l'ordre de la demande.
+        charges: dict[str, Ticket | HTTPException] = {}
         for r in dict.fromkeys(body.refs):
             try:
-                t = load_ticket(db, user, r)
+                charges[r] = load_ticket(db, user, r, verrou=False)
+            except HTTPException as exc:
+                charges[r] = exc
+        disparus = verrouiller_tickets(db, [x for x in charges.values() if isinstance(x, Ticket)])
+        results = []
+        for r, t in charges.items():
+            try:
+                if isinstance(t, HTTPException):
+                    raise t
+                if t.id in disparus:
+                    raise HTTPException(404, "Ticket introuvable.")
                 require_open(t)
                 if target is not None and t.tenant_id not in [x.id for x in target.tenants]:
                     raise HTTPException(422, "Utilisateur non affecté à ce client.")

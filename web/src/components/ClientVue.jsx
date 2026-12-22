@@ -35,7 +35,7 @@ export function aFaire(t) {
 
 // « À faire de votre côté » (C07) : en tête de la fiche du client, avec les boutons.
 export function ClientTodo({ t, enc, run, open }) {
-  const [status, track] = useActionStatus()
+  const [status, track, , busy] = useActionStatus()
   const items = aFaire(t)
   if (!items.length) return null
   const mesure = (m, etat) => track(() => run(() => api(`/tickets/${enc}/mesures/${m.id}`, { method: 'PATCH', json: { etat } }), tr('Votre décision est enregistrée.')))
@@ -52,10 +52,10 @@ export function ClientTodo({ t, enc, run, open }) {
             </div>
             {open && (x.kind === 'mesure' ? (
               <span className="row gap">
-                <button type="button" onClick={() => mesure(x, 'refusee')}>{tr('Refuser')}</button>
-                <button type="button" className="primary" onClick={() => mesure(x, 'acceptee')}>{tr('Autoriser')}</button>
+                <button type="button" disabled={busy} onClick={() => mesure(x, 'refusee')}>{tr('Refuser')}</button>
+                <button type="button" className="primary" disabled={busy} aria-busy={busy || undefined} onClick={() => mesure(x, 'acceptee')}>{tr('Autoriser')}</button>
               </span>
-            ) : <button type="button" onClick={() => action(x)}>{tr("C'est fait")}</button>)}
+            ) : <button type="button" disabled={busy} aria-busy={busy || undefined} onClick={() => action(x)}>{tr("C'est fait")}</button>)}
           </li>
         ))}
       </ul>
@@ -99,7 +99,7 @@ export function CeQuiSePasse({ t }) {
 export function VueClientEditor({ t, enc, run, open }) {
   const [titre, setTitre] = useState(t.titre_client || '')
   const [resume, setResume] = useState(t.resume_client || '')
-  const [status, track] = useActionStatus()
+  const [status, track, , busy] = useActionStatus()
   const changed = titre !== (t.titre_client || '') || resume !== (t.resume_client || '')
   const save = () => track(() => run(() => api(`/tickets/${enc}/vue-client`, { method: 'PUT', json: { titre_client: titre, resume_client: resume } }), tr('Vue du client enregistrée.')))
   return (
@@ -111,7 +111,7 @@ export function VueClientEditor({ t, enc, run, open }) {
       <label>{tr('Ce qui se passe (résumé pour le client)')}
         <textarea rows={4} value={resume} maxLength={10000} disabled={!open} onChange={(e) => setResume(e.target.value)}
           placeholder={tr('ex. Un programme inconnu s\'est lancé sur le serveur et a tenté de joindre une adresse extérieure. Aucune donnée sortie constatée à ce stade.')} /></label>
-      {open && <div><button type="button" className="primary" disabled={!changed} onClick={save}>{tr('Enregistrer')}</button></div>}
+      {open && <div><button type="button" className="primary" disabled={busy || !changed} aria-busy={busy || undefined} onClick={save}>{tr('Enregistrer')}</button></div>}
       <ActionStatus state={status} />
     </Section>
   )

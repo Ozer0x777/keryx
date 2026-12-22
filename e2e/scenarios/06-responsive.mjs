@@ -2,7 +2,7 @@
 import { unfoldAll } from '../harness.mjs'
 
 const PAGES = {
-  manager: ['/tickets', '/kanban', '/parc?client=ACME', '/pilotage', '/rapports', '/tickets/ACME-1', '/mitre', '/audit', '/profil'],
+  manager: ['/tickets', '/kanban', '/parc?client=ACME', '/regles', '/regles/reglages', '/pilotage', '/rapports', '/tickets/ACME-1', '/mitre', '/audit', '/profil'],
   admin: ['/admin/comptes', '/admin/clients', '/admin/cles', '/admin/mitre', '/admin/revue', '/admin/audit', '/admin/systeme'],
   client: ['/tickets', '/parc', '/tickets/ACME-1'],
 }

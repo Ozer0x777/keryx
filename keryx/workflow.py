@@ -4,7 +4,11 @@ Règles :
 - la qualification (verdict) est obligatoire avant toute sortie de l'évaluation [PDIS IV.2.1.q] ;
 - « faux_positif » exige le verdict faux_positif ; « en_reponse » exige un vrai positif ;
 - un incident de gravité Élevée ou Critique doit passer par « retour_experience »
-  après clôture (ISO/IEC 27035 : tirer les enseignements ; ISO 27002 5.27).
+  après clôture (ISO/IEC 27035 : tirer les enseignements ; ISO 27002 5.27) ;
+- un ticket clos (clôturé, faux positif, retour d'expérience) se rouvre vers « en_evaluation », par l'équipe seulement
+  et avec un motif (ADR-0027, décision 6 : la demande de réouverture du client est acceptée par le statut). La
+  réouverture efface le verdict et la date de qualification (l'ancien verdict est noté avec le motif, en interne) : le
+  ticket rouvert doit être requalifié avant toute nouvelle sortie de l'évaluation.
 """
 from __future__ import annotations
 
@@ -15,10 +19,12 @@ TRANSITIONS: dict[str, set[str]] = {
     "nouveau": {"en_evaluation"},
     "en_evaluation": {"faux_positif", "en_reponse"},
     "en_reponse": {"cloture"},
-    "cloture": {"retour_experience"},
-    "faux_positif": set(),
-    "retour_experience": set(),
+    "cloture": {"retour_experience", "en_evaluation"},
+    "faux_positif": {"en_evaluation"},
+    "retour_experience": {"en_evaluation"},
 }
+CLOS = ("faux_positif", "cloture", "retour_experience")
+REOUVERTURE = "en_evaluation"   # seul statut d'arrivée d'une réouverture : le verdict, effacé, y est à refaire
 
 
 def _visible_text(html_value: str | None) -> str:
@@ -29,6 +35,11 @@ def _visible_text(html_value: str | None) -> str:
 
 class TransitionError(ValueError):
     pass
+
+
+def est_reouverture(current: str, target: str) -> bool:
+    """Vrai pour le retour d'un ticket clos vers l'évaluation."""
+    return current in CLOS and target == REOUVERTURE
 
 
 def check_transition(current: str, target: str, verdict: str | None, rex_required: bool,

@@ -70,3 +70,5 @@ def test_mise_a_niveau_d_une_base_deja_remplie(tmp_path, monkeypatch):
         assert conn.execute(sa.text("select count(*) from notifications")).scalar() == 1
         assert conn.execute(sa.text("select attempts from notifications")).scalar() == 0
         assert conn.execute(sa.text("select count(*) from tickets")).scalar() == 1
+        # 0039 : le catalogue des règles est rempli à partir des tickets existants (ADR-0040)
+        assert conn.execute(sa.text("select tenant_id, rule_id, description, niveau from regles_client")).all() == [("t1", "1", "d", 10)]

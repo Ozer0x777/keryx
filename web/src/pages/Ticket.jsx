@@ -1,5 +1,5 @@
 import { t as tr } from '../i18n.js'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, downloadBlob } from '../api.js'
 import { useAuth } from '../App.jsx'
@@ -23,6 +23,7 @@ import Section, { OPEN_BY_STATUS, OPEN_FOR_CLIENT, PhaseContext } from '../compo
 import Stamps from '../components/Stamps.jsx'
 import { TabBar, TabPanel } from '../components/Tabs.jsx'
 import WazuhContext from '../components/WazuhContext.jsx'
+import AnalyseLlm from '../components/AnalyseLlm.jsx'
 import { useVirusTotal, VirusTotalPanel, VtPieceButton, VtPieceState } from '../components/VirusTotal.jsx'
 import RichEditor from '../components/RichEditor.jsx'
 import {
@@ -31,9 +32,10 @@ import {
 } from '../components/Unsaved.jsx'
 import { dureeLisible, isoToUtcInput, untilUtc, utcClock, utcInputNow, utcInputToIso } from '../dates.js'
 import { queuePath } from '../queue.js'
+import { destinationCommentaire, doitRelire, estOuvert, memoTexte, noticeClos, ordre } from '../fiche.js'
 import { confirmTransition, needsConfirm } from '../transitions.jsx'
 import {
-  DOMMAGES, formatUtc, IMPORTANCES, LIFECYCLE, MITRE_SOURCE, SCAN, STATUS, TLPS, TRANSITIONS, VERDICTS, isole } from '../labels.js'
+  DOMMAGES, formatUtc, heureAction, IMPORTANCES, LIFECYCLE, MITRE_SOURCE, SCAN, STATUS, TLPS, TRANSITIONS, VERDICTS, isole } from '../labels.js'
 
 // Le HTML affiché (description, commentaires, synthèse) est assaini côté serveur : composant partagé components/Html.jsx.
 
@@ -100,23 +102,24 @@ function Deadline({ label, iso, start }) {
 }
 
 // « Pour avancer » : ce qui manque pour l'étape suivante, d'après les règles déjà vérifiées par le serveur (cycle de vie
-// et dossiers incomplets). Chaque point mène au champ. Rien n'est inventé : un ticket clos n'affiche rien.
+// et dossiers incomplets). Chaque point mène au champ, désigné par l'identifiant stable de son panneau (le titre du
+// panneau est traduit, pas son identifiant). Rien n'est inventé : un ticket clos n'affiche rien.
 const VRAI_POSITIF = ['vrai_positif_avere', 'vrai_positif_non_avere']
 function NextSteps({ t, goTo }) {
   const s = t.synthese || {}
   const items = []
   const add = (ok, label, tab, section, action) => items.push({ ok, label, tab, section, action })
-  if (['nouveau', 'en_evaluation', 'en_reponse'].includes(t.status)) add(Boolean(t.assignee), tr('Ticket assigné'), 'general', 'Affectation', tr('Assigner'))
+  if (['nouveau', 'en_evaluation', 'en_reponse'].includes(t.status)) add(Boolean(t.assignee), tr('Ticket assigné'), 'general', 'affectation', tr('Assigner'))
   if (t.status === 'en_evaluation' || t.status === 'nouveau') {
-    add(Boolean(t.verdict), tr('Verdict qualifié'), 'general', 'Qualification', tr('Qualifier'))
-    if (!t.verdict || VRAI_POSITIF.includes(t.verdict)) add(Boolean(t.gravite), tr('Gravité retenue'), 'general', 'Qualification', tr('Retenir'))
-    add(t.mitre.length > 0, tr('Technique MITRE'), 'investigation', 'MITRE ATT&CK', tr('Ajouter'))
+    add(Boolean(t.verdict), tr('Verdict qualifié'), 'general', 'qualification', tr('Qualifier'))
+    if (!t.verdict || VRAI_POSITIF.includes(t.verdict)) add(Boolean(t.gravite), tr('Gravité retenue'), 'general', 'qualification', tr('Retenir'))
+    add(t.mitre.length > 0, tr('Technique MITRE'), 'investigation', 'mitre', tr('Ajouter'))
   }
   if (t.status === 'en_reponse') {
-    add(Boolean(t.gravite), tr('Gravité retenue'), 'general', 'Qualification', tr('Retenir'))
-    add(Boolean(s.chronologie && s.mode_operatoire && s.perimetre), tr('Synthèse : chronologie, mode opératoire, périmètre'), 'rex', "Synthèse de l'incident et retour d'expérience", tr('Rédiger'))
+    add(Boolean(t.gravite), tr('Gravité retenue'), 'general', 'qualification', tr('Retenir'))
+    add(Boolean(s.chronologie && s.mode_operatoire && s.perimetre), tr('Synthèse : chronologie, mode opératoire, périmètre'), 'rex', 'synthese', tr('Rédiger'))
   }
-  if (t.status === 'cloture' && t.rex_required) add(Boolean(s.rex_html), tr("Retour d'expérience (obligatoire)"), 'rex', "Synthèse de l'incident et retour d'expérience", tr('Rédiger'))
+  if (t.status === 'cloture' && t.rex_required) add(Boolean(s.rex_html), tr("Retour d'expérience (obligatoire)"), 'rex', 'synthese', tr('Rédiger'))
   if (!items.length) return null
   const rule = { nouveau: tr("Passer en évaluation ne demande rien d'autre."),
     en_evaluation: tr('Passer en réponse exige un vrai positif ; clore en faux positif exige le verdict faux positif et un motif.'),
@@ -145,16 +148,40 @@ export default function Ticket() {
   const [t, setT] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [headStatus, trackHead] = useActionStatus()
+  const [headStatus, trackHead, , headBusy] = useActionStatus()
   const [ask, dialog] = useConfirm()
   const isClient = me.role === 'client'
   const isTeam = me.role === 'analyst' || me.role === 'manager'
   const enc = encodeURIComponent(ref)
 
+  // Lecture de la fiche. Deux lectures proches : seule la réponse de la dernière est appliquée. Un échec ne retire
+  // rien de l'écran : la fiche déjà affichée et les saisies restent, l'erreur s'affiche avec « Réessayer ».
+  const lectures = useMemo(() => ordre(), [])
+  const [reading, setReading] = useState(false)
   const load = useCallback(async () => {
-    try { setT(await api(`/tickets/${enc}`)) } catch (e) { setError(e.message) }
-  }, [enc])
+    const n = lectures.depart()
+    setReading(true)
+    try {
+      const fiche = await api(`/tickets/${enc}`)
+      if (lectures.aJour(n)) { setT(fiche); setError('') }
+    } catch (e) {
+      if (lectures.aJour(n)) setError(e.message)
+    } finally {
+      if (lectures.aJour(n)) setReading(false)
+    }
+  }, [enc, lectures])
   useEffect(() => { load() }, [load])
+  // Une réponse est arrivée sur ce ticket (annoncée par la cloche) : la fiche est relue, les saisies restent.
+  const refFiche = t?.ref
+  useEffect(() => {
+    if (!refFiche) return undefined
+    const onReponse = (e) => {
+      if (!e.detail?.refs?.includes(refFiche)) return
+      load().then(() => setNotice(tr('Nouvelle réponse reçue : la fiche a été mise à jour.')))
+    }
+    window.addEventListener('keryx:reponse', onReponse)
+    return () => window.removeEventListener('keryx:reponse', onReponse)
+  }, [refFiche, load])
   // Recherche d'empreinte sur VirusTotal (ADR-0022) : null pour le client, pour l'Admin, et quand l'instance l'a coupée.
   const vt = useVirusTotal(isTeam && !!me.features?.virustotal, enc, { announce: setNotice, reload: load })
   const [tpls, setTpls] = useState([])
@@ -164,9 +191,15 @@ export default function Ticket() {
   // Exécute une action sur le ticket, annonce son succès dans la zone live (lecteurs d'écran) et recharge la fiche.
   // Un échec est levé à l'appelant : chaque section l'affiche à côté de son bouton (useActionStatus) ou dans son
   // dialogue, jamais dans un bandeau éloigné du déclencheur.
+  // Après un refus qui dit que la fiche n'est plus à jour (conflit, ticket clos, droit retiré), elle est relue avant
+  // de lever l'erreur : ni l'ancien statut ni les anciens boutons ne restent affichés.
   const run = async (fn, okMessage) => {
     setNotice('')
-    const out = await fn()
+    let out
+    try { out = await fn() } catch (e) {
+      if (doitRelire(e)) await load()
+      throw e
+    }
     if (okMessage) setNotice(okMessage)
     await load()
     return out
@@ -180,10 +213,11 @@ export default function Ticket() {
     if (window.scrollY > 0) window.scrollTo({ top: 0 })   // le nouvel onglet se lit depuis son début
   }, [setParams])
   // Mène à un panneau : son onglet, puis le panneau déplié, amené à l'écran et son premier champ en focus.
-  const goTo = useCallback((tabId, label) => {
+  // Le panneau est désigné par son identifiant (data-section), jamais par son titre : le titre change avec la langue.
+  const goTo = useCallback((tabId, sectionId) => {
     selectTab(tabId)
     setTimeout(() => {
-      const sec = document.querySelector(`section[aria-label="${label}"]`)
+      const sec = document.querySelector(`section[data-section="${sectionId}"]`)
       if (!sec) return
       const det = sec.querySelector(':scope > details'); if (det && !det.open) det.open = true
       sec.scrollIntoView({ block: 'start', behavior: 'smooth' })
@@ -202,11 +236,15 @@ export default function Ticket() {
   }, [t?.ref])
   // Raccourcis de la fiche (équipe, S13) : a pour prendre le ticket, c pour commenter, ? pour l'aide.
   const [aide, setAide] = useState(false)
+  // « Je prends » (bouton et raccourci a) : un refus du serveur s'affiche dans la barre de la fiche, comme pour un
+  // changement de statut, et un second déclenchement pendant l'envoi est ignoré.
+  const prendre = () => trackHead(() => run(() => api(`/tickets/${enc}/prise-en-charge`, { method: 'POST' }), tr('Ticket pris en charge.')),
+    tr('Pris en charge à {h}', { h: utcClock() }))
   const raccourcis = useMemo(() => ({
-    a: () => { if (t && ['nouveau', 'en_evaluation', 'en_reponse'].includes(t.status) && t.assignee_username !== me.username) run(() => api(`/tickets/${enc}/prise-en-charge`, { method: 'POST' }), tr('Ticket pris en charge.')) },
+    a: () => { if (t && estOuvert(t.status) && t.assignee_username !== me.username) prendre() },
     c: () => {
-      goTo('communication', 'Commentaires')
-      setTimeout(() => document.querySelector('section[aria-label="Commentaires"] .rich-content[contenteditable=true]')?.focus(), 120)
+      goTo('communication', 'commentaires')
+      setTimeout(() => document.querySelector('section[data-section="commentaires"] .rich-content[contenteditable=true]')?.focus(), 120)
     },
     '?': () => setAide(true),
   }), [t, me.username, enc, goTo]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -220,9 +258,13 @@ export default function Ticket() {
   const phase = useMemo(() => ({ status, open: isClient ? OPEN_FOR_CLIENT : OPEN_BY_STATUS[status] || null }), [status, isClient])
   const alertMerged = useMemo(() => (t ? alertInDescription(t) : false), [t])
 
-  if (error) return <p className="error" role="alert">{error}</p>
-  if (!t) return <p className="loading">{tr("Chargement…")}</p>
-  const open = ['nouveau', 'en_evaluation', 'en_reponse'].includes(t.status)
+  // Erreur pleine page seulement si aucune fiche n'a pu être lue ; sinon bandeau dans la page (plus bas).
+  if (!t) {
+    return error
+      ? <p className="error" role="alert">{error} <button type="button" className="small-btn" onClick={load} disabled={reading}>{tr('Réessayer')}</button></p>
+      : <p className="loading">{tr("Chargement…")}</p>
+  }
+  const open = estOuvert(t.status)
 
   // Image insérée depuis l'éditeur : déposée sans visibilité client (embedded). Le serveur la rend visible au moment où
   // un contenu visible par le client (commentaire visible, description) qui la référence est enregistré.
@@ -254,6 +296,20 @@ export default function Ticket() {
   }, tr('Export IODEF téléchargé.'))
 
   const setStatus = (s) => () => run(() => api(`/tickets/${enc}/status`, { method: 'POST', json: { status: s } }), tr('Statut : {s}.', { s: STATUS[s].label }))
+  // Réouverture d'un ticket clos (ADR-0027) : par l'équipe, vers « En évaluation », avec un motif interne.
+  const rouvrir = async () => {
+    const r = await ask({
+      title: tr('Rouvrir {ref} ?', { ref: t.ref }),
+      body: <>
+        <p>{tr("Le ticket repasse au statut « En évaluation » : commentaires, dépôts et qualification redeviennent possibles.")}</p>
+        <p>{tr("Le client {client} voit le changement de statut et en est prévenu, mais pas le motif ci-dessous : il reste interne et figure au registre des actions.", { client: t.client })}</p>
+      </>,
+      fields: [{ name: 'reason', type: 'textarea', label: tr('Motif de la réouverture (interne)'), minLength: 10, maxLength: 1000 }],
+      confirm: tr('Rouvrir le ticket'),
+      action: ({ reason }) => run(() => api(`/tickets/${enc}/status`, { method: 'POST', json: { status: 'en_evaluation', reason } }), tr('Statut : {s}.', { s: STATUS.en_evaluation.label })),
+    })
+    if (r) trackHead(async () => {}, tr('Ticket rouvert à {h}', { h: utcClock() }))
+  }
   const transition = async (s) => {
     const msg = tr('Statut : {s}.', { s: STATUS[s].label })
     if (!needsConfirm(s)) { trackHead(setStatus(s), msg); return }
@@ -330,7 +386,7 @@ export default function Ticket() {
                 ? <>{t.assignee}{t.assignee_active === false ? ` ${tr('(inactif)')}` : ''}</>
                 : open ? <span className="pill warn">{tr('Non assigné')}</span> : tr('Personne')}
                 {open && t.assignee_username !== me.username && (
-                  <> <button type="button" className="small" onClick={() => run(() => api(`/tickets/${enc}/prise-en-charge`, { method: 'POST' }), tr('Ticket pris en charge.'))}>{tr('Je prends')}</button></>
+                  <> <button type="button" className="small" onClick={prendre} disabled={headBusy} aria-busy={headBusy || undefined}>{tr('Je prends')}</button></>
                 )}</dd>
             </div>
             <div>
@@ -345,6 +401,12 @@ export default function Ticket() {
       {/* Zone live conservée pour les lecteurs d'écran ; le retour visible est au bouton de chaque section. */}
       <p className="sr-only" role="status" aria-live="polite">{notice}</p>
       {dialog}
+      {error && (
+        <p className="banner danger reload-error" role="alert">
+          {tr('Mise à jour de la fiche impossible : {e}', { e: error })} {tr("L'affichage et vos saisies sont conservés.")}{' '}
+          <button type="button" className="small-btn" onClick={load} disabled={reading} aria-busy={reading || undefined}>{tr('Réessayer')}</button>
+        </p>
+      )}
       {t.rex_en_attente && <p className="banner warn">{tr("Incident {sev} clôturé : le retour d'expérience est obligatoire (section Synthèse).", { sev: tr(t.gravite || t.criticite_initiale) })}</p>}
 
       {t.crisis && <p className="sr-only" role="status">{tr("MODE CRISE actif sur ce ticket : toute décision et toute action sont consignées dans le registre de crise.")}</p>}
@@ -361,10 +423,12 @@ export default function Ticket() {
               <div className="row wrap gap ticket-steps">
                 {/* Un seul bouton primaire : l'étape suivante normale, placée en dernier ; l'issue alternative est secondaire. */}
                 {[...(TRANSITIONS[t.status] || [])].sort((a, b) => (a === MAIN_NEXT[t.status]) - (b === MAIN_NEXT[t.status])).map((s) => (
-                  <button type="button" key={s} className={s === MAIN_NEXT[t.status] ? 'primary' : undefined} onClick={() => transition(s)}>
+                  <button type="button" key={s} className={s === MAIN_NEXT[t.status] ? 'primary' : undefined} onClick={() => transition(s)}
+                    disabled={headBusy} aria-busy={headBusy || undefined}>
                     → {STATUS[s].label}
                   </button>
                 ))}
+                {!open && <button type="button" onClick={rouvrir} disabled={headBusy}>{tr('Rouvrir le ticket…')}</button>}
               </div>
             </div>
             <TabBar idBase="ticket" label={tr('Sections de la fiche')} active={tab} onSelect={selectTab}
@@ -394,6 +458,8 @@ export default function Ticket() {
             </div>
           </TabPanel>
           <TabPanel id="investigation" idBase="ticket" active={tab === 'investigation'}>
+            {/* Monté pour toute l'équipe : fonction coupée, l'historique des analyses reste consultable (actions grisées). */}
+            <AnalyseLlm t={t} enc={enc} reload={load} actifInstance={!!me.features?.analyse_llm} />
             {!alertMerged && <AlertBlock t={t} />}
             {t.wazuh?.context && <WazuhContext t={t} enc={enc} run={run} open={open} />}
             <Mitre t={t} enc={enc} run={run} open={open} />
@@ -402,14 +468,14 @@ export default function Ticket() {
             {alertMerged && !t.wazuh?.context && <p className="muted">{tr("L'alerte Wazuh est reprise dans la description (onglet Vue générale).")}</p>}
           </TabPanel>
           <TabPanel id="preuves" idBase="ticket" active={tab === 'preuves'}>
-            <Attachments t={t} enc={enc} me={me} run={run} vt={vt} />
+            <Attachments t={t} enc={enc} me={me} run={run} vt={vt} open={open} />
             {vt && <VirusTotalPanel t={t} enc={enc} vt={vt} />}
             <Events t={t} />
           </TabPanel>
           <TabPanel id="communication" idBase="ticket" active={tab === 'communication'}>
             <VueClientEditor t={t} enc={enc} run={run} open={open} />
             <SuiviClient t={t} enc={enc} isClient={false} run={run} open={open} />
-            <Comments t={t} enc={enc} isClient={isClient} me={me} run={run} onImage={uploadImage} templates={templates('commentaire')} />
+            <Comments t={t} enc={enc} isClient={isClient} me={me} run={run} onImage={uploadImage} templates={templates('commentaire')} open={open} />
           </TabPanel>
           <TabPanel id="rex" idBase="ticket" active={tab === 'rex'}>
             <Synthese t={t} enc={enc} run={run} onImage={uploadImage} templates={templates('synthese')} />
@@ -428,8 +494,8 @@ export default function Ticket() {
             <CeQuiSePasse t={t} />
             <Mesures t={t} enc={enc} run={run} isClient open={open} />
             <SuiviClient t={t} enc={enc} isClient run={run} open={open} />
-            <Comments t={t} enc={enc} isClient={isClient} me={me} run={run} onImage={uploadImage} templates={templates('commentaire')} />
-            <Attachments t={t} enc={enc} me={me} run={run} vt={vt} />
+            <Comments t={t} enc={enc} isClient={isClient} me={me} run={run} onImage={uploadImage} templates={templates('commentaire')} open={open} />
+            <Attachments t={t} enc={enc} me={me} run={run} vt={vt} open={open} />
             <details className="card section tech-details">
               <summary><h2>{tr("Détails techniques de l'alerte")}</h2><span className="fold-summary">{tr('règle, machine, journal brut, registre des actions')}</span></summary>
               <Description t={t} enc={enc} canEdit={false} run={run} onImage={uploadImage} alertMerged={false} />
@@ -468,7 +534,8 @@ function BodyHistory({ enc, current }) {
 }
 
 function Description({ t, enc, canEdit, run, onImage, alertMerged }) {
-  const [status, track] = useActionStatus()
+  const [status, track, , busy] = useActionStatus()
+  const [ask, dialog] = useConfirm()
   const [editing, setEditing] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
   const [html, setHtml] = useState(t.body_html)
@@ -484,8 +551,13 @@ function Description({ t, enc, canEdit, run, onImage, alertMerged }) {
         <>
           <RichEditor value={html} onChange={setHtml} label={tr("Description du ticket")} onImage={onImage} minHeight={200} />
           <div className="row gap end">
-            <button type="button" onClick={() => setEditing(false)}>{tr("Annuler")}</button>
-            <button type="button" className="primary" onClick={async () => {
+            <button type="button" disabled={busy} onClick={async () => {
+              // Une saisie modifiée n'est pas jetée sur un seul clic.
+              if (dirty && !await ask({ title: tr('Abandonner les modifications de la description ?'), body: <p>{tr('Le texte saisi sera perdu ; la description enregistrée ne change pas.')}</p>,
+                confirm: tr('Abandonner les modifications'), cancel: tr('Continuer la saisie'), danger: true })) return
+              setEditing(false)
+            }}>{tr("Annuler")}</button>
+            <button type="button" className="primary" disabled={busy} aria-busy={busy || undefined} onClick={async () => {
               if (await track(() => run(() => api(`/tickets/${enc}/body`, { method: 'PUT', json: { body_html: html } }), tr('Description enregistrée (version précédente conservée).')))) setEditing(false)
             }}>{tr("Enregistrer")}</button>
           </div>
@@ -493,6 +565,7 @@ function Description({ t, enc, canEdit, run, onImage, alertMerged }) {
         </>
       ) : <Html html={t.body_html} highlight />}
       {!editing && status?.ok && <p className="saved-note"><ActionStatus state={status} /></p>}
+      {dialog}
       {alertMerged && (
         // La description reprend déjà la règle, sa description et l'agent : seules les autres données de l'alerte sont ajoutées.
         <div className="alert-extra">
@@ -542,7 +615,7 @@ function AlertBlock({ t }) {
   )
 }
 
-function Attachments({ t, enc, me, run, vt }) {
+function Attachments({ t, enc, me, run, vt, open }) {
   const isClient = me.role === 'client'
   const isTeam = !isClient
   const [form, setFormState] = useState(null)
@@ -552,9 +625,10 @@ function Attachments({ t, enc, me, run, vt }) {
   const [extDirty, setExtDirty] = useState(false)
   const setForm = (v) => { setFormState(v); setFormDirty(false) }
   const setExt = (v) => { setExtState(v); setExtDirty(false) }
-  useUnsaved('piece', tr('dépôt de pièce'), !!form && formDirty)
-  useUnsaved('preuve-externe', tr('preuve externe'), !!ext && extDirty)
-  const [status, track] = useActionStatus()          // dépôt et déclaration : à côté du bouton du formulaire
+  useUnsaved('piece', tr('dépôt de pièce'), open && !!form && formDirty)
+  useUnsaved('preuve-externe', tr('preuve externe'), open && !!ext && extDirty)
+  const [status, track, , busy] = useActionStatus()   // dépôt et déclaration : à côté du bouton du formulaire
+  const closedId = useId()
   const [rowStatus, setRowStatus] = useState(null)   // { id, ok | error } : dans la ligne de la pièce concernée
   const [ask, dialog] = useConfirm()
 
@@ -617,11 +691,13 @@ function Attachments({ t, enc, me, run, vt }) {
   }
 
   return (
-    <Section id="preuves" filled={t.attachments.length > 0} title={isClient ? tr('Éléments déposés') : tr('Registre des preuves')} summary={<>{t.attachments.length || null}<UnsavedBadge show={(!!form && formDirty) || (!!ext && extDirty)} /></>} tools={<>
-        {isTeam && <button type="button" onClick={() => { setExt(true); setForm(null) }}>{tr("Déclarer une preuve externe")}</button>}
-        <button type="button" className="dark" onClick={() => { setForm(true); setExt(null) }}>{tr('Déposer un fichier ({n} Mo max)', { n: t.attachment_max_mb ?? 20 })}</button>
+    <Section id="preuves" filled={t.attachments.length > 0} title={isClient ? tr('Éléments déposés') : tr('Registre des preuves')} summary={<>{t.attachments.length || null}<UnsavedBadge show={open && ((!!form && formDirty) || (!!ext && extDirty))} /></>} tools={<>
+        {/* Ticket clos : le serveur refuse tout dépôt (409). Les boutons restent visibles, grisés, avec le motif. */}
+        {isTeam && <button type="button" disabled={!open} aria-describedby={open ? undefined : closedId} onClick={() => { setExt(true); setForm(null) }}>{tr("Déclarer une preuve externe")}</button>}
+        <button type="button" className="dark" disabled={!open} aria-describedby={open ? undefined : closedId} onClick={() => { setForm(true); setExt(null) }}>{tr('Déposer un fichier ({n} Mo max)', { n: t.attachment_max_mb ?? 20 })}</button>
       </>}>
-      {form && (
+      {!open && <p className="field-hint closed-note" id={closedId}>{tr("Ticket clos : aucun dépôt n'est possible, la chaîne de possession est figée. Les pièces restent consultables.")}</p>}
+      {open && form && (
         <form className="subform" onSubmit={submit} onInput={() => setFormDirty(true)}>
           <label>{tr("Fichier (archive ZIP, PNG, JPEG ou WebP)")}<input type="file" name="file" accept=".zip,image/png,image/jpeg,image/webp" required /></label>
           <label>{tr("Description (obligatoire)")}<input name="description" minLength={3} required /></label>
@@ -631,12 +707,12 @@ function Attachments({ t, enc, me, run, vt }) {
           </div>
           <label>{tr("Méthode de collecte (obligatoire)")}<input name="method" minLength={3} placeholder={tr("ex. export du journal du pare-feu")} required /></label>
           {!isClient && <label className="check"><input type="checkbox" name="visible_client" value="true" /> {tr("Visible par le client")}</label>}
-          <p className="muted small">{tr("L'archive n'est jamais décompressée par Keryx. Analyse antivirus automatique quand ClamAV est configuré.")}</p>
-          <div className="row gap end"><button type="button" onClick={() => setForm(null)}>{tr("Annuler")}</button><button className="primary">{tr("Déposer")}</button></div>
+          <p className="muted small">{tr("L'archive n'est jamais extraite par Keryx : elle est seulement contrôlée en mémoire. Analyse antivirus automatique quand ClamAV est configuré.")}</p>
+          <div className="row gap end"><button type="button" onClick={() => setForm(null)} disabled={busy}>{tr("Annuler")}</button><button className="primary" disabled={busy} aria-busy={busy || undefined}>{tr("Déposer")}</button></div>
           {status?.error && <ActionStatus state={status} />}
         </form>
       )}
-      {ext && (
+      {open && ext && (
         <form className="subform" onSubmit={submitExt} onInput={() => setExtDirty(true)}>
           <p className="muted small">{tr('Pour une preuve de plus de {n} Mo (image disque, dump mémoire, pcap) conservée hors de Keryx, sur un support hors ligne.', { n: t.attachment_max_mb ?? 20 })}</p>
           <label>{tr("Nom")}<input name="filename" required /></label>
@@ -649,7 +725,7 @@ function Attachments({ t, enc, me, run, vt }) {
           <label>{tr("Empreinte SHA-256")}<input name="sha256" pattern="[0-9a-fA-F]{64}" className="mono" required /></label>
           <label>{tr("Lieu de conservation")}<input name="location" minLength={3} placeholder={tr("ex. coffre hors ligne n°2")} required /></label>
           <label>{tr("Sensibilité")}<select name="sensitivity" defaultValue={tlpAuMoins(t.tlp, t.tlp_plancher)}>{TLPS.map((x) => <option key={x} disabled={tlpSous(x, t.tlp_plancher)}>{x}</option>)}</select></label>
-          <div className="row gap end"><button type="button" onClick={() => setExt(null)}>{tr("Annuler")}</button><button className="primary">{tr("Déclarer")}</button></div>
+          <div className="row gap end"><button type="button" onClick={() => setExt(null)} disabled={busy}>{tr("Annuler")}</button><button className="primary" disabled={busy} aria-busy={busy || undefined}>{tr("Déclarer")}</button></div>
           {status?.error && <ActionStatus state={status} />}
         </form>
       )}
@@ -697,7 +773,7 @@ function Synthese({ t, enc, run, onImage, templates }) {
     compromission_initiale: isoToUtcInput(s.compromission_initiale),
     chronologie: s.chronologie || '', mode_operatoire: s.mode_operatoire || '', perimetre: s.perimetre || '', rex_html: s.rex_html || '',
   })
-  const [status, track] = useActionStatus()
+  const [status, track, , busy] = useActionStatus()
   const editable = !['faux_positif', 'retour_experience'].includes(t.status)
   const [saved, setSaved] = useState(v)   // dernier état enregistré
   const dirty = editable && JSON.stringify(v) !== JSON.stringify(saved)
@@ -733,7 +809,7 @@ function Synthese({ t, enc, run, onImage, templates }) {
       <RichEditor value={v.perimetre} onChange={(x) => setV({ ...v, perimetre: x })} label={tr("Périmètre")} templates={templates} minHeight={80} />
       <h3>{tr("Retour d'expérience")} {t.rex_required && <span className="pill warn">{tr("obligatoire")}</span>}</h3>
       <RichEditor value={v.rex_html} onChange={(x) => setV({ ...v, rex_html: x })} label={tr("Retour d'expérience")} templates={templates} onImage={onImage} minHeight={80} />
-      <div className="row gap end wrap"><ActionStatus state={status} /><button type="button" className="primary" onClick={save}>{tr("Enregistrer la synthèse")}</button></div>
+      <div className="row gap end wrap"><ActionStatus state={status} /><button type="button" className="primary" onClick={save} disabled={busy} aria-busy={busy || undefined}>{tr("Enregistrer la synthèse")}</button></div>
     </Section>
   )
 }
@@ -777,7 +853,9 @@ function useOlder(ref, kind, items, older) {
 }
 
 // Texte brut d'un commentaire (HTML assaini par le serveur) pour le fil d'activité : jamais réinjecté comme HTML.
-const texteDe = (html) => { const d = document.createElement('div'); d.innerHTML = html || ''; return (d.textContent || '').replace(/\s+/g, ' ').trim() }
+// L'analyse est inerte (textOf) : les images du commentaire ne sont pas demandées au serveur, donc aucune consultation
+// n'est inscrite dans la chaîne de possession. Le texte est mémorisé par commentaire.
+const texteCommentaire = memoTexte((html) => textOf(html).trim())
 
 // Registre des actions, avec un fil d'activité unifié au choix (S09) : « Actions » (le registre tel quel), « Tout »
 // (actions et commentaires dans un seul fil daté, les occurrences d'alerte successives regroupées en une ligne),
@@ -787,7 +865,7 @@ function Events({ t }) {
   const [vue, setVue] = useState('actions')
   const lignes = useMemo(() => {
     const actions = ev.all.map((e) => ({ kind: 'action', ts: e.ts, e }))
-    const comments = (t.comments || []).map((c) => ({ kind: 'comment', ts: c.created_at, c }))
+    const comments = (t.comments || []).map((c) => ({ kind: 'comment', ts: c.created_at, c, texte: texteCommentaire(c.id, c.body_html).slice(0, 280) }))
     if (vue === 'actions') return actions
     if (vue === 'commentaires') return comments
     const fil = [...actions, ...comments].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
@@ -827,7 +905,7 @@ function Events({ t }) {
             <span className="mono small muted">{formatUtc(x.c.created_at)}</span>
             <span className="strong">{x.c.author}</span>
             <span><span className="muted">{x.c.visible_client ? tr('a commenté · visible du client') : tr('a commenté · interne')}</span>
-              <span className="comment-snippet">{texteDe(x.c.body_html).slice(0, 280)}</span></span>
+              <span className="comment-snippet">{x.texte}</span></span>
           </li>
         ))}
       </ol>
@@ -835,7 +913,7 @@ function Events({ t }) {
   )
 }
 
-function Comments({ t, enc, isClient, me, run, onImage, templates }) {
+function Comments({ t, enc, isClient, me, run, onImage, templates, open }) {
   // Brouillon de la zone de saisie : sessionStorage de l'onglet seulement (ADR-0024), restauré au retour sur la fiche.
   const cm = useOlder(t.ref, 'comments', t.comments, t.comments_older)
   const key = draftKey(me.username, t.ref)
@@ -843,11 +921,15 @@ function Comments({ t, enc, isClient, me, run, onImage, templates }) {
   const [restored, setRestored] = useState(() => !!readDraft(key))
   const setHtml = (v) => { setHtmlState(v); writeDraft(key, v); setRestored(false) }
   const [visible, setVisible] = useState(isClient)
-  const [status, track, setStatus] = useActionStatus()
+  const [status, track, setStatus, busy] = useActionStatus()
   const [ask, dialog] = useConfirm()
-  const dirty = !!html.trim()
+  const destId = useId()
+  // Ticket clos : le serveur refuse tout commentaire (409) ; un brouillon resté là n'est plus une saisie à enregistrer.
+  const dirty = open && !!html.trim()
   useUnsaved('commentaire', tr('commentaire'), dirty)
+  const dest = destinationCommentaire({ isClient, visible, client: t.client })
   const post = async () => {
+    if (busy || !open) return
     if (!html.trim()) { setStatus({ error: tr('Le commentaire est vide.') }); return }
     const send = () => run(() => api(`/tickets/${enc}/comments`, { method: 'POST', json: { body_html: html, visible_client: visible } }), tr('Commentaire publié.'))
     let ok
@@ -860,11 +942,12 @@ function Comments({ t, enc, isClient, me, run, onImage, templates }) {
         action: send,
       })
       ok = !!r
-      if (ok) track(async () => {}, tr('Publié à {h}', { h: utcClock() }))
+      if (ok) track(async () => {}, tr('Publié au client à {h}', { h: heureAction() }))
     } else {
-      ok = await track(send, tr('Publié à {h}', { h: utcClock() }))
+      ok = await track(send, isClient ? tr('Publié à {h}', { h: heureAction() }) : tr('Publié en interne à {h}', { h: heureAction() }))
     }
-    if (ok) { writeDraft(key, ''); setHtmlState(''); setRestored(false) }
+    // Après l'envoi, le choix revient à « interne » : la publication au client se décide à chaque commentaire.
+    if (ok) { writeDraft(key, ''); setHtmlState(''); setRestored(false); setVisible(isClient) }
   }
   const saveTemplate = async () => {
     const r = await ask({
@@ -881,24 +964,45 @@ function Comments({ t, enc, isClient, me, run, onImage, templates }) {
       {cm.total === 0 && <p className="muted">{tr("Aucun commentaire.")}</p>}
       {cm.button}
       {cm.all.map((c, i) => (
-        <div key={c.id || i} className={`comment ${c.visible_client ? 'public' : 'internal'}${isClient && c.author === me.display_name ? ' mine' : ''}`}>
-          <div className="comment-head">{c.visible_client ? (isClient ? '' : tr('VISIBLE CLIENT · ')) : tr('INTERNE · ')}{c.author} · {formatUtc(c.created_at)}</div>
+        <div key={c.id || i} className={`comment ${c.visible_client ? 'public' : 'internal'}${c.source === 'llm' ? ' llm' : ''}${isClient && c.author === me.display_name ? ' mine' : ''}`}>
+          <div className="comment-head">{c.visible_client ? (isClient ? '' : tr('VISIBLE CLIENT · ')) : tr('INTERNE · ')}{c.source === 'llm' ? tr('ANALYSE AUTOMATIQUE · ') : c.source === 'retour' ? tr("RETOUR SUR L'ANALYSE · ") : ''}{c.author} · {formatUtc(c.created_at)}</div>
           <Html html={c.body_html} />
         </div>
       ))}
-      <h3>{isClient ? tr('Votre réponse') : tr('Nouveau commentaire')} <UnsavedBadge show={dirty} /></h3>
-      {restored && <p className="muted small" role="status">{tr("Brouillon retrouvé : il n'a pas été publié. Il reste dans cet onglet seulement.")}</p>}
-      <RichEditor value={html} onChange={setHtml} label={tr("Nouveau commentaire")} templates={templates} onImage={onImage} />
-      <div className="row gap between">
-        {!isClient ? <label className="check"><input type="checkbox" checked={visible} onChange={(e) => setVisible(e.target.checked)} /> {tr("Visible par le client")}</label> : <span />}
-        <div className="row gap">
-          {!isClient && <button type="button" onClick={saveTemplate} disabled={!html.trim()}>{tr("Enregistrer comme modèle")}</button>}
-          <button type="button" className="dark" onClick={post}>{tr("Publier")}</button>
-        </div>
-      </div>
-      <div className="row end"><ActionStatus state={status} /></div>
+      {open ? (
+        <>
+          <h3>{isClient ? tr('Votre réponse') : tr('Nouveau commentaire')} <UnsavedBadge show={dirty} /></h3>
+          {restored && <p className="muted small" role="status">{tr("Brouillon retrouvé : il n'a pas été publié. Il reste dans cet onglet seulement.")}</p>}
+          <RichEditor value={html} onChange={setHtml} label={isClient ? tr('Votre réponse') : tr("Nouveau commentaire")} templates={templates} onImage={onImage} />
+          <div className="row gap between">
+            {!isClient ? <label className="check"><input type="checkbox" checked={visible} disabled={busy} aria-describedby={destId} onChange={(e) => setVisible(e.target.checked)} /> {tr("Visible par le client")}</label> : <span />}
+            <div className="row gap">
+              {!isClient && <button type="button" onClick={saveTemplate} disabled={busy || !html.trim()}>{tr("Enregistrer comme modèle")}</button>}
+              <button type="button" className="dark" onClick={post} disabled={busy} aria-busy={busy || undefined} aria-describedby={destId}>{tr("Publier")}</button>
+            </div>
+          </div>
+          {/* À qui part le commentaire, dit avant l'envoi : interne par défaut pour l'équipe, et le client ne voit alors rien. */}
+          <p id={destId} className={`comment-dest ${dest.cls}`}>
+            {!isClient && <strong>{visible ? tr('Visible du client') : tr('Interne')}</strong>}{!isClient && ' · '}{dest.texte}
+          </p>
+          <div className="row end">{busy ? <span className="muted small" role="status">{tr('Publication en cours…')}</span> : <ActionStatus state={status} />}</div>
+          {!isClient && <p className="muted small">{tr("Mentionnez un collègue avec @identifiant : il recevra une notification.")}</p>}
+        </>
+      ) : (
+        <>
+          <p className="banner warn closed-note" role="note">{noticeClos(isClient)}</p>
+          {html.trim() && (
+            // Brouillon resté dans l'onglet : montré en texte seul pour pouvoir le recopier, il ne peut plus être publié.
+            <div className="draft-kept">
+              <p className="muted small">{tr("Brouillon non publié, conservé dans cet onglet :")}</p>
+              <p className="prewrap">{textOf(html).trim()}</p>
+              <button type="button" className="small-btn" onClick={() => { writeDraft(key, ''); setHtmlState(''); setRestored(false) }}>{tr('Effacer le brouillon')}</button>
+            </div>
+          )}
+          <div className="row end"><ActionStatus state={status} /></div>
+        </>
+      )}
       {dialog}
-      {!isClient && <p className="muted small">{tr("Mentionnez un collègue avec @identifiant : il recevra une notification.")}</p>}
     </Section>
   )
 }
@@ -910,12 +1014,17 @@ function Qualification({ t, enc, run, open }) {
   const [motifTlp, setMotifTlp] = useState('')
   const sousPlancher = v.tlp !== t.tlp && tlpSous(v.tlp, t.tlp_plancher)
   const verdictLocked = !['nouveau', 'en_evaluation'].includes(t.status)
-  const [status, track] = useActionStatus()
+  // Réouverture : le verdict effacé par le serveur l'est aussi dans le formulaire, la requalification est à refaire.
+  useEffect(() => { if (!t.verdict) setV((x) => ({ ...x, verdict: '' })) }, [t.verdict])
+  const [status, track, setStatus, busy] = useActionStatus()
+  const motifTlpCourt = sousPlancher && me.role === 'manager' && motifTlp.trim().length < 10
   // Modifié = différent de ce que la fiche affiche (rechargée après un enregistrement).
   const dirty = open && (v.verdict !== (t.verdict || '') || v.dommages !== (t.dommages || '') || v.importance !== t.importance
     || v.impact !== (t.impact || '') || v.risque !== (t.risque || '') || v.tlp !== t.tlp || v.niveau !== t.niveau_classification)
   useUnsaved('qualification', tr('qualification'), dirty)
   const save = () => {
+    // Le motif est contrôlé ici : le champ n'est pas dans un formulaire, ses attributs seuls ne bloquent rien.
+    if (motifTlpCourt) { setStatus({ error: tr('Le motif du passage sous le TLP plancher doit compter au moins 10 caractères.') }); return }
     const json = { importance: v.importance, impact: v.impact, risque: v.risque, tlp: v.tlp, niveau_classification: v.niveau }
     if (sousPlancher) json.motif_tlp = motifTlp
     if (v.verdict && !verdictLocked) json.verdict = v.verdict
@@ -955,7 +1064,7 @@ function Qualification({ t, enc, run, open }) {
         // de la proposition.
         <div className="proposal" data-testid="severity-proposal">
           <p className="small">{tr('Gravité proposée : {g}, avec des dommages « {d} » (d\'après la criticité initiale {c} et l\'importance de l\'équipement). À confirmer.', { g: tr(t.proposition.gravite), d: DOMMAGES[t.proposition.dommages], c: tr(t.proposition.criticite) })}</p>
-          <button type="button" onClick={() => {
+          <button type="button" disabled={busy} onClick={() => {
             setV({ ...v, dommages: t.proposition.dommages })
             track(() => run(() => api(`/tickets/${enc}/qualification`, { method: 'POST', json: { dommages: t.proposition.dommages, from_proposal: true } }), tr('Gravité proposée retenue.')))
           }}>{tr('Retenir cette gravité')}</button>
@@ -976,10 +1085,10 @@ function Qualification({ t, enc, run, open }) {
       </select></label>
       {sousPlancher && me.role === 'manager' && (
         <label>{tr('Motif du passage sous le TLP plancher (10 caractères au moins)')}
-          <textarea rows="2" value={motifTlp} required minLength={10} onChange={(e) => setMotifTlp(e.target.value)} />
+          <textarea rows="2" value={motifTlp} required minLength={10} aria-invalid={status?.error && motifTlpCourt ? 'true' : undefined} onChange={(e) => setMotifTlp(e.target.value)} />
         </label>
       )}
-      {open && <button type="button" className="primary wide" onClick={save}>{tr("Enregistrer")}</button>}
+      {open && <button type="button" className="primary wide" onClick={save} disabled={busy} aria-busy={busy || undefined}>{tr("Enregistrer")}</button>}
       <ActionStatus state={status} />
     </Section>
   )
@@ -992,7 +1101,7 @@ function Mitre({ t, enc, run, open }) {
   useUnsaved('mitre', tr('MITRE'), mitreDirty)
   const [q, setQ] = useState('')
   const [found, setFound] = useState([])
-  const [status, track] = useActionStatus()
+  const [status, track, , busy] = useActionStatus()
   useEffect(() => {
     if (q.trim().length < 2) { setFound([]); return undefined }
     const h = setTimeout(() => api('/mitre/techniques', { params: { q } }).then((r) => setFound(r.items)).catch(() => setFound([])), 250)
@@ -1019,7 +1128,7 @@ function Mitre({ t, enc, run, open }) {
           )}
           <label>{tr("Techniques (ex. T1110, T1543.003)")}<input className="mono" value={text} onChange={(e) => setText(e.target.value)} /></label>
           <div className="row gap wrap">
-            <button type="button" onClick={() => track(() => run(() => api(`/tickets/${enc}/mitre`, {
+            <button type="button" disabled={busy} aria-busy={busy || undefined} onClick={() => track(() => run(() => api(`/tickets/${enc}/mitre`, {
               method: 'POST', json: { techniques: text.split(/[\s,;]+/).filter(Boolean).map((x) => x.toUpperCase()) },
             }), tr('MITRE corrigé (tracé).')))}>{tr("Corriger (tracé)")}</button>
             <ActionStatus state={status} />
@@ -1032,13 +1141,13 @@ function Mitre({ t, enc, run, open }) {
 
 function Assignment({ t, enc, run, open }) {
   const [people, setPeople] = useState([])
-  const [status, track] = useActionStatus()
+  const [status, track, , busy] = useActionStatus()
   useEffect(() => { api(`/tickets/${enc}/assignables`).then((r) => setPeople(r.items)).catch(() => {}) }, [enc])
   return (
     <Section id="affectation" title={tr("Affectation")} summary={t.assignee || tr('Personne')}>
       <label>{tr('Assigné à')}
         {/* Valeur fondée sur l'identifiant de l'assigné (unique), pas sur son nom affiché (deux comptes peuvent porter le même). */}
-        <select disabled={!open} value={t.assignee_username || ''}
+        <select disabled={!open || busy} aria-busy={busy || undefined} value={t.assignee_username || ''}
           onChange={(e) => { const username = e.target.value || null; track(() => run(() => api(`/tickets/${enc}/assign`, { method: 'POST', json: { username } }), tr('Affectation enregistrée.'))) }}>
           <option value="">{tr("Personne")}</option>
           {t.assignee_username && !people.some((p) => p.username === t.assignee_username) &&

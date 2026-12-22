@@ -12,6 +12,7 @@ Toutes les variables d'environnement lues par Keryx. Le kit Docker (`deploy/dock
 | `KERYX_SYNC_HOST`, `KERYX_SYNC_PORT` | Portail : adresse et port de l'interface de synchronisation, en TLS mutuel (`keryx portail-serve`) | `0.0.0.0`, 8443 |
 | `KERYX_DATABASE_URL` | SQLite (tests) ou PostgreSQL, ex. `postgresql+psycopg://u:p@hôte/base` (production) | `sqlite:///./keryx.db` |
 | `KERYX_MAX_BODY_BYTES` | Taille maximale d'une requête ordinaire, contrôlée avant lecture, voir `docs/exploitation.md` | `2097152` |
+| `KERYX_DEPOT_PIECE_USER_LIMIT` | Dépôts de pièces par minute et par utilisateur (réponse 429 au-delà) ; le rejeu des saisies d'un portail n'est pas compté, voir ADR-0008 | 30 |
 | `KERYX_OIDC_PROVIDERS`, `KERYX_OIDC_ENFORCE`, `KERYX_OIDC_REQUIRED_ACR`, `KERYX_OIDC_ALLOW_HTTP` | SSO OpenID Connect (Keycloak), voir `docs/exploitation.md` et ADR-0017 | désactivé |
 | `KERYX_STORAGE`, `KERYX_S3_*`, `KERYX_QUARANTINE_PASSWORD` | Stockage objet S3 chiffré avant envoi ; mot de passe de l'archive de quarantaine, voir ADR-0019 | disque ; « infected » |
 | `KERYX_TSA_URL`, `KERYX_TSA_CA_FILE`, `KERYX_TSA_USER`/`_PASSWORD`/`_BEARER`/`_CLIENT_CERT`/`_CLIENT_KEY`, `KERYX_TSA_POLICY_OID` | Horodatage de confiance RFC 3161 (autorité à choisir dans l'UE), voir ADR-0018 | désactivé |
@@ -20,12 +21,20 @@ Toutes les variables d'environnement lues par Keryx. Le kit Docker (`deploy/dock
 | `KERYX_VIRUSTOTAL_ENABLED` | Recherche d'une empreinte de fichier sur VirusTotal (**service externe hors UE**, dérogation ADR-0022) : seule l'empreinte sort, avec la clé d'API que chaque analyste saisit dans son profil. `false` coupe la fonction pour toute l'instance | `true` |
 | `KERYX_VIRUSTOTAL_USER_LIMIT`, `KERYX_VIRUSTOTAL_CLIENT_LIMIT`, `KERYX_VIRUSTOTAL_PROXY` | Recherches VirusTotal par minute, par utilisateur et par client ; mandataire HTTP explicite de cette sortie (les variables `HTTP_PROXY` ne sont pas lues) | 4 et 20 ; aucun |
 | `KERYX_VIRUSTOTAL_URL`, `KERYX_VIRUSTOTAL_ALLOW_LOOPBACK` | **Essais seulement** : adresse d'un faux VirusTotal (HTTPS, ou HTTP sur la boucle locale avec la dérogation). Ne pas régler en production | `https://www.virustotal.com` ; refusée |
+| `KERYX_LLM_ACTIF` | Analyse des tickets par un modèle de langage **local** (ADR-0039, `docs/analyse-llm.md`) : met chaque nouveau ticket en file, le modèle écrit un commentaire interne que l'analyste évalue. Rien ne sort de la machine | `false` |
+| `KERYX_LLM_URL`, `KERYX_LLM_MODELE` | Serveur du modèle (API compatible OpenAI, ex. `llama-server`) et nom du modèle. Réglage de l'exploitant, jamais une saisie d'utilisateur ; aucun mandataire n'est utilisé | `http://127.0.0.1:18085` ; `modele-local` |
+| `KERYX_LLM_CONTEXTE_MAX`, `KERYX_LLM_SORTIE_MAX`, `KERYX_LLM_BUDGET_LOGS` | Fenêtre de contexte du serveur, part réservée à la réponse (raisonnement compris) et part donnée aux logs ajoutés, en jetons | 32768 ; 3072 ; 10000 |
+| `KERYX_LLM_CLE_API` | Clé d'API du serveur du modèle, facultative (en-tête `Authorization: Bearer`) ; jamais journalisée | aucune |
+| `KERYX_LLM_TEMPERATURE`, `KERYX_LLM_DELAI_S` | Température de génération ; délai d'une analyse en secondes (une analyse « en cours » plus vieille que le double passe en erreur) | 0,1 ; 180 |
+| `KERYX_LLM_POLL_S` | Intervalle de relève de la file par le processus Keryx (0 : seulement la commande `keryx travailleur-llm`). Avec plusieurs processus, un seul doit l'avoir non nul | 5 |
+| `KERYX_LLM_LOG_MAX_OCTETS` | Taille maximale de logs ajoutés en une fois par un analyste | `400000` |
 | `KERYX_LOGIN_USER_LIMIT` | Tentatives de connexion par identifiant et par 5 minutes | 10 |
 | `KERYX_LOGIN_IP_LIMIT` | Tentatives de connexion par adresse IP et par 5 minutes | 30 |
 | `KERYX_RATE_LIMIT_BACKEND` | `memory` (par processus) ou `db` (partagée entre processus) | `db` si PostgreSQL |
 | `KERYX_RETENTION_MONTHS` | Rétention des alertes brutes des tickets clos (6 minimum) | 12 |
 | `KERYX_NOTIFY_RETRY_S` | Intervalle de relance des courriels en échec (0 = désactivée) | 300 |
 | `KERYX_ASTREINTE_TICK_S` | Période de la tâche d'astreinte : escalade des tickets non pris en charge, relance des envois en échec (0 = coupée) (ADR-0032) | 60 |
+| `KERYX_REGLAGES_SEUIL_S` | Période du réexamen des seuils de faux positifs de tous les clients, qui ouvre un réglage de règle « à examiner » (0 = coupé ; la qualification d'un ticket réexamine sa règle) (ADR-0040) | 3600 |
 | `KERYX_ASTREINTE_CA_FILE` | Autorité (PEM) des webhooks d'astreinte internes, à la place du magasin du système ; le fichier doit être monté dans le conteneur | aucun |
 | `KERYX_ASTREINTE_ALLOW_LOOPBACK` | Accepte un webhook en boucle locale : essais seulement | `false` |
 | `KERYX_SECRET_KEY` | Clé maîtresse 32 octets base64 (`keryx gen-key`) : obligatoire | aucun |

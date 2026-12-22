@@ -5,7 +5,7 @@ export default async ({ stack, BASE, check, login }) => {
   const send = (alert) => fetch(`${BASE}/api/v1/ingest/wazuh`, { method: 'POST', headers: { Authorization: `Bearer ${stack.seeds.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(alert) }).then((r) => r.json())
   const commande = 'Powershell process spawned with suspicious command line: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -EncodedCommand SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQA'
   const enAvance = new Date(Date.now() + 4 * 60000).toISOString().replace('Z', '+0000')   // horloge du manager en avance
-  const made = await send({ timestamp: enAvance, id: 'tr1', rule: { id: '92201', level: 12, description: commande, groups: ['windows'] }, agent: { id: '051', name: 'GOAD-SRV02', ip: '10.20.1.51' }, full_log: 'x' })
+  const made = await send({ timestamp: enAvance, id: 'tr1', rule: { id: '92201', level: 12, description: commande, groups: ['windows'] }, agent: { id: '051', name: 'SRV-TEST02', ip: '10.0.0.51' }, full_log: 'x' })
   const ref = made.ticket
   check(!!ref, `alerte ingérée (${ref})`)
 
