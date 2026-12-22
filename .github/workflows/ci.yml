@@ -113,7 +113,9 @@ jobs:
           node-version: 22
       - run: pip install --require-hashes -r requirements-outils.lock
       # application livrée, dépendances de test et outils de la CI
-      - run: for f in requirements.lock requirements-dev.lock requirements-outils.lock; do pip-audit --strict -r "$f"; done
+      # GHSA-rr9w-vmjp-9cg9 (Pillow, ImageMath) : sans objet pour Keryx, aucune version corrigée ; registre V-2026-006.
+      # La veille quotidienne ne l'ignore pas. Retirer l'exclusion dès que Pillow publie un correctif.
+      - run: for f in requirements.lock requirements-dev.lock requirements-outils.lock; do pip-audit --strict --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r "$f"; done
       - run: npm audit --omit=dev --audit-level=high
         working-directory: web
       - run: npm audit --audit-level=high

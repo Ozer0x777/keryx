@@ -54,7 +54,7 @@ jobs:
       - name: Audit des dépendances
         run: |
           pip install --require-hashes -r requirements-outils.lock
-          pip-audit --strict -r requirements.lock
+          pip-audit --strict --ignore-vuln GHSA-rr9w-vmjp-9cg9 -r requirements.lock   # registre V-2026-006, temporaire
           (cd web && npm audit --omit=dev --audit-level=high)
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
