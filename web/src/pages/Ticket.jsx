@@ -1035,7 +1035,9 @@ function Qualification({ t, enc, run, open }) {
     <Section id="qualification" title={tr("Qualification")} summary={<>{t.verdict ? VERDICTS[t.verdict] : <span className="pill warn">{tr("À qualifier")}</span>}<UnsavedBadge show={dirty} /></>}>
       <label>{tr("Verdict")}
         <select value={v.verdict} disabled={!open || verdictLocked} onChange={(e) => setV({ ...v, verdict: e.target.value })}>
-          <option value="">{tr("À qualifier")}</option>
+          {/* Pas de retour à « À qualifier » une fois un verdict enregistré : le serveur n'efface rien (mise à jour
+              partielle) ; seule une réouverture remet le verdict à blanc. */}
+          {!t.verdict && <option value="">{tr("À qualifier")}</option>}
           {Object.entries(VERDICTS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
       </label>
@@ -1043,7 +1045,7 @@ function Qualification({ t, enc, run, open }) {
       <div className="grid2">
         <label>{tr("Dommages")}
           <select value={v.dommages} disabled={!open} onChange={(e) => setV({ ...v, dommages: e.target.value })}>
-            <option value="">—</option>
+            {!t.dommages && <option value="">—</option>}
             {Object.entries(DOMMAGES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </label>

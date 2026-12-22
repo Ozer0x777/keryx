@@ -120,6 +120,8 @@ export default async ({ stack, BASE, check, login }) => {
   await go.click()
   await until(async () => (await sec.locator('.live[role=status]').innerText()).includes('62 moteur(s) sur 73'), 'résultat EICAR')
   check(true, 'saisie manuelle : résultat annoncé dans la zone live du panneau (role=status)')
+  await until(async () => (await field.inputValue()) === '', 'champ vidé')
+  check(!(await m.locator('.head-status .unsaved-summary').innerText()).includes('VirusTotal') && await sec.locator('.unsaved-badge').count() === 0, 'saisie manuelle aboutie : champ vidé, rien d\'annoncé comme non enregistré')
   const first = sec.locator('.vt-list > li').first()
   check(await first.locator('details').evaluate((e) => e.open), 'le détail de la recherche qui vient d\'aboutir est déplié')
   const detail = await first.innerText()

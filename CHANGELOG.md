@@ -23,6 +23,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - Menu du manager : le Pilotage passe en tête. L'analyste garde sa file de tickets en premier.
 - Nouveau logo KeryxOps (carré liseré de bleu, K bleu, KERYX en blanc et OPS en bleu clair) dans la barre latérale, sur la page de connexion et en icône d'onglet. Dessiné en tracés SVG, servi avec l'interface, sans police ni ressource externe. Le logiciel garde son nom, Keryx.
 
+### Corrigé
+
+- Qualification : une fois un verdict ou des dommages enregistrés, le choix vide (« À qualifier », ou dommages non renseignés) n'est plus proposé. Il n'était pas envoyé au serveur, qui n'efface rien, alors que le panneau annonçait « Qualification enregistrée » et restait marqué non enregistré.
+- Cloche : après « Tout marquer comme lu », la réponse suivante d'un client recharge de nouveau la fiche ouverte.
+- VirusTotal : une recherche manuelle aboutie vide le champ et n'est plus annoncée comme saisie non enregistrée.
+- Affectation groupée : la liste « Affecter à » ne propose que les personnes qui peuvent recevoir les tickets de chaque client sélectionné, et suit la sélection. Elle gardait la liste du premier ticket choisi.
+
 ### Sécurité
 
 - Contexte Wazuh conservé comme preuve : la pièce n'est plus enregistrée sous le TLP plancher du client. Elle prend le TLP du ticket relevé au plancher, comme les autres pièces, et une sensibilité choisie en dessous est refusée (422). Auparavant, un ticket descendu sous le plancher par un manager faisait descendre la preuve avec lui (ADR-0033).

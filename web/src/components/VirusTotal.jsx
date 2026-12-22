@@ -61,6 +61,7 @@ export function useVirusTotal(enabled, enc, { announce, reload }) {
       setLast({ key, lookup: r })
       if (key.startsWith('piece:')) announce(sentence(r))
       await reload()
+      return true
     } catch (e) {
       setFailure({ key, message: e.message })
     } finally { setBusy(null) }
@@ -194,7 +195,8 @@ export function VirusTotalPanel({ t, enc, vt }) {
     const h = normalizeHash(value)
     if (!isHash(h)) { setInvalid(true); input.current?.focus(); return }
     setInvalid(false)
-    vt.lookup('saisie', { source: 'saisie', hash: h })
+    // Recherche aboutie : elle est inscrite au registre, la saisie n'a plus rien de « non enregistré ».
+    vt.lookup('saisie', { source: 'saisie', hash: h }).then((ok) => { if (ok) setValue('') })
   }
   const status = fromPanel(vt.busy) ? tr('Recherche sur VirusTotal en cours…')
     : vt.last && fromPanel(vt.last.key) && !vt.failure ? sentence(vt.last.lookup) : ''
