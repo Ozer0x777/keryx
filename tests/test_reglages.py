@@ -60,7 +60,7 @@ def test_cycle_complet_et_quatre_yeux(app, db, world, alert):
     assert db.scalars(select(Ticket).where(Ticket.ref == nouveau)).one().rule_version == "regles-2026.12.21"
     assert _statut(a, "ACME-R1", "verifie").status_code == 409                   # un manager déclare vérifié
     v = _statut(m, "ACME-R1", "verifie").json()
-    assert v["statut"] == "verifie" and v["transitions"] == []
+    assert v["statut"] == "verifie" and v["transitions"] == ["valide"]   # retrait possible (lot 7)
     assert [(h["action"], h["details"].get("vers")) for h in v["historique"]] == [
         ("create", None), ("update", None), ("statut", "propose"), ("statut", "valide"), ("statut", "deploye"),
         ("statut", "verifie")]

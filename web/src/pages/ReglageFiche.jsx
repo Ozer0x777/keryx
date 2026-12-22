@@ -13,6 +13,36 @@ import { APPLICATIONS, demanderTransition, FIN_MAX_J, libelleTransition, ORIGINE
 const ACTIONS = { create: 'Création', update: 'Modification', statut: "Changement d'état", preuve_ajout: 'Preuves ajoutées', preuve_retrait: 'Preuve retirée',
   numero_wazuh: 'Numéro de règle attribué', prolongation: 'Prolongation', alerte_ticket: 'Ticket ouvert depuis une alerte écartée' }
 
+// Vérification avant et après (lot 7) : 14 jours avant la mise en service, et ce qui est écoulé depuis (14 jours au plus).
+function Verification({ r }) {
+  const [v, setV] = useState(null)
+  const [erreur, setErreur] = useState('')
+  useEffect(() => { api(`/reglages/${encodeURIComponent(r.ref)}/verification`).then(setV).catch((e) => setErreur(e.message)) }, [r.ref, r.statut])
+  if (erreur) return <p className="error" role="alert">{erreur}</p>
+  if (!v) return <p className="muted">{tr('Chargement…')}</p>
+  if (!v.applicable) return <p className="muted">{tr(v.raison)}</p>
+  const lignes = [
+    [tr('Alertes de la règle'), 'alertes'],
+    ...(r.type === 'exception' ? [[tr('dont visées par l’exception'), 'alertes_visees']] : []),
+    ...(r.application === 'keryx' ? [[tr('Alertes écartées par Keryx'), 'alertes_ecartees']] : []),
+    [tr('Tickets'), 'tickets'], [tr('Faux positifs'), 'faux_positifs'], [tr('Vrais positifs'), 'vrais_positifs'],
+    [tr('Non qualifiés'), 'non_qualifies'], [tr('Tickets par jour'), 'tickets_par_jour'],
+  ]
+  return (
+    <>
+      <p className="muted small">{v.complet ? tr('Les 14 jours qui suivent la mise en service sont écoulés : la comparaison est complète.')
+        : tr('Mise en service il y a {n} jour(s) : la comparaison sera complète après 14 jours.', { n: Math.floor(v.apres.jours) })}</p>
+      <div className="table-wrap" tabIndex={0} role="region" aria-label={tr('Comparaison avant et après')}>
+        <table className="grid">
+          <thead><tr><th scope="col">{tr('Indicateur')}</th><th scope="col">{tr('{n} jours avant', { n: v.jours })}</th><th scope="col">{tr('Après ({n} j)', { n: v.apres.jours })}</th></tr></thead>
+          <tbody>{lignes.map(([l, k]) => <tr key={k}><th scope="row">{l}</th><td>{v.avant[k] ?? '—'}</td><td>{v.apres[k] ?? '—'}</td></tr>)}</tbody>
+        </table>
+      </div>
+      {(v.avant.alertes_tronquees || v.apres.alertes_tronquees) && <p className="muted small">{tr('Plus de 5 000 alertes sur une fenêtre : seules les 5 000 premières sont comptées.')}</p>}
+    </>
+  )
+}
+
 // Alertes écartées par une exception appliquée par Keryx (lot 6) : gardées, consultables, et l'équipe peut en faire un ticket.
 function Ecartees({ r, onChange }) {
   const [data, setData] = useState(null)
@@ -142,7 +172,7 @@ export default function ReglageFiche() {
       </header>
       {dialog}
       <div className="row wrap gap">
-        {r.transitions.map((v, i) => <button key={v} type="button" className={v === 'abandonne' || (r.statut === 'deploye' && v === 'valide') ? 'danger' : i === 0 ? 'primary' : undefined} onClick={() => transition(v).catch((e) => setErreur(e.message))}>{libelleTransition(r.statut, v, r.application)}</button>)}
+        {r.transitions.map((v, i) => <button key={v} type="button" className={v === 'abandonne' || (['deploye', 'verifie'].includes(r.statut) && v === 'valide') ? 'danger' : i === 0 ? 'primary' : undefined} onClick={() => transition(v).catch((e) => setErreur(e.message))}>{libelleTransition(r.statut, v, r.application)}</button>)}
         {keryx && ['deploye', 'verifie'].includes(r.statut) && me.role === 'manager' && <button type="button" onClick={() => prolonger().catch((e) => setErreur(e.message))}>{tr('Prolonger…')}</button>}
         {r.statut === 'a_examiner' && !edition && <button type="button" onClick={() => setEdition(true)}>{tr('Modifier')}</button>}
       </div>
@@ -196,11 +226,18 @@ export default function ReglageFiche() {
               {r.historique.map((h, i) => (
                 <li key={i}><span className="mono small muted">{formatUtc(h.at)}</span> {h.par === 'keryx' ? 'Keryx' : h.par} · {tr(ACTIONS[h.action] || h.action)}
                   {h.details?.vers && <> : {STATUTS[h.details.de]?.label} → {STATUTS[h.details.vers]?.label}</>}
-                  {h.details?.motif && <span className="muted small"> · « {h.details.motif} »</span>}</li>
+                  {h.details?.motif && <span className="muted small"> · « {h.details.motif} »</span>}
+                  {h.details?.verification?.avant && <span className="muted small"> · {tr('tickets {a} → {b}, faux positifs {c} → {d}', { a: h.details.verification.avant.tickets, b: h.details.verification.apres.tickets, c: h.details.verification.avant.faux_positifs, d: h.details.verification.apres.faux_positifs })}</span>}</li>
               ))}
             </ol>
           </section>
         </div>
+      )}
+      {!edition && ['deploye', 'verifie'].includes(r.statut) && r.rule_id && (
+        <section className="card section" aria-label={tr('Vérification avant et après')}>
+          <h2>{tr('Vérification avant et après')}</h2>
+          <Verification r={r} />
+        </section>
       )}
       {!edition && keryx && (
         <section className="card section" aria-label={tr('Alertes écartées')}>

@@ -111,9 +111,34 @@
   par l'ingestion sans les exceptions (dédoublonnage, criticité, notifications habituels), une seule fois ; compteur sur
   la carte du Kanban. Rétention : celle des alertes brutes (`conserver_contexte` compris) ; remises dans l'archive de
   restitution (`alertes-ecartees.json`) et détruites avec le client. Pas de règle Wazuh générée pour ces exceptions.
+- **Lot 7, tel qu'implémenté** (`keryx/bulletin_regles.py`) :
+  - **Vérification** : sur la fiche d'un réglage en service, les 14 jours qui précèdent la mise en service et ce qui
+    est écoulé depuis (14 jours au plus) : alertes de la règle, alertes que visent les conditions de l'exception
+    (relues dans les alertes brutes, 5 000 par fenêtre au plus), alertes écartées par Keryx, tickets, faux et vrais
+    positifs, non qualifiés, tickets par jour. Déclarer vérifié reste possible avant 14 jours (le manager en juge) ;
+    la comparaison vue à ce moment est gardée à l'historique (`verification`, avec `complet`). Un réglage vérifié se
+    retire comme un réglage déployé (retour en « validé », manager, motif) : il reste au registre.
+  - **Changements** : tirés de l'historique des réglages, une ligne par mise en service et par retrait (ou fin d'une
+    exception de Keryx), avec l'effet sur la règle (nouvelle règle : créée ; désactivation : retirée, rétablie au
+    retrait ; exception ou niveau : modifiée), l'origine et le motif (celui du réglage à la mise en service, celui du
+    retrait sinon). Un réglage redéployé après un retrait a une période par déploiement.
+  - **Bulletin d'état des règles** (onglet « Bulletin » des Règles, `/api/v1/bulletin-regles/{client}`, période du
+    mois en cours par défaut, un an au plus) : synthèse (règles connues, déclenchées, créées, modifiées, retirées, vues
+    pour la première fois, réglages en service et en cours, délai moyen après une demande du client, version du jeu
+    de règles), répartition par origine, changements avec leur motif, règles vues pour la première fois, réglages en
+    service (et alertes écartées) et en cours, 20 règles les plus déclenchées. PDF marqué TLP:AMBER, à remettre au
+    client par l'équipe ; chaque production est inscrite au journal d'audit avec l'empreinte SHA-256 du document
+    (`reglage.bulletin`, en-tête `X-Keryx-SHA256`). Le portail du client ne le montre pas (choix du projet : le
+    catalogue et les réglages restent internes, le manager remet le document).
+  - **Registre des règles** (`/api/v1/registre-regles/{client}`, JSON ou CSV) : une ligne par règle vue chez le
+    client (premier et dernier déclenchement, alertes), puis une ligne par période de mise en service de chacun de ses
+    réglages, avec la date et l'auteur du retrait et son motif ; rien n'est effacé. Export inscrit au journal d'audit
+    (`reglage.export_registre`).
+  - **Indicateurs** (Pilotage, IV.5.1.e, f) : nombre de règles connues, règles créées, modifiées ou retirées par mois
+    et par origine, délai moyen entre la demande du client et la mise en service.
 - **Lots** : 1. catalogue et indicateurs (fait) ; 2. composant Kanban commun (fait) ; 3. réglages : API, Kanban, fiche (fait) ;
   4. entrée automatique et seuils (fait) ; 5. générateur XML 4.x et export du fichier du client (fait) ; 6. exception appliquée par
-  Keryx (fait) ; 7. vérification avant et après, bulletin d'état des règles et registre exportable ; 8. envoi par Keryx à
+  Keryx (fait) ; 7. vérification avant et après, bulletin d'état des règles et registre exportable (fait) ; 8. envoi par Keryx à
   Wazuh (managers dédiés, Wazuh 4.x).
 - **Exigences** (PDIS v2.0, lu le 21/12/2026) :
   - **IV.2.1.i** : liste par commanditaire des règles mises en œuvre ou l'ayant été, avec dates d'introduction et de
@@ -157,5 +182,6 @@
   pour viser Wazuh 5 d'après l'étude d'impact (`docs/memo-wazuh5.md`) ; les lots 2 à 4, 6 et 7 ne dépendent pas de la version.
 - **Tests** : `tests/test_regles.py`, `tests/test_reglages.py`, `tests/test_migrations.py` (remplissage du catalogue),
   `tests/test_reglages_wazuh.py` (générateur, numéro, fichier, manager partagé, cloisonnement, Wazuh 5),
-  `tests/test_wazuh_xml_reel.py` (facultatif, vrai manager), `e2e/scenarios/99-regles.mjs` (catalogue, proposition
+  `tests/test_wazuh_xml_reel.py` (facultatif, vrai manager), `tests/test_reglages_keryx.py` (lot 6),
+  `tests/test_regles_suivi.py` (lot 7), `e2e/scenarios/99-regles.mjs` (catalogue, proposition
   par un analyste, validation et déploiement par le manager, règle et fichier générés, téléchargement).

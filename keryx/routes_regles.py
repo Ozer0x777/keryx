@@ -7,24 +7,25 @@ réglages validés (lot 5), que l'équipe dépose à la main.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import csv
+import hashlib
+import io
+import json
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from fastapi import Depends, HTTPException, Path, Query, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
-
-import json
-
-from fastapi.responses import JSONResponse
 from starlette.background import BackgroundTask
 
-from . import audit, regles, reglages, wazuh_xml
-from .ingest import AlertRejected, ingest_alert
-from .notify import send_pending
+from . import audit, bulletin_regles, regles, reglages, wazuh_xml
 from .db import verrouiller_ligne
 from .ids import as_utc, rfc3339, utcnow
+from .ingest import AlertRejected, ingest_alert
+from .notify import send_pending
 from .models import AlerteEcartee, Reglage, ReglageEvent, ReglagePreuve, RegleClient, Tenant, Ticket, User
 
 REGLE = r"^[A-Za-z0-9_.-]{1,32}$"     # même forme que la criticité imposée par règle (routes_politique.py)
@@ -200,6 +201,82 @@ def register(app, ctx) -> None:
                                   for t, p in preuves],
                 "historique": [{"at": rfc3339(e.created_at), "par": e.actor, "action": e.action, "details": e.details}
                                for e in events]}
+
+    # ------------------------------------------------------------------ suivi des règles (ADR-0040, lot 7)
+    @app.get("/api/v1/reglages/{ref}/verification")
+    def verification(ref: str = Path(max_length=40), user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Les 14 jours avant et après la mise en service, sur la règle réglée [PDIS IV.2.1.n]."""
+        require_role(user, "analyst", "manager")
+        r, _ = charger(user, ref, db)
+        return bulletin_regles.verification(db, r, utcnow())
+
+    def periode_bulletin(debut: date | None, fin: date | None) -> tuple[datetime, datetime]:
+        """Du premier jour du mois en cours à aujourd'hui par défaut ; `to` inclus ; un an au plus."""
+        today = utcnow().date()
+        fin = fin or today
+        debut = debut or fin.replace(day=1)
+        if debut > fin or (fin - debut).days > 366:
+            raise HTTPException(422, "Période attendue : début avant la fin, un an au plus.")
+        return (datetime(debut.year, debut.month, debut.day, tzinfo=UTC),
+                datetime(fin.year, fin.month, fin.day, tzinfo=UTC) + timedelta(days=1))
+
+    def le_client(db: DbSession, user: User, client: str) -> Tenant:
+        (tid, _), = perimetre(user, client).items()
+        return db.get(Tenant, tid)
+
+    @app.get("/api/v1/bulletin-regles/{client}")
+    def bulletin(client: str = Path(max_length=16), debut: date | None = Query(default=None, alias="from"),
+                 fin: date | None = Query(default=None, alias="to"), user: User = Depends(current_user),
+                 db: DbSession = Depends(get_db)):
+        """Bulletin d'état des règles du client : règles créées, modifiées ou retirées sur la période, avec leur motif ;
+        règles vues pour la première fois ; réglages en service et en cours [PDIS IV.2.1.j, k ; IV.5.1.e, f]."""
+        require_role(user, "analyst", "manager")
+        t = le_client(db, user, client)
+        s, e = periode_bulletin(debut, fin)
+        return bulletin_regles.bulletin(db, t, s, e, utcnow())
+
+    @app.get("/api/v1/bulletin-regles/{client}/pdf")
+    def bulletin_pdf(client: str = Path(max_length=16), debut: date | None = Query(default=None, alias="from"),
+                     fin: date | None = Query(default=None, alias="to"), user: User = Depends(current_user),
+                     db: DbSession = Depends(get_db)):
+        """Bulletin à remettre au client, marqué TLP:AMBER ; chaque production est inscrite au journal d'audit avec
+        l'empreinte du document remis [PDIS IV.2.1.k, l]."""
+        require_role(user, "analyst", "manager")
+        t = le_client(db, user, client)
+        s, e = periode_bulletin(debut, fin)
+        b = bulletin_regles.bulletin(db, t, s, e, utcnow())
+        contenu = bulletin_regles.pdf(b)
+        empreinte = hashlib.sha256(contenu).hexdigest()
+        du, au = s.date().isoformat(), (e - timedelta(days=1)).date().isoformat()
+        audit.record(db, user.username, "reglage.bulletin", "tenant", t.key, t.id,
+                     {"from": du, "to": au, "sha256": empreinte, "changements": len(b["changements"])})
+        commit(db)
+        return Response(contenu, media_type="application/pdf", headers={
+            "Content-Disposition": f'attachment; filename="bulletin-regles-{t.key}-{du}_{au}.pdf"',
+            "Cache-Control": "no-store", "X-Keryx-SHA256": empreinte})
+
+    @app.get("/api/v1/registre-regles/{client}")
+    def registre_regles(client: str = Path(max_length=16), format: Literal["json", "csv"] = "json",
+                        user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Registre des règles du client : règles vues et réglages, mis en service ou retirés, jamais effacés
+        [PDIS IV.2.1.i]. Chaque export est inscrit au journal d'audit."""
+        require_role(user, "analyst", "manager")
+        t = le_client(db, user, client)
+        lignes = bulletin_regles.registre(db, t, utcnow())
+        audit.record(db, user.username, "reglage.export_registre", "tenant", t.key, t.id,
+                     {"format": format, "lignes": len(lignes)})
+        commit(db)
+        if format == "json":
+            return {"client": t.key, "genere_le": rfc3339(utcnow()), "colonnes": bulletin_regles.REGISTRE_COLONNES,
+                    "items": lignes}
+        from .routes_reports import csv_cell
+        buf = io.StringIO()
+        w = csv.writer(buf, lineterminator="\r\n")
+        w.writerow(bulletin_regles.REGISTRE_COLONNES)
+        for x in lignes:
+            w.writerow([csv_cell(x[c]) for c in bulletin_regles.REGISTRE_COLONNES])
+        return Response(buf.getvalue(), media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="registre-regles-{t.key}.csv"', "Cache-Control": "no-store"})
 
     # ------------------------------------------------------------------ exception appliquée par Keryx (lot 6)
     def charger_ecartee(user: User, ident: str, db: DbSession) -> AlerteEcartee:
@@ -509,8 +586,8 @@ def register(app, ctx) -> None:
                 raise HTTPException(409, str(exc)) from exc
             if numero:
                 details["numero_wazuh"] = numero
-        elif body.statut == "valide":            # retrait d'un réglage déployé
-            r.deploye_par, r.deploye_at = None, None
+        elif body.statut == "valide":            # retrait d'un réglage déployé ou vérifié
+            r.deploye_par, r.deploye_at, r.verifie_par, r.verifie_at = None, None, None, None
             if r.application == "keryx":
                 details["fin_avant"] = rfc3339(r.fin_at) if r.fin_at else None
                 r.fin_at = None                  # l'exception cesse aussitôt
@@ -531,6 +608,8 @@ def register(app, ctx) -> None:
                 details["fin"] = rfc3339(r.fin_at)
         elif body.statut == "verifie":
             r.verifie_par, r.verifie_at = qui, now
+            # Comparaison avant et après gardée à l'historique, telle que vue par le manager qui déclare vérifié.
+            details["verification"] = bulletin_regles.resume_verification(bulletin_regles.verification(db, r, now))
         elif body.statut == "abandonne":
             r.clos_par, r.clos_at = qui, now
         r.statut, r.updated_at = body.statut, now

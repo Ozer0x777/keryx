@@ -40,7 +40,7 @@ TRANSITIONS = {
     "propose": ("valide", "a_examiner", "abandonne"),
     "valide": ("deploye", "abandonne"),
     "deploye": ("verifie", "valide"),
-    "verifie": (),
+    "verifie": ("valide",),    # retrait d'un réglage vérifié (lot 7) : il reste au registre avec sa date de retrait
     "abandonne": (),
 }
 PLAGE_WAZUH = (110000, 119999)    # numéros des règles Wazuh 4.x générées par Keryx (ADR-0040, lot 5)
@@ -118,7 +118,7 @@ def controle_transition(r, cible: str, user, motif: str | None, version: str | N
     if cible not in TRANSITIONS.get(r.statut, ()):
         return f"Passage impossible : {r.statut} vers {cible}."
     manager = user.role == "manager"
-    retrait = r.statut == "deploye" and cible == "valide"
+    retrait = r.statut in ACTIFS and cible == "valide"
     if cible == "propose":
         if len((r.motif or "").strip()) < MOTIF_MIN:
             return f"Le motif doit compter au moins {MOTIF_MIN} caractères avant de proposer le réglage."

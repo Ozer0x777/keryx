@@ -13,7 +13,7 @@ function Shield() {
 
 // Titre de page propre à chaque écran (RGAA 8.5) : « Écran — Keryx ».
 const TITLES = [
-  [/^\/tickets\/[^/]+\/rapport-analyse/, "Rapport d'analyse"], [/^\/tickets\/[^/]+\/point-situation/, 'Point de situation'], [/^\/tickets\/[^/]+\/rapport/, "Rapport d'incident"], [/^\/tickets\/[^/]+/, 'Ticket'], [/^\/tickets/, 'Tickets'], [/^\/kanban/, 'Kanban'], [/^\/regles\/reglages\/nouveau/, 'Proposer un réglage'], [/^\/regles\/reglages\/[^/]+/, 'Réglage'], [/^\/regles\/reglages/, 'Réglages des règles'], [/^\/regles\/fichier/, 'Fichier de règles Wazuh'], [/^\/regles/, 'Règles de détection'],
+  [/^\/tickets\/[^/]+\/rapport-analyse/, "Rapport d'analyse"], [/^\/tickets\/[^/]+\/point-situation/, 'Point de situation'], [/^\/tickets\/[^/]+\/rapport/, "Rapport d'incident"], [/^\/tickets\/[^/]+/, 'Ticket'], [/^\/tickets/, 'Tickets'], [/^\/kanban/, 'Kanban'], [/^\/regles\/reglages\/nouveau/, 'Proposer un réglage'], [/^\/regles\/reglages\/[^/]+/, 'Réglage'], [/^\/regles\/reglages/, 'Réglages des règles'], [/^\/regles\/fichier/, 'Fichier de règles Wazuh'], [/^\/regles\/bulletin/, 'Bulletin d’état des règles'], [/^\/regles/, 'Règles de détection'],
   [/^\/accueil/, 'Accueil'], [/^\/pilotage/, 'Pilotage'], [/^\/rapports/, 'Rapports'], [/^\/politique/, 'Politique des clients'], [/^\/mitre/, 'Table MITRE'], [/^\/audit/, "Journal d'audit"], [/^\/profil/, 'Mon profil'],
   [/^\/admin\/comptes/, 'Comptes'], [/^\/admin\/clients/, 'Clients'], [/^\/admin\/cles/, "Clés d'API"], [/^\/admin\/astreinte/, "Canaux d'astreinte"], [/^\/admin\/mitre/, 'MITRE'],
   [/^\/admin\/revue/, 'Revue des comptes'], [/^\/admin\/audit/, "Journal d'audit"], [/^\/admin\/systeme/, 'État du système'], [/^\/admin/, 'Administration'],

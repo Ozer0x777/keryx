@@ -20,6 +20,7 @@ export function ReglesOnglets({ actif }) {
       <Link to="/regles" className={actif === 'catalogue' ? 'on' : undefined} aria-current={actif === 'catalogue' ? 'page' : undefined}>{tr('Catalogue')}</Link>
       <Link to="/regles/reglages" className={actif === 'reglages' ? 'on' : undefined} aria-current={actif === 'reglages' ? 'page' : undefined}>{tr('Réglages')}</Link>
       <Link to="/regles/fichier" className={actif === 'fichier' ? 'on' : undefined} aria-current={actif === 'fichier' ? 'page' : undefined}>{tr('Fichier Wazuh')}</Link>
+      <Link to="/regles/bulletin" className={actif === 'bulletin' ? 'on' : undefined} aria-current={actif === 'bulletin' ? 'page' : undefined}>{tr('Bulletin')}</Link>
     </div>
   )
 }

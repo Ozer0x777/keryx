@@ -75,8 +75,10 @@ def _mois(start: datetime, end: datetime) -> list[tuple[str, datetime, datetime]
 
 
 def indicateurs_pdis(db, tenants: dict, tickets: list[Ticket], start: datetime, end: datetime) -> dict:
-    """Indicateurs minimaux de PDIS IV.5.1.e, f, g que Keryx peut produire (tickets, notifications, comptes du portail).
-    Les indicateurs d'évènements, de collecteurs et de règles relèvent de Wazuh."""
+    """Indicateurs minimaux de PDIS IV.5.1.e, f, g que Keryx peut produire (tickets, notifications, comptes du portail,
+    règles de détection réglées par l'équipe, ADR-0040 lot 7). Les indicateurs d'évènements et de collecteurs relèvent
+    de Wazuh."""
+    from . import bulletin_regles
     ids = list(tenants)
     dans = lambda v: v is not None and start <= as_utc(v) < end      # noqa: E731
     clos = [t for t in tickets if dans(t.closed_at)]
@@ -152,6 +154,8 @@ def indicateurs_pdis(db, tenants: dict, tickets: list[Ticket], start: datetime, 
         "detection_notification_min": {c: _stats(v) for c, v in notif.items()},
         "par_mois": par_mois,
         "regles_les_plus_declenchees": [{"regle": r, "description": d, "alertes": n} for r, d, n in top],
+        # e) règles créées, modifiées ou retirées par mois selon l'origine ; f) délai après une demande du client
+        "regles": bulletin_regles.indicateurs(db, tenants, _mois(start, end), start, end, utcnow()),
         "portail": {"comptes_actifs": sum(u.active for u in clients),
                     "comptes_crees_par_mois": dict(Counter(as_utc(u.created_at).strftime("%Y-%m") for u in clients
                                                            if start <= as_utc(u.created_at) < end)),

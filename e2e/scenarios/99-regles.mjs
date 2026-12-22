@@ -64,6 +64,10 @@ export default async ({ BASE, check, login, stack }) => {
   await version.fill('regles-e2e-1')
   await m2.locator('dialog').getByRole('button', { name: 'Déclarer déployé' }).click()
   check(await eventually(async () => /regles-e2e-1/.test(await m2.locator('body').innerText())), 'déploiement déclaré avec la version du jeu de règles')
+  // Vérification avant et après (lot 7) : les tickets d'e2e-regles-1 précèdent la mise en service.
+  const verif = m2.locator('section[aria-label="Vérification avant et après"]')
+  check(await eventually(async () => /dont visées par l’exception\s+1\s+0/i.test(await verif.innerText())), 'vérification : alerte visée avant, aucune après')
+  check(/la comparaison sera complète après 14 jours/.test(await verif.innerText()), 'vérification : comparaison incomplète annoncée')
   if (process.env.E2E_SHOTS) await m2.screenshot({ path: `${process.env.E2E_SHOTS}/reglage-fiche.png`, fullPage: true })
 
   // Fichier de règles Wazuh du client (lot 5) : réglages inclus, contenu, téléchargement journalisé.
@@ -79,6 +83,20 @@ export default async ({ BASE, check, login, stack }) => {
   check(dl.suggestedFilename() === 'keryx_ACME.xml' && recu.trim() === contenu.trim(), 'fichier téléchargé identique à l\'aperçu')
   check(await eventually(async () => /journal d’audit/.test(await m2.locator('main').innerText())), 'téléchargement annoncé comme journalisé')
   if (process.env.E2E_SHOTS) await m2.screenshot({ path: `${process.env.E2E_SHOTS}/regles-fichier.png`, fullPage: true })
+
+  // Bulletin d'état des règles et registre (lot 7) : la mise en service y figure avec son motif ; PDF et CSV journalisés.
+  await m2.getByRole('link', { name: 'Bulletin' }).click()
+  const changes = m2.locator('section[aria-label="Règles créées, modifiées ou retirées"]')
+  check(await eventually(async () => /ACME-R1 · Mise en service/.test(await changes.innerText())), 'bulletin : mise en service du réglage')
+  check(/Modifiée/.test(await changes.innerText()) && /Tâche planifiée de sauvegarde/.test(await changes.innerText()), 'bulletin : effet et motif affichés')
+  const [pdfDl] = await Promise.all([m2.waitForEvent('download'), m2.getByRole('button', { name: 'Télécharger le bulletin (PDF)' }).click()])
+  const pdfRecu = fs.readFileSync(await pdfDl.path())
+  check(pdfRecu.subarray(0, 4).toString() === '%PDF' && /^bulletin-regles-ACME-/.test(pdfDl.suggestedFilename()), 'bulletin PDF téléchargé')
+  if (process.env.E2E_SHOTS) fs.writeFileSync(`${process.env.E2E_SHOTS}/bulletin.pdf`, pdfRecu)
+  const [csvDl] = await Promise.all([m2.waitForEvent('download'), m2.getByRole('button', { name: 'Registre des règles (CSV)' }).click()])
+  const csvRecu = fs.readFileSync(await csvDl.path(), 'utf8')
+  check(csvRecu.startsWith('regle,description,') && /ACME-R1/.test(csvRecu) && /regles-e2e-1/.test(csvRecu), 'registre des règles : réglage et version de mise en service')
+  if (process.env.E2E_SHOTS) await m2.screenshot({ path: `${process.env.E2E_SHOTS}/regles-bulletin.png`, fullPage: true })
   check(m2.errors.length === 0, `aucune erreur JavaScript côté manager (${m2.errors.join(' ; ')})`)
   await m2.context().close()
 

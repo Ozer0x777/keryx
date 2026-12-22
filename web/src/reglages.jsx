@@ -15,7 +15,7 @@ export const TRANSITIONS = {
   propose: ['valide', 'a_examiner', 'abandonne'],
   valide: ['deploye', 'abandonne'],
   deploye: ['verifie', 'valide'],
-  verifie: [],
+  verifie: ['valide'],
   abandonne: [],
 }
 export const TYPES = {
@@ -40,7 +40,7 @@ export const MOTIF_MIN = 20
 // Libellé d'une transition, vu depuis l'état courant (« valide » depuis « déployé » est un retrait).
 export function libelleTransition(de, vers, application) {
   if (vers === 'deploye' && application === 'keryx') return t('Mettre en service dans Keryx')
-  if (de === 'deploye' && vers === 'valide') return t('Retirer (repasser en « Validé »)')
+  if ((de === 'deploye' || de === 'verifie') && vers === 'valide') return t('Retirer (repasser en « Validé »)')
   if (de === 'propose' && vers === 'a_examiner') return t('Renvoyer pour reprise')
   return { propose: t('Proposer'), valide: t('Valider'), deploye: t('Déclarer déployé'), verifie: t('Déclarer vérifié'), abandonne: t('Abandonner') }[vers] || vers
 }
@@ -48,7 +48,7 @@ export function libelleTransition(de, vers, application) {
 // Dialogue d'une transition : champs demandés par le serveur (motif d'un renvoi, d'un retrait ou d'un abandon ;
 // version du jeu de règles au déploiement). Rend true si le statut a changé.
 export async function demanderTransition(ask, api, r, vers) {
-  const retrait = r.statut === 'deploye' && vers === 'valide'
+  const retrait = (r.statut === 'deploye' || r.statut === 'verifie') && vers === 'valide'
   const fields = []
   if (vers === 'a_examiner' || vers === 'abandonne' || retrait) {
     fields.push({ name: 'motif', type: 'textarea', label: t('Motif'), minLength: 10, maxLength: 2000 })
@@ -71,6 +71,8 @@ export async function demanderTransition(ask, api, r, vers) {
     body: <p>{vers === 'deploye' && r.application === 'keryx' ? t('Les alertes visées ne créeront plus de ticket : elles seront gardées et listées sur la fiche du réglage.')
       : vers === 'deploye' ? t("Déclarez le déploiement une fois le réglage en service dans Wazuh : Keryx n'écrit rien dans Wazuh.")
       : vers === 'valide' && !retrait ? t('La validation est faite par un manager autre que celui qui a proposé le réglage.')
+      : vers === 'verifie' ? t('La comparaison des 14 jours avant et après la mise en service, affichée sur la fiche, est gardée à l’historique du réglage.')
+      : retrait ? t('Le réglage n’est plus en service ; il reste au registre des règles avec sa date de retrait et ce motif.')
         : t('Le changement est inscrit à l\'historique du réglage et au journal d\'audit.')}</p>,
     fields, confirm: libelleTransition(r.statut, vers, r.application), danger: vers === 'abandonne' || retrait,
     action: (values) => api(`/reglages/${encodeURIComponent(r.ref)}/statut`, { method: 'POST', json: { statut: vers, ...values, ...(values.fin_jours ? { fin_jours: Number(values.fin_jours) } : {}) } }),

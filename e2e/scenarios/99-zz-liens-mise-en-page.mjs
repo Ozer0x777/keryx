@@ -64,7 +64,7 @@ export default async ({ BASE, check, login }) => {
   }
 
   // Pages des règles : largeurs, accessibilité (clair et sombre), anglais.
-  const PAGES = ['/regles', '/regles?client=ACME&regle=ACME%2F100777', '/regles/reglages', '/regles/reglages/ACME-R1', '/regles/reglages/nouveau?client=ACME&regle=100777', '/regles/fichier?client=ACME', '/regles/reglages/ACME-R3']
+  const PAGES = ['/regles', '/regles?client=ACME&regle=ACME%2F100777', '/regles/reglages', '/regles/reglages/ACME-R1', '/regles/reglages/nouveau?client=ACME&regle=100777', '/regles/fichier?client=ACME', '/regles/bulletin?client=ACME', '/regles/reglages/ACME-R3']
   const m = await login('manager')
   for (const width of [1400, 1024, 768, 390]) {
     await m.setViewportSize({ width, height: 900 })
