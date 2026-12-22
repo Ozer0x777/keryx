@@ -1228,7 +1228,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         t.updated_at = utcnow()
         event(db, t, user, "affectation", {"assignee": target.username if target else None})
         if target is not None and target.id != user.id:
-            inbox.push(db, target, "assignation", t.ref, actor=user.username)
+            inbox.prevenir(db, target, t, "assignation", actor=user.username)
 
     @app.post("/api/v1/tickets/{ref}/assign")
     def assign(ref: str, body: AssignIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
@@ -1294,21 +1294,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         names = {m.lower() for m in re.findall(r"(?<![\w.@-])@([A-Za-z0-9][A-Za-z0-9._-]{2,63})", plain)}
         if names:
             for u in db.scalars(select(User).where(func.lower(User.username).in_(names), User.active.is_(True),
-                                                   User.role.in_(("analyst", "manager")))).all():
-                if u.id != author.id and t.tenant_id in [x.id for x in u.tenants]:
-                    inbox.push(db, u, "mention", t.ref, actor=author.username)
+                                                   User.role.in_(inbox.ROLES_EQUIPE))).all():
+                if u.id != author.id:
+                    inbox.prevenir(db, u, t, "mention", actor=author.username)
         if author.role == "client":
-            assignee = db.get(User, t.assignee_id) if t.assignee_id else None
-            # L'assigné doit pouvoir lire la réponse : actif, toujours agent du SOC, toujours affecté à ce client.
-            # Sinon (compte désactivé, rôle ou affectation changés, ticket non assigné) : repli sur l'équipe du client.
-            reachable = bool(assignee and assignee.active and assignee.role in ("analyst", "manager")
-                             and t.tenant_id in [x.id for x in assignee.tenants])
-            targets = [assignee] if reachable else [
-                u for u in db.scalars(select(User).where(User.role.in_(("analyst", "manager")),
-                                                         User.active.is_(True))).all()
-                if t.tenant_id in [x.id for x in u.tenants]]
-            for u in targets:
-                inbox.push(db, u, "reponse_client", t.ref, actor=author.username)
+            # L'assigné s'il peut lire la réponse, sinon l'équipe du client (keryx/inbox.py, qui_prevenir).
+            inbox.prevenir_equipe(db, t, "reponse_client", actor=author.username)
         elif visible:
             inbox.prevenir_clients(db, t, "reponse_soc", actor=author.display_name)   # réponse du SOC au client
 

@@ -246,12 +246,7 @@ def register(app, ctx) -> None:
               visible_client=True)
         if user.role == "client":
             # Décision du commanditaire : l'assigné, sinon l'équipe du client, est prévenu (mesure à appliquer).
-            assignee = db.get(User, t.assignee_id) if t.assignee_id else None
-            cibles = [assignee] if assignee is not None and assignee.active else [
-                u for u in db.scalars(select(User).where(User.role.in_(("analyst", "manager")), User.active.is_(True)))
-                if t.tenant_id in [x.id for x in u.tenants]]
-            for u in cibles:
-                inbox.push(db, u, "reponse_client", t.ref, actor=user.username)
+            inbox.prevenir_equipe(db, t, "reponse_client", actor=user.username)
         commit(db)
         return {"mesures": mesures(db, t)}
 

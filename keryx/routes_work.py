@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session as DbSession
 from . import audit, observables, recherche, sla
 from .db import verrouiller_ligne
 from .ids import rfc3339, utcnow
-from .inbox import push
+from .inbox import prevenir
 from .models import (INBOX_KINDS_CLIENT, INBOX_KINDS_EQUIPE, LINK_KINDS, InboxItem, RawAlert, SavedFilter, Template, Ticket, TicketEvent,
                      TicketLink, User, Comment)
 from .sanitize import clean_html
@@ -295,16 +295,20 @@ def register(app, ctx) -> None:
 
     # ---------------------------------------------------------------- notifications dans l'interface
     def refresh_deadlines(db: DbSession, user: User) -> None:
-        """Dépose une alerte d'échéance, une seule fois par échéance, pour les tickets qu'on vous a affectés."""
+        """Dépose une alerte d'échéance, une seule fois par échéance, pour les tickets qu'on vous a affectés, parmi ceux
+        de vos clients seulement : un ticket resté affecté à un compte retiré du client ne lui est plus signalé
+        [PDIS IV.3.8.g]."""
         if user.role not in ("analyst", "manager"):
             return
         tenants = {t.id: t for t in user.tenants}
-        rows = db.scalars(select(Ticket).where(Ticket.assignee_id == user.id,
+        if not tenants:
+            return
+        rows = db.scalars(select(Ticket).where(Ticket.assignee_id == user.id, Ticket.tenant_id.in_(list(tenants)),
                                                Ticket.status.in_(("nouveau", "en_evaluation", "en_reponse"))).limit(300))
         for t in rows:
             s = sla.state(t, tenants.get(t.tenant_id))
             if s["overdue"]:
-                push(db, user, "echeance", t.ref, dedup_key=f"echeance:{t.ref}:{s['due_resolution'] or s['due_qualification']}")
+                prevenir(db, user, t, "echeance", dedup_key=f"echeance:{t.ref}:{s['due_resolution'] or s['due_qualification']}")
 
     @app.get("/api/v1/notifications")
     def inbox_list(limit: int = 30, user: User = Depends(current_user), db: DbSession = Depends(get_db)):

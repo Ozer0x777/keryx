@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, notify, projection, security
+from . import analyse_llm, audit, inbox, notify, projection, security
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .ids import as_utc, rfc3339, utcnow
@@ -154,6 +154,10 @@ def register(app, ctx) -> None:
         if role in ("analyst", "manager") and not tenants:
             raise HTTPException(422, "Affecter au moins un client à cet utilisateur.")
 
+    def nature(role: str) -> str:
+        """Analyste et manager ont la même cloche et peuvent être assignés ; client et Admin non."""
+        return "equipe" if role in inbox.ROLES_EQUIPE else role
+
     def user_view(u: User) -> dict:
         return {"username": u.username, "display_name": u.display_name, "role": u.role, "email": u.email,
                 "active": u.active, "enrolled": u.enrolled, "sso": bool(u.oidc_sub), "clients": [t.key for t in u.tenants],
@@ -280,6 +284,16 @@ def register(app, ctx) -> None:
         if u.id == user.id and (role != u.role or body.active is False):
             raise HTTPException(409, "Vous ne pouvez pas modifier votre propre rôle ni vous désactiver.")
         changes = {}
+        # Clients retirés au compte, ou compte qui change de nature (équipe, client, Admin) : ses tickets ouverts sont
+        # désaffectés et sa cloche vidée de ce qu'il ne peut plus lire. Fait en premier : verrous des tickets avant
+        # le journal [PDIS IV.3.8.g ; PRIS IV.3.d ; ISO/IEC 27002:2022 5.18].
+        retires = {t.id for t in u.tenants} - {t.id for t in tenants}
+        if nature(role) != nature(u.role) or retires:
+            retrait = inbox.retirer_du_perimetre(db, u, user.username, None if nature(role) != nature(u.role) else retires)
+            if retrait["tickets"]:
+                changes["tickets_desaffectes"] = len(retrait["tickets"])
+            if retrait["cloche"]:
+                changes["cloche_retiree"] = retrait["cloche"]
         # Nom affiché : tracé [ancien, nouveau].
         if "display_name" in sent and body.display_name and body.display_name != u.display_name:
             changes["display_name"] = [u.display_name, body.display_name]
