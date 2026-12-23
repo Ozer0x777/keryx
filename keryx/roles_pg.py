@@ -15,6 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
+from . import rls
 from .db import make_engine
 
 ALEMBIC = "alembic_version"
@@ -69,9 +70,18 @@ def accorder(connexion, role: str) -> None:
     ]
     for instruction in instructions:
         connexion.execute(text(instruction))
-    if connexion.execute(text("SELECT to_regclass('public.' || :t)"), {"t": ALEMBIC}).scalar() is not None:
+    for table, operations in rls.JOURNAUX.items():
+        # Journaux d'audit en ajout seul (complément du 23/12/2026 de l'ADR-0045) : le rôle applicatif y ajoute des
+        # lignes et les lit, il ne les modifie pas ; seule la copie du journal d'un portail garde la suppression.
+        if _existe_table(connexion, table):
+            connexion.execute(text(f"REVOKE {', '.join(operations)} ON {table} FROM {r}"))
+    if _existe_table(connexion, ALEMBIC):
         # Le niveau de migration se lit (contrôle au démarrage, copie de base) ; seul le propriétaire l'écrit.
         connexion.execute(text(f"REVOKE INSERT, UPDATE, DELETE ON {ALEMBIC} FROM {r}"))
+
+
+def _existe_table(connexion, table: str) -> bool:
+    return connexion.execute(text("SELECT to_regclass('public.' || :t)"), {"t": table}).scalar() is not None
 
 
 def controler(connexion, role: str) -> list[str]:
@@ -95,6 +105,12 @@ def controler(connexion, role: str) -> list[str]:
         "JOIN pg_roles e ON e.oid = m.member WHERE e.rolname = :r"), {"r": role}).scalar()
     if membre:
         defauts.append(f"le rôle {role} est membre de : {membre}")
+    for table, operations in sorted(rls.JOURNAUX.items()):
+        if _existe_table(connexion, table):
+            gardes = [o for o in operations if connexion.execute(
+                text("SELECT has_table_privilege(:r, :t, :o)"), {"r": role, "t": table, "o": o}).scalar()]
+            if gardes:
+                defauts.append(f"le rôle {role} garde le droit {', '.join(gardes)} sur le journal {table}")
     return defauts
 
 

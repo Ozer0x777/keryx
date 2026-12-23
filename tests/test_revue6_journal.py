@@ -7,13 +7,26 @@ repart du curseur confirmé ; F9 : une reprise n'est plus annulée par un passag
 """
 import base64
 import dataclasses
+import gc
 import hashlib
 import hmac
+import json
+import os
 
-from keryx import audit, export_audit, synchro
-from keryx.models import AuditPortail, Portail
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 
+from keryx import audit, controle_audit, export_audit, portee, rls, roles_pg, synchro
+from keryx.db import make_engine
+from keryx.ids import rfc3339, utcnow
+from keryx.models import AuditControle, AuditEntry, AuditPortail, Portail, SystemSetting
+
+from .conftest import _pg_database, journal_modifiable
 from .fake_syslog import RecepteurFlux
+from .test_rls import _alembic
+
+postgresql = pytest.mark.skipif(not os.environ.get("KERYX_TEST_PG_URL"), reason="PostgreSQL requis (KERYX_TEST_PG_URL)")
 
 PARAMS = (("origine", "portail:ACME:1"), ("verifie", "non"))
 FAUSSE = ('<110>1 2026-12-23T09:00:00.000Z console keryx - AUDIT [keryx@32473 seq="424242" actor="admin" '
@@ -117,3 +130,220 @@ def test_m2_portail_sans_cle_aucune_ligne_forgee_dans_le_flux(app, db, world, se
             ex.arreter()
     assert all(x.startswith("<110>1 ") and "AUDIT [keryx@32473 " in x for x in lignes), lignes
     assert [x for x in lignes if 'origine="portail:ACME:1"' in x][0].startswith("<110>1 - ")
+
+
+# ---------------------------------------------------------------------------------------------- M3
+def _ecrire(SessionLocal, n, action="test.entree"):
+    db = portee.session_systeme(SessionLocal, "essai")
+    try:
+        for i in range(n):
+            audit.record(db, "analyste", action, "ticket", f"ACME-{i}", None, {"i": i})
+        db.commit()
+    finally:
+        db.close()
+
+
+def _sql(url, *instructions):
+    """Écritures directes en base par ce rôle, portée système annoncée : ce qu'obtient une injection SQL ou un
+    processus compromis. Aucune clé n'est utilisée. Rend le nombre de lignes touchées par instruction."""
+    engine = make_engine(url)
+    try:
+        with engine.begin() as c:
+            if engine.dialect.name == "postgresql":
+                c.exec_driver_sql("SELECT set_config('keryx.portee', 'systeme', true)")
+            return [c.execute(text(sql), params).rowcount for sql, params in instructions]
+    finally:
+        engine.dispose()
+
+
+@postgresql
+@pytest.mark.parametrize("instruction", [
+    "DELETE FROM audit_log WHERE seq > 7",
+    "UPDATE audit_log SET ts = ts WHERE seq = 1",
+    "TRUNCATE audit_log",
+    "UPDATE audit_portails SET actor = 'personne'",
+    "TRUNCATE audit_portails",
+    "ALTER TABLE audit_log DISABLE TRIGGER USER",
+])
+def test_m3_role_applicatif_ne_modifie_ni_ne_supprime_le_journal(app, settings, instruction):
+    S = app.state.SessionLocal
+    _ecrire(S, 5)
+    assert controle_audit.passe(S, settings)["etat"] == controle_audit.INTEGRE      # point de contrôle à l'entrée 6
+    _ecrire(S, 4)
+    assert "keryx_test_app" in settings.database_url
+    with pytest.raises(DBAPIError) as refus:
+        _sql(settings.database_url, (instruction, {}))
+    assert refus.value.orig.sqlstate == "42501", refus.value                         # droit insuffisant
+    assert controle_audit.passe(S, settings)["etat"] == controle_audit.INTEGRE
+    assert audit.verify_chain(portee.session_systeme(S, "essai")) == (True, None)
+
+
+@postgresql
+def test_m3_declencheur_refuse_aussi_le_role_proprietaire_et_se_desactive_pour_une_maintenance(app, settings):
+    """Installation à un seul rôle : le propriétaire des tables n'est pas arrêté par un retrait de droits, il l'est
+    par le déclencheur. Une maintenance décidée (restauration partielle) le désactive le temps d'une transaction."""
+    _ecrire(app.state.SessionLocal, 3)
+    proprietaire = settings.database_url_migrations
+    for instruction in ("DELETE FROM audit_log WHERE seq = 3", "UPDATE audit_log SET actor = 'x' WHERE seq = 1",
+                        "TRUNCATE audit_log", "UPDATE audit_portails SET actor = 'x'"):
+        with pytest.raises(DBAPIError) as refus:
+            _sql(proprietaire, (instruction, {}))
+        assert refus.value.orig.sqlstate == "42501" and "ajout seul" in str(refus.value.orig)
+    assert _sql(proprietaire, ("ALTER TABLE audit_log DISABLE TRIGGER USER", {}),
+                ("DELETE FROM audit_log WHERE seq = 3", {}),
+                ("ALTER TABLE audit_log ENABLE TRIGGER USER", {}))[1] == 1
+    with pytest.raises(DBAPIError):
+        _sql(proprietaire, ("DELETE FROM audit_log WHERE seq = 2", {}))             # déclencheur de nouveau actif
+
+
+@postgresql
+def test_m3_destruction_d_un_client_supprime_encore_la_copie_du_journal_de_son_portail(app, settings, db, world):
+    """Seule suppression gardée au rôle applicatif : la copie du journal d'un portail, détruite avec les données du
+    client en fin de prestation (PDIS IV.5.2.f)."""
+    acme = world["tenants"]["ACME"]
+    db.add(AuditPortail(tenant_id=acme.id, generation=1, seq=1, ts="2026-12-23T09:00:00.000Z", actor="client_acme",
+                        action="auth.login_success", details={}, prev_hash=audit.GENESIS, hash="a" * 64))
+    db.commit()
+    assert _sql(settings.database_url, ("DELETE FROM audit_portails WHERE tenant_id = :t", {"t": acme.id})) == [1]
+
+
+@postgresql
+def test_m3_controle_des_roles_signale_un_droit_garde_sur_le_journal(app, settings):
+    proprietaire, application = settings.database_url_migrations, settings.database_url
+    assert roles_pg.etat(proprietaire, application) == []
+    _sql(proprietaire, ("GRANT UPDATE, DELETE ON audit_log TO keryx_test_app", {}))
+    assert roles_pg.etat(proprietaire, application) == [
+        "le rôle keryx_test_app garde le droit UPDATE, DELETE sur le journal audit_log"]
+    assert roles_pg.preparer(proprietaire, application)["defauts"] == []           # « keryx roles-base » les retire
+
+
+@postgresql
+def test_m3_migration_0045_pose_le_declencheur_du_modele(settings, app, monkeypatch):
+    """Base migrée par Alembic et base créée d'après le modèle (keryx/rls.py) : même fonction, mêmes déclencheurs."""
+    releve = text("SELECT c.relname, t.tgname, t.tgtype, t.tgenabled, pg_get_functiondef(t.tgfoid) FROM pg_trigger t "
+                  "JOIN pg_class c ON c.oid = t.tgrelid WHERE NOT t.tgisinternal ORDER BY 1, 2")
+    url, drop = _pg_database()
+    try:
+        _alembic(monkeypatch, url)
+        migre, modele = make_engine(url), make_engine(settings.database_url_migrations)
+        with migre.connect() as a, modele.connect() as b:
+            assert rls.journaux_sans_declencheur(a) == [] == rls.journaux_sans_declencheur(b)
+            ta, tb = a.execute(releve).all(), b.execute(releve).all()
+            assert ta == tb and [x[0] for x in ta] == sorted(rls.JOURNAUX)
+            a.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
+            assert rls.journaux_sans_declencheur(a) == ["audit_log"]
+            a.rollback()
+        migre.dispose(); modele.dispose()
+        _alembic(monkeypatch, url, "downgrade", "0044")
+        migre = make_engine(url)
+        with migre.connect() as a:
+            assert a.execute(releve).all() == [] and rls.journaux_sans_declencheur(a) == sorted(rls.JOURNAUX)
+            assert "seq_confirme" not in {c["name"] for c in __import__("sqlalchemy").inspect(a).get_columns("audit_export")}
+        migre.dispose()
+    finally:
+        gc.collect()
+        drop()
+
+
+def test_m3_socle_ecrit_en_base_sans_entree_de_reprise_ignore(app, settings, db, caplog):
+    """Qui n'a que l'écriture en base (pas la clé de scellement) modifie une entrée puis pose un « socle » dans
+    system_settings, sur le dernier point de contrôle : sans entrée scellée audit.controle_reprise de ce numéro et de
+    ce sceau, le socle est ignoré et la vérification complète trouve l'entrée modifiée."""
+    S = app.state.SessionLocal
+    _ecrire(S, 5)
+    assert controle_audit.passe(S, settings)["etat"] == controle_audit.INTEGRE
+    _ecrire(S, 3)
+    assert controle_audit.passe(S, settings)["etat"] == controle_audit.INTEGRE
+    db.rollback()
+    point = db.scalars(select(AuditControle).order_by(AuditControle.seq.desc())).first()
+    etat = dict(db.get(SystemSetting, controle_audit.CLE_ETAT).value)
+    etat["socle"] = {"seq": point.seq, "sceau": point.sceau, "date": rfc3339(utcnow())}
+    etat.pop("complete_at", None)                                   # force une vérification complète
+    db.rollback()
+    with journal_modifiable(settings, db) as j:
+        j.get(AuditEntry, 2).actor = "personne"
+    assert _sql(settings.database_url, ("UPDATE system_settings SET value = :v WHERE key = :k",
+                                        {"v": json.dumps(etat), "k": controle_audit.CLE_ETAT})) == [1]
+    with caplog.at_level("ERROR", logger="keryx.audit"):
+        r = controle_audit.passe(S, settings)
+    assert (r["etat"], r["seq_defaut"], r["portee"]) == (controle_audit.ROMPU, 2, "complète")
+    assert "ne correspond à aucune entrée scellée audit.controle_reprise" in caplog.text
+    db.rollback()
+    assert audit.verify_chain(db) == (False, 2)
+
+
+def test_m3_date_de_verification_complete_a_venir_ignoree(app, settings, db):
+    """Une date de dernière vérification complète placée dans l'avenir ne reporte pas la vérification complète."""
+    S = app.state.SessionLocal
+    _ecrire(S, 5)
+    assert controle_audit.passe(S, settings)["portee"] == "complète"
+    _ecrire(S, 1)
+    assert controle_audit.passe(S, settings)["portee"] == "incrémentale"
+    db.rollback()
+    etat = dict(db.get(SystemSetting, controle_audit.CLE_ETAT).value)
+    etat["complete_at"] = "2099-01-01T00:00:00.000Z"
+    db.rollback()
+    _sql(settings.database_url, ("UPDATE system_settings SET value = :v WHERE key = :k",
+                                 {"v": json.dumps(etat), "k": controle_audit.CLE_ETAT}))
+    with journal_modifiable(settings, db) as j:
+        j.get(AuditEntry, 2).actor = "personne"
+    _ecrire(S, 1)
+    r = controle_audit.passe(S, settings)
+    assert (r["etat"], r["seq_defaut"], r["portee"]) == (controle_audit.ROMPU, 2, "complète")
+
+
+def test_m3_reprise_legitime_toujours_suivie(app, settings, db):
+    """Le socle posé par « keryx controle-journal --reprendre » désigne une entrée scellée : il est suivi."""
+    S = app.state.SessionLocal
+    _ecrire(S, 5)
+    assert controle_audit.passe(S, settings)["etat"] == controle_audit.INTEGRE
+    _ecrire(S, 1)
+    with journal_modifiable(settings, db) as j:
+        j.get(AuditEntry, 7).actor = "personne"
+    assert controle_audit.passe(S, settings)["etat"] == controle_audit.ROMPU
+    d = portee.session_systeme(S, "keryx controle-journal --reprendre")
+    try:
+        socle = controle_audit.reprendre(d, "exploitant")["socle"]
+        d.commit()
+    finally:
+        d.close()
+    _ecrire(S, 2)
+    r = controle_audit.passe(S, settings)
+    assert r["etat"] == controle_audit.INTEGRE and r["verifie_jusqua"] > socle["seq"]
+    # … y compris par une vérification complète, qui part du socle et non de l'entrée modifiée avant lui.
+    r = controle_audit.passe(S, settings, maintenant=utcnow() + __import__("datetime").timedelta(days=8))
+    assert (r["etat"], r["portee"]) == (controle_audit.INTEGRE, "complète")
+
+
+# ---------------------------------------------------------------------------------------------- F9
+def test_f9_reprise_pendant_un_passage_du_controle_non_annulee(app, settings, db, monkeypatch):
+    S = app.state.SessionLocal
+    _ecrire(S, 5)
+    assert controle_audit.passe(S, settings)["etat"] == controle_audit.INTEGRE
+    _ecrire(S, 1)
+    with journal_modifiable(settings, db) as j:
+        j.get(AuditEntry, 7).actor = "personne"
+    assert controle_audit.passe(S, settings)["etat"] == controle_audit.ROMPU
+    vrai, fait = audit.verifier, []
+
+    def verifier(dbv, **k):
+        if not fait:                       # pendant la vérification du passage : l'exploitant lance --reprendre
+            fait.append(1)
+            d2 = portee.session_systeme(S, "keryx controle-journal --reprendre")
+            try:
+                fait.append(controle_audit.reprendre(d2, "exploitant")["etat"])
+                d2.commit()
+            finally:
+                d2.close()
+        return vrai(dbv, **k)
+    monkeypatch.setattr(audit, "verifier", verifier)
+    rendu = controle_audit.passe(S, settings)
+    monkeypatch.setattr(audit, "verifier", vrai)
+    db.rollback()
+    etat = dict(db.get(SystemSetting, controle_audit.CLE_ETAT).value)
+    db.rollback()
+    assert fait[1] == controle_audit.INTEGRE
+    assert etat["etat"] == controle_audit.INTEGRE and etat["socle"]["seq"] == 9 and rendu == etat
+    # Le passage suivant part du nouveau socle et ne retrouve pas l'ancienne rupture.
+    _ecrire(S, 1)
+    assert controle_audit.passe(S, settings)["etat"] == controle_audit.INTEGRE

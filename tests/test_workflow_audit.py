@@ -5,7 +5,7 @@ from keryx import audit
 from keryx.models import AuditEntry, TicketEvent
 from keryx.severity import criticite_initiale, gravite
 
-from .conftest import ALERT_CRITICAL, ALERT_SSH_BRUTEFORCE, ingest, login
+from .conftest import ALERT_CRITICAL, ALERT_SSH_BRUTEFORCE, ingest, journal_modifiable, login
 
 
 def test_bareme_criticite():
@@ -96,11 +96,11 @@ def test_journal_audit_chaine_et_infalsifiable(app, db, world, alert):
     adm = login(app, db, "admin")
     assert adm.get("/api/v1/audit/verify").json()["chain_ok"] is True
     # Falsification d'une entrée → chaîne rompue
-    e = db.scalars(select(AuditEntry).where(AuditEntry.action == "ticket.read")).first()
-    e.actor = "quelqu'un d'autre"
-    db.commit()
+    seq = db.scalars(select(AuditEntry).where(AuditEntry.action == "ticket.read")).first().seq
+    with journal_modifiable(app.state.settings, db) as j:
+        j.get(AuditEntry, seq).actor = "quelqu'un d'autre"
     ok, bad = audit.verify_chain(db)
-    assert ok is False and bad == e.seq
+    assert ok is False and bad == seq
 
 
 def test_format_syslog_rfc5424(app, db, world, alert):

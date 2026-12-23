@@ -747,6 +747,9 @@ class AuditExport(Base):
     __tablename__ = "audit_export"
     cible: Mapped[str] = mapped_column(String(80), primary_key=True)
     seq_exporte: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Curseur confirmé : dernier numéro tenu pour reçu (remis depuis assez longtemps et assez loin derrière le
+    # curseur, sans coupure depuis). L'export repart de là après une coupure ou un redémarrage.
+    seq_confirme: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     exporte_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     echecs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     derniere_erreur: Mapped[str | None] = mapped_column(String(300), nullable=True)

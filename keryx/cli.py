@@ -915,6 +915,7 @@ def _roles_base(settings: Settings, etat_seul: bool) -> int:
             with engine.connect() as c:
                 migree = c.dialect.has_table(c, "tickets")
                 sans_rls = rls.defauts(c) if migree else []
+                journaux = rls.journaux_sans_declencheur(c) if migree else []
         finally:
             engine.dispose()
     except (roles_pg.RolesError, SQLAlchemyError) as exc:
@@ -936,7 +937,10 @@ def _roles_base(settings: Settings, etat_seul: bool) -> int:
         print(f"Rôle applicatif {role} : sans droit sur le schéma, sans BYPASSRLS"
               + (" ; Row-Level Security active et forcée sur les tables à client." if migree
                  else " ; schéma pas encore migré."))
-    return 1 if (defauts or (etat_seul and sans_rls)) else 0
+    if journaux and etat_seul:      # sans --etat : posé par les migrations qui suivent, comme la Row-Level Security
+        print("DÉFAUT : déclencheur d'ajout seul du journal d'audit absent ou désactivé sur " + ", ".join(journaux)
+              + " (lancer « alembic upgrade head »).", file=sys.stderr)
+    return 1 if (defauts or (etat_seul and (sans_rls or journaux))) else 0
 
 
 def _portail_serve() -> int:  # pragma: no cover - lancement des serveurs
