@@ -523,7 +523,7 @@ def test_export_non_configure(app, db, world):
 
 # ---------------------------------------------------------------- migration
 def test_migration_curseur_sur_la_tete(tmp_path, monkeypatch):
-    """0040 : le curseur de chaque journal part de sa dernière entrée, l'historique n'est pas renvoyé."""
+    """0041 : le curseur de chaque journal part de sa dernière entrée, l'historique n'est pas renvoyé."""
     racine = Path(__file__).parents[1]
     url = f"sqlite:///{tmp_path}/migre.db"
     monkeypatch.setenv("KERYX_DATABASE_URL", url)
