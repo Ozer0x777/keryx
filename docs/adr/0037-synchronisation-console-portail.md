@@ -155,13 +155,19 @@ La revue de la 0.19.0 a relevé sept défauts de la synchronisation. Décisions 
 - **Charge d'une saisie.** Appelée comme une fonction, la route de dépôt ne contrôlait pas les bornes de ses champs
   de formulaire. Le rejeu les applique, à partir de la déclaration de la route ; une charge mal formée est un refus
   (422), elle ne bloque plus la file du portail.
-- **Sortie réseau du conteneur d'un portail.** Le réseau Docker qui publie le port 8443 n'est pas interne et laisse
-  une route de sortie au conteneur. Un relais placé seul sur ce réseau a été écarté pour une version corrective
-  (nouvelle image, nouveau service à durcir). Le kit ne prétend plus fermer cette sortie : la règle à poser sur
-  l'hôte est décrite dans `docs/deploiement-portail.md`, section 4.
+- **Sortie réseau du conteneur d'un portail.** Le réseau Docker qui publiait le port 8443 n'était pas interne et
+  laissait une route de sortie au conteneur de Keryx, machine la plus exposée du dispositif. Le conteneur `keryx`
+  d'un portail n'est plus que sur des réseaux internes. Le port est publié par un relais TCP, `relais-synchro`,
+  seul sur le réseau non interne : même image, module `keryx/relais.py` (asyncio, bibliothèque standard, aucune
+  dépendance de l'application chargée), qui ne joint que `keryx:8443` et seulement au premier octet reçu. Il ne
+  termine pas le TLS : l'authentification mutuelle reste de bout en bout, et le relais ne détient ni clé ni donnée.
+  Écartés : une règle de pare-feu sur l'hôte (hors du kit, à rejouer quand le réseau est recréé), une image de
+  relais tierce (une dépendance de plus à suivre), le relais par Caddy (pas de module TCP dans l'image du kit).
+  Conséquence acceptée : Keryx voit l'adresse du relais, plus celle de la console ; il n'en fait aucun usage, la
+  console étant authentifiée par son certificat.
 
 Exigences : PDIS IV.2.3.a, l ; IV.3.8.d, g ; IV.3.10 ; IV.3.13.b, c ; OWASP ASVS 5.0.0 5.2, 15.4, 16.5.
-Tests : `tests/test_revue6_synchro.py`.
+Tests : `tests/test_revue6_synchro.py`. Essai du kit du portail avec Docker : `docs/deploiement-portail.md`, section 4.
 
 ## Exigences
 

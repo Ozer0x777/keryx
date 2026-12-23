@@ -475,10 +475,204 @@ def test_f19_un_commentaire_mal_forme_est_refuse_sans_bloquer_la_file(banc, aler
 
 
 # ------------------------------------------------------------------------------------------------ M10
-def test_m10_le_kit_du_portail_n_annonce_plus_une_sortie_fermee_sans_filtrage():
+def _compose(*fichiers) -> dict:
+    """Services et réseaux du kit, fichiers fusionnés comme le fait « docker compose » pour ces deux rubriques."""
+    import yaml
+    services, reseaux = {}, {}
+    for f in fichiers:
+        doc = yaml.safe_load((RACINE / "deploy" / "docker" / f).read_text())
+        for nom, s in (doc.get("services") or {}).items():
+            cible = services.setdefault(nom, {})
+            for cle, v in s.items():
+                if cle == "networks" and cle in cible:
+                    cible[cle] = {**cible[cle], **v}
+                elif cle == "ports" and cle in cible:
+                    cible[cle] = [*cible[cle], *v]
+                else:
+                    cible[cle] = v
+        for nom, r in (doc.get("networks") or {}).items():
+            reseaux[nom] = {**reseaux.get(nom, {}), **(r or {})}
+    return {"services": services, "networks": reseaux}
+
+
+def test_m10_sur_un_portail_keryx_n_est_que_sur_des_reseaux_internes():
+    """Le conteneur keryx d'un portail n'a aucune route de sortie : tous ses réseaux sont internes, sans condition, et
+    il ne publie aucun port. Seul le relais est sur le réseau non interne qui publie le port de synchronisation."""
+    kit = _compose("docker-compose.yml", "docker-compose.portail.yml")
+    keryx, relais, reseaux = kit["services"]["keryx"], kit["services"]["relais-synchro"], kit["networks"]
+    assert "ports" not in keryx
+    for nom in keryx["networks"]:
+        assert reseaux[nom].get("internal") is True, f"keryx est sur le réseau {nom}, qui n'est pas interne sans condition"
+    assert set(relais["networks"]) == {"synchro-entree", "synchro-relais"}
+    assert not reseaux["synchro-entree"].get("internal") and reseaux["synchro-relais"]["internal"] is True
+    assert "synchro-relais" in keryx["networks"] and "synchro-entree" not in keryx["networks"]
+    # Personne d'autre que le relais sur le réseau publié, et rien d'autre que keryx et lui sur le réseau du relais.
+    for nom, s in kit["services"].items():
+        if nom != "relais-synchro":
+            assert "synchro-entree" not in (s.get("networks") or {}), nom
+        if nom not in ("relais-synchro", "keryx"):
+            assert "synchro-relais" not in (s.get("networks") or {}), nom
+    assert any(str(p).endswith(":8443") for p in relais["ports"])
+
+
+def test_m10_le_relais_est_durci_comme_les_autres_services_et_ne_detient_rien():
+    import yaml
+    base = (RACINE / "deploy" / "docker" / "docker-compose.yml").read_text()
+    relais = _compose("docker-compose.portail.yml")["services"]["relais-synchro"]
+    assert relais["cap_drop"] == ["ALL"] and relais["security_opt"] == ["no-new-privileges:true"]
+    assert relais["read_only"] is True and relais["user"] == "10001:10001"
+    assert relais["mem_limit"] and relais["memswap_limit"] and relais["cpus"] and relais["pids_limit"]
+    assert relais["command"] == ["python", "-m", "keryx.relais"]
+    # Aucun volume de données : le seul montage est un tmpfs posé sur /data, que l'image déclare en volume.
+    assert relais["volumes"] == [{"type": "tmpfs", "target": "/data", "tmpfs": {"size": 65536}}]
+    assert "env_file" not in relais and "privileged" not in relais and "tmpfs" not in relais
+    assert set(relais["environment"]) == {"KERYX_RELAIS_CIBLE", "KERYX_RELAIS_PORT", "PYTHONDONTWRITEBYTECODE"}
+    assert relais["environment"]["KERYX_RELAIS_CIBLE"] == "keryx:8443"
+    # Même image que le service keryx : le numéro de version par défaut suit celui du kit.
+    assert relais["image"] == yaml.safe_load(base)["x-image-keryx"]["image"]
+    assert relais["build"] == yaml.safe_load(base)["x-image-keryx"]["build"]
+
+
+def test_m10_la_documentation_decrit_le_relais():
     portail = (RACINE / "deploy" / "docker" / "docker-compose.portail.yml").read_text()
-    assert "aucune sortie réseau de keryx" not in portail
-    assert "DOCKER-USER" in portail and "synchro-entree" in portail
+    assert "depends_on" not in portail and "profiles:" not in portail
     doc = (RACINE / "docs" / "deploiement-portail.md").read_text()
-    assert "DOCKER-USER" in doc and "synchro-entree" in doc
-    assert "la sortie de Keryx est fermée" not in doc
+    assert "relais-synchro" in doc and "synchro-relais" in doc and "DOCKER-USER" in doc
+
+
+# ------------------------------------------------------------------------------------------------ relais
+async def _echo(lecteur, ecrivain):
+    while True:
+        d = await lecteur.read(65536)
+        if not d:
+            break
+        ecrivain.write(d[::-1] if d.startswith(b"inverse:") else d)
+        await ecrivain.drain()
+    ecrivain.close()
+
+
+def _avec_relais(essai, **reglages):
+    """Lance une cible (écho), un relais vers elle, puis l'essai (coroutine recevant le relais, son port et la liste
+    des connexions vues par la cible)."""
+    import asyncio
+
+    from keryx import relais
+
+    async def tout():
+        vues = []
+
+        async def cible(lecteur, ecrivain):
+            vues.append(1)
+            await _echo(lecteur, ecrivain)
+        srv = await asyncio.start_server(cible, "127.0.0.1", 0)
+        r = relais.Relais("127.0.0.1", srv.sockets[0].getsockname()[1], **reglages)
+        front = await r.demarrer("127.0.0.1", 0)
+        try:
+            return await asyncio.wait_for(essai(r, front.sockets[0].getsockname()[1], vues), 30)
+        finally:
+            front.close()
+            srv.close()
+            await front.wait_closed()
+    return asyncio.run(tout())
+
+
+def test_relais_recopie_les_octets_dans_les_deux_sens():
+    import asyncio
+
+    async def essai(r, port, vues):
+        lecteur, ecrivain = await asyncio.open_connection("127.0.0.1", port)
+        gros = os.urandom(3 * 1024 * 1024)                 # plus que les tampons : l'écriture attend le destinataire
+        ecrivain.write(gros)
+        await ecrivain.drain()
+        ecrivain.write_eof()
+        recu = await lecteur.read(-1)
+        ecrivain.close()
+        return recu == gros, len(vues)
+    assert _avec_relais(essai) == (True, 1)
+
+
+def test_relais_ne_joint_la_cible_qu_au_premier_octet():
+    """Une connexion ouverte puis fermée sans rien envoyer (contrôle de santé, balayage de ports) n'atteint pas Keryx ;
+    une connexion muette est fermée au bout du délai."""
+    import asyncio
+
+    async def essai(r, port, vues):
+        _l, e = await asyncio.open_connection("127.0.0.1", port)
+        e.close()
+        await e.wait_closed()
+        lecteur, e2 = await asyncio.open_connection("127.0.0.1", port)
+        fin = await asyncio.wait_for(lecteur.read(1), 5)      # fermée par le relais, sans un octet
+        e2.close()
+        await asyncio.sleep(0.1)
+        return fin, len(vues), r.en_cours
+    assert _avec_relais(essai, premier_octet_s=0.3) == (b"", 0, 0)
+
+
+def test_relais_borne_les_connexions_simultanees_et_ferme_les_inactives():
+    import asyncio
+
+    async def essai(r, port, vues):
+        ouvertes = []
+        for _ in range(2):
+            lecteur, e = await asyncio.open_connection("127.0.0.1", port)
+            e.write(b"x")
+            assert await lecteur.read(1) == b"x"
+            ouvertes.append((lecteur, e))
+        l3, e3 = await asyncio.open_connection("127.0.0.1", port)
+        try:
+            refus = await asyncio.wait_for(l3.read(1), 5)      # troisième connexion : fermée aussitôt
+        except ConnectionError:
+            refus = b""
+        e3.close()
+        en_cours = r.en_cours
+        fins = [await asyncio.wait_for(lecteur.read(1), 5) for lecteur, _ in ouvertes]    # inactives : fermées
+        for _, e in ouvertes:
+            e.close()
+        await asyncio.sleep(0.1)
+        return refus, en_cours, fins, r.en_cours, r.refusees
+    assert _avec_relais(essai, max_connexions=2, inactivite_s=0.5) == (b"", 2, [b"", b""], 0, 1)
+
+
+def test_relais_cible_injoignable_la_connexion_est_fermee():
+    import asyncio
+    import socket
+
+    from keryx import relais
+
+    async def essai():
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        libre = s.getsockname()[1]
+        s.close()
+        r = relais.Relais("127.0.0.1", libre)
+        front = await r.demarrer("127.0.0.1", 0)
+        lecteur, e = await asyncio.open_connection("127.0.0.1", front.sockets[0].getsockname()[1])
+        e.write(b"bonjour")
+        fin = await asyncio.wait_for(lecteur.read(1), 10)
+        e.close()
+        front.close()
+        return fin, r.en_cours
+    assert asyncio.run(essai()) == (b"", 0)
+
+
+@pytest.mark.parametrize("valeur, attendu", [("keryx:8443", ("keryx", 8443)), ("10.0.0.2:1", ("10.0.0.2", 1)),
+                                             ("keryx", None), ("keryx:0", None), ("keryx:99999", None), (":8443", None),
+                                             ("ke ryx:8443", None), ("keryx:84a3", None), ("", None)])
+def test_relais_lecture_de_la_cible(valeur, attendu):
+    from keryx import relais
+    if attendu is None:
+        with pytest.raises(ValueError):
+            relais.lire_cible(valeur)
+    else:
+        assert relais.lire_cible(valeur) == attendu
+
+
+def test_relais_ne_charge_que_la_bibliotheque_standard():
+    """Le relais est exposé au réseau : il ne charge ni l'application ni ses dépendances."""
+    import subprocess
+    import sys
+    code = ("import sys, keryx.relais; "
+            "print(sorted(m for m in sys.modules if m.split('.')[0] in "
+            "('fastapi', 'sqlalchemy', 'pydantic', 'httpx', 'cryptography', 'uvicorn') or m.startswith('keryx.')))")
+    sortie = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=RACINE, check=True).stdout
+    assert sortie.strip() == "['keryx.relais']"

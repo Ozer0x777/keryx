@@ -14,10 +14,12 @@
 # Le reste ne change pas : caddy et son pare-feu applicatif en blocage devant le portail (IV.3.13.g), ClamAV
 # (profil antivirus, imposé par install.sh pour un portail, IV.3.13.a).
 #
-# Sortie réseau de keryx sur un portail : le réseau synchro-entree ne peut pas être « internal » (Docker n'y publierait
-# pas le port 8443). Il donne donc au conteneur keryx une route vers l'extérieur, même avec KERYX_SORTIE_FERMEE=true :
-# ce kit ne ferme pas, à lui seul, la sortie d'un portail. Elle se ferme sur l'hôte (règle de la chaîne DOCKER-USER,
-# docs/deploiement-portail.md, section 4) ou par le filtrage de la zone d'échange (IV.3.10).
+# Aucune sortie réseau de keryx sur un portail (IV.3.10) : son conteneur n'est que sur des réseaux internes, sans
+# route vers l'extérieur. Docker ne publiant un port que depuis un réseau non interne, le port 8443 est publié par le
+# service relais-synchro, seul conteneur du réseau synchro-entree : il recopie les octets vers keryx:8443 par le
+# réseau interne synchro-relais, sans rien déchiffrer (le TLS mutuel reste établi entre la console et keryx). Il n'a
+# ni secret, ni volume, ni accès à la base ou aux pièces. Le réseau keryx-sortie est interne sur un portail, quelle
+# que soit la valeur de KERYX_SORTIE_FERMEE.
 
 services:
   keryx:
@@ -31,15 +33,68 @@ services:
       KERYX_SYNC_PORT: "8443"
     volumes:
       - ./synchro:/etc/keryx/synchro:ro
+    networks:
+      synchro-relais: {}                 # interne : seul le relais y joint l'interface de synchronisation
+
+  # -------------------------------------------------------------------------------------------------------
+  # Relais de l'interface de synchronisation : seul service du portail, avec caddy, à publier un port
+  # -------------------------------------------------------------------------------------------------------
+  # Même image que keryx, commande « python -m keryx.relais » (bibliothèque standard seulement). Même durcissement que
+  # les autres services du kit (ANSSI-FT-082 : R8 aucune capability, R12 racine en lecture seule, utilisateur non
+  # root, limites de mémoire, de processeur et de processus). Aucune variable du fichier .env ne lui est transmise.
+  relais-synchro:
+    image: ${KERYX_IMAGE:-keryx}:${KERYX_VERSION:-0.19.0}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    user: "10001:10001"
+    command: ["python", "-m", "keryx.relais"]
+    environment:
+      KERYX_RELAIS_CIBLE: keryx:8443
+      KERYX_RELAIS_PORT: "8443"
+      PYTHONDONTWRITEBYTECODE: "1"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      # L'image déclare le volume /data (pièces de Keryx) : ce tmpfs vide et inaccessible évite qu'un volume anonyme,
+      # inscriptible, soit créé pour le relais, qui n'écrit rien. Aucun volume de données n'est monté.
+      - type: tmpfs
+        target: /data
+        tmpfs:
+          size: 65536                    # propriété de root, mode 0700 : l'utilisateur du relais n'y accède pas
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     ports:
       # Interface de synchronisation (TLS mutuel). KERYX_SYNC_ADRESSE : l'adresse de l'interface de la machine
       # tournée vers la console, si elle en a plusieurs.
       - "${KERYX_SYNC_ADRESSE:-0.0.0.0}:${KERYX_SYNC_PORT_PUBLIC:-8443}:8443"
     networks:
       synchro-entree: {}
+      synchro-relais: {}
+    healthcheck:
+      # Le relais ne joint keryx qu'au premier octet reçu : ce contrôle n'ouvre rien vers lui.
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8443), 3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 5s
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.5
+    pids_limit: 32
 
 networks:
-  # console -> portail, port 8443 : à filtrer pour n'admettre que la console. Pont non interne (port publié) : il
-  # laisse aussi sortir keryx tant que l'hôte ne filtre pas (chaîne DOCKER-USER, voir l'en-tête de ce fichier).
+  # console -> relais-synchro, port 8443 publié : à filtrer pour n'admettre que la console. Seul le relais y est.
   synchro-entree:
     driver: bridge
+  synchro-relais:                      # relais-synchro -> keryx:8443 ; interne, aucune route vers l'extérieur
+    driver: bridge
+    internal: true
+  keryx-sortie:                        # sur un portail, Keryx n'envoie rien : toujours interne
+    internal: true
