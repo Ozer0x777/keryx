@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api } from '../api.js'
 import { useAuth } from '../App.jsx'
-import { EXPORT_EN_ECHEC } from '../exportAudit.js'
+import { EXPORT_EN_ECHEC, EXPORT_EN_RETARD } from '../exportAudit.js'
 import Audit from './admin/Audit.jsx'
 import Canaux from './admin/Canaux.jsx'
 import Clients from './admin/Clients.jsx'
@@ -34,6 +34,7 @@ export default function Admin() {
     sys.secours_a_essayer?.length > 0 ? tr('Moyen secondaire de notification à essayer (six mois au plus, PDIS IV.2.3.b) : {c}.', { c: sys.secours_a_essayer.join(', ') }) : null,
     sys.battements_manquants?.length > 0 ? tr('Battement de cœur manquant : la chaîne Wazuh vers Keryx est peut-être coupée pour {c}.', { c: sys.battements_manquants.join(', ') }) : null,
     sys.syslog === EXPORT_EN_ECHEC ? tr("L'export syslog du journal d'audit est en échec : la copie externe du journal n'est plus alimentée (voir État du système).") : null,
+    sys.syslog === EXPORT_EN_RETARD ? tr("L'export syslog du journal d'audit est en retard : {n} entrée(s) attendent leur envoi (voir État du système).", { n: sys.audit_export?.retard ?? 0 }) : null,
     sys.storage?.includes('injoignable') ? tr('Le stockage objet des pièces est injoignable.') : null,
     sys.disk_free_mb != null && sys.disk_free_mb < 500 ? tr('Espace disque faible pour les pièces : {n} Mo libres.', { n: sys.disk_free_mb }) : null,
   ].filter(Boolean) : []

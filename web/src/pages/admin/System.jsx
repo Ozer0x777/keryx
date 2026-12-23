@@ -41,7 +41,7 @@ export default function System() {
     ['Base de données', s.database], ['Courriel (SMTP)', s.smtp], ['Antivirus (ClamAV)', s.clamav],
     ...(s.modele ? [['Serveur du modèle de langage', s.modele]] : []),
   ] : []
-  // Export syslog du journal d'audit : état réel des envois (UDP, sans garantie), rouge en échec.
+  // Export syslog du journal d'audit : curseur, retard et dernière erreur lus en base ; rouge en échec ou en retard.
   const ex = s ? exportDetail(s.audit_export) : null
   return (
     <section className="card section" aria-label={tr("État du système")}>
@@ -51,7 +51,7 @@ export default function System() {
         <p className="muted small">{tr('Relevé du {when}', { when: formatUtc(s.generated_at) })}</p>
         <dl className="status-list">
           {rows.map(([k, v]) => <div key={k}><dt>{tr(k)}</dt><dd><span className={`pill ${tone(v)}`}>{tr(v)}</span></dd></div>)}
-          <div><dt>{tr("Export syslog")}</dt><dd><span className={`pill ${exportTone(s.syslog)}`}>{tr(s.syslog)}</span>{ex && ` · ${tr('{p}, livraison non garantie', { p: ex.protocole })}`}</dd></div>
+          <div><dt>{tr("Export syslog")}</dt><dd><span className={`pill ${exportTone(s.syslog)}`}>{tr(s.syslog)}</span>{ex && ` · ${ex.fiable ? tr('{p}, rattrapage après panne', { p: ex.protocole }) : tr('{p}, livraison non garantie', { p: ex.protocole })}`}{ex && ex.retard > 0 && ` · ${tr('{n} entrée(s) en attente', { n: ex.retard })}`}</dd></div>
           <div><dt>{tr("Stockage des pièces")}</dt><dd><span className={`pill ${s.storage.includes('injoignable') ? 'danger' : 'ok'}`}>{tr(s.storage)}</span>{s.disk_free_mb != null && ` · ${tr('{free} Mo libres sur {total} Mo', { free: s.disk_free_mb, total: s.disk_total_mb })}`}</dd></div>
           <div><dt>{tr("Notifications en échec (24 h)")}</dt><dd><span className={`pill ${s.notifications_failed_24h ? 'danger' : 'ok'}`}>{s.notifications_failed_24h}</span></dd></div>
           <div><dt>{tr("Notifications en attente d'envoi depuis plus de 10 min")}</dt><dd><span className={`pill ${s.notifications_en_souffrance ? 'danger' : 'ok'}`}>{s.notifications_en_souffrance ?? 0}</span></dd></div>
@@ -59,12 +59,19 @@ export default function System() {
         </dl>
         {ex && (
           <p className="muted small">
-            {tr("Export syslog du journal d'audit vers {dest} : un datagramme {p} par entrée, sans garantie de livraison ni nouvel envoi.", { dest: ex.destination, p: ex.protocole })}{' '}
-            {ex.dernierSucces ? tr('Dernier envoi accepté : {d}.', { d: formatUtc(ex.dernierSucces) }) : tr('Aucun envoi accepté depuis le démarrage.')}{' '}
-            {tr("Échecs d'envoi depuis le démarrage : {n}.", { n: ex.echecs })}{' '}
+            {tr("Export syslog du journal d'audit vers {dest} en {p} : la tâche d'export relit le journal après la dernière entrée envoyée. Après une panne du récepteur, les entrées en attente partent à son retour.", { dest: ex.destination, p: ex.protocole })}{' '}
+            {!ex.fiable && <>{tr("UDP ne garantit ni la réception ni l'ordre et part en clair : préférer TLS.")}{' '}</>}
+            {ex.fiable && !ex.chiffre && <>{tr('TCP part en clair : préférer TLS.')}{' '}</>}
+            {tr("Entrées en attente d'export : {n}.", { n: ex.retard })}{' '}
+            {ex.retardPortails > 0 && <>{tr('Dont journal des portails : {n}.', { n: ex.retardPortails })}{' '}</>}
+            {ex.retardDepuis && <>{tr('Plus ancienne entrée en attente : {d}.', { d: formatUtc(ex.retardDepuis) })}{' '}</>}
+            {ex.dernierSucces ? tr('Dernier envoi accepté : {d}.', { d: formatUtc(ex.dernierSucces) }) : tr('Aucun envoi accepté pour le moment.')}{' '}
+            {tr("Essais d'envoi en échec : {n}.", { n: ex.echecs })}{' '}
             {ex.erreur && <>{tr('Dernière erreur ({d}) :', { d: formatUtc(ex.erreur.date) })} <span className="mono">{ex.erreur.texte}</span>{'. '}</>}
+            {ex.details === 'masques' && <>{tr("Détails des entrées masqués : seule leur empreinte SHA-256 est envoyée.")}{' '}</>}
+            {ex.details === 'complets' && <>{tr("Détails des entrées envoyés en entier (contenu de tickets compris).")}{' '}</>}
             {ex.tronquees > 0 && <>{tr('Entrées résumées car plus longues que {n} octets : {t}.', { n: ex.maxOctets, t: ex.tronquees })}{' '}</>}
-            {tr("Ces compteurs sont ceux du processus qui a répondu ; ils repartent de zéro au redémarrage. Une entrée dont l'envoi échoue reste dans le journal en base mais n'est pas renvoyée.")}
+            {!ex.tache && tr("Ce processus n'exporte pas lui-même (KERYX_SYSLOG_POLL_S=0) : un autre processus de l'API doit le faire.")}
           </p>
         )}
       </>}
