@@ -1669,15 +1669,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
              "recovery_codes_left": len(u.recovery_codes or []),
              "locked": bool(u.locked_until and as_utc(u.locked_until) > utcnow())} for u in users]}
 
-    # ---------------------------------------------------------------- relance des courriels en échec
-    if settings.smtp_host and settings.notify_retry_interval_s > 0:
+    # ---------------------------------------------------------------- relance et reprise des courriels
+    # Sans relais SMTP aussi : un courriel resté « en_attente » après un arrêt doit finir au registre
+    # (« non_envoye_smtp_absent ») et déclencher le moyen secondaire du client (PDIS IV.2.3.b).
+    if settings.notify_retry_interval_s > 0:
         def _retry_loop() -> None:  # pragma: no cover - tâche de fond
             while True:
                 time.sleep(settings.notify_retry_interval_s)
                 try:
                     retry_failed(SessionLocal, settings)
                 except Exception:
-                    log.exception("Relance des notifications en échec")
+                    log.exception("Relance et reprise des notifications")
         threading.Thread(target=_retry_loop, name="notify-retry", daemon=True).start()
 
     # ---------------------------------------------------------------- astreinte : escalade et relance (ADR-0032)

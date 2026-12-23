@@ -13,7 +13,7 @@ from email.message import EmailMessage
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit
+from . import audit, boite_envoi
 from .config import Settings
 from .ids import as_utc, utcnow
 from .models import Notification, Tenant, Ticket
@@ -41,7 +41,8 @@ def portail_du_client(db: DbSession, settings: Settings, tenant: Tenant):
 
 
 def queue_new_ticket(db: DbSession, settings: Settings, tenant: Tenant, ticket: Ticket) -> list[Notification]:
-    """Enregistre une notification « en_attente » par contact du client (envoi après validation de la transaction).
+    """Enregistre une notification « en_attente » par contact du client. La transaction métier n'envoie rien : l'envoi
+    suit sa validation (send_pending), et la tâche de relance reprend la ligne si le processus s'arrête avant.
     Client avec un portail séparé : la notification attend l'accusé de réception du portail (« attente_portail »,
     deux minutes au plus, ADR-0027 décision 1) et renvoie vers son portail."""
     portail = portail_du_client(db, settings, tenant)
@@ -89,33 +90,59 @@ def _send(settings: Settings, recipient: str, subject: str, body: str) -> None:
             pass
 
 
-def send_pending(session_factory, settings: Settings, notification_ids: list[str]) -> None:
-    """Envoie les notifications en attente et met à jour le registre. Appelé hors transaction de requête."""
-    if not notification_ids:
-        return
-    from .astreinte import send_pending as send_oncall
-    send_oncall(session_factory, settings, notification_ids)     # astreinte de l'équipe d'abord (ADR-0032)
+def _envoyer(session_factory, settings: Settings, notification_id: str, depuis: str = boite_envoi.EN_ATTENTE,
+             essais_vus: int | None = None) -> bool:
+    """Envoie un courriel de la boîte d'envoi (keryx/boite_envoi.py) : prise atomique, envoi sans transaction ouverte
+    ni verrou du journal d'audit, puis résultat. Faux : une autre tâche l'a pris ou traité."""
+    if not settings.smtp_host:
+        db = session_factory()
+        try:
+            cond = [Notification.id == notification_id, Notification.status == depuis, Notification.canal_id.is_(None)]
+            if essais_vus is not None:
+                cond.append(Notification.attempts == essais_vus)
+            fait = db.execute(update(Notification).where(*cond)
+                              .values(status="non_envoye_smtp_absent", ts=utcnow(), pris_at=None)
+                              .execution_options(synchronize_session=False)).rowcount
+            if fait:
+                n = boite_envoi.signaler(db, notification_id)
+                audit.record(db, "keryx", "notification.send", "notification", n.id, n.tenant_id,
+                             {"status": "non_envoye_smtp_absent", "recipient": n.recipient})
+            db.commit()
+        finally:
+            db.close()
+        return bool(fait)
+    prise = boite_envoi.prendre(session_factory, notification_id, canal=False, depuis=depuis, essais_vus=essais_vus)
+    if prise is None:
+        return False
+    subject, _, body = prise.content.partition("\n")
+    try:
+        _send(settings, prise.recipient, subject, body)
+        statut, erreur = "envoye", None
+    except Exception as exc:  # noqa: BLE001 - toute erreur d'envoi doit finir en « echec », jamais en suspens
+        statut, erreur = "echec", type(exc).__name__
     db = session_factory()
     try:
-        rows = db.scalars(select(Notification).where(Notification.id.in_(notification_ids),
-                                                     Notification.status == "en_attente",
-                                                     Notification.canal_id.is_(None))).all()
-        for n in rows:
-            subject, _, body = n.content.partition("\n")
-            if not settings.smtp_host:
-                n.status = "non_envoye_smtp_absent"
-            else:
-                n.attempts = (n.attempts or 0) + 1
-                try:
-                    _send(settings, n.recipient, subject, body)
-                    n.status = "envoye"
-                except Exception as exc:  # noqa: BLE001 - toute erreur d'envoi doit finir en « echec », jamais en suspens
-                    n.status = "echec"
-                    audit.record(db, "keryx", "notification.failed", "notification", n.id, n.tenant_id,
-                                 {"error": type(exc).__name__})
-            n.ts = utcnow()
-            audit.record(db, "keryx", "notification.send", "notification", n.id, n.tenant_id,
-                         {"status": n.status, "recipient": n.recipient})
+        if boite_envoi.rendre(db, prise, statut):
+            if erreur:
+                audit.record(db, "keryx", "notification.failed", "notification", prise.id, prise.tenant_id,
+                             {"error": erreur})
+            audit.record(db, "keryx", "notification.send", "notification", prise.id, prise.tenant_id,
+                         {"status": statut, "recipient": prise.recipient})
+        else:
+            # L'envoi a duré plus que le délai de reprise : une autre tâche a repris la ligne et en inscrira le
+            # résultat. Cette tentative reste au journal.
+            audit.record(db, "keryx", "notification.send", "notification", prise.id, prise.tenant_id,
+                         {"status": statut, "recipient": prise.recipient, "reprise_par_une_autre_tache": True})
+        db.commit()
+    finally:
+        db.close()
+    return True
+
+
+def _secours(session_factory, settings: Settings, notification_ids: list[str]) -> None:
+    """Moyen secondaire pour les courriels de la liste qui n'ont pas pu partir (PDIS IV.2.3.b)."""
+    db = session_factory()
+    try:
         echecs = db.scalars(select(Notification).where(Notification.id.in_(notification_ids), Notification.canal_id.is_(None),
                                                        Notification.status.in_(ECHECS_NOMINAL))).all()
         secours = [s.id for n in echecs for s in [queue_secours(db, settings, n)] if s]
@@ -125,6 +152,18 @@ def send_pending(session_factory, settings: Settings, notification_ids: list[str
     if secours:
         from .astreinte import send_pending as send_oncall
         send_oncall(session_factory, settings, secours)
+
+
+def send_pending(session_factory, settings: Settings, notification_ids: list[str]) -> None:
+    """Envoie les notifications en attente et met à jour le registre. Appelé après la transaction métier, qui n'a fait
+    qu'inscrire les lignes « en_attente » : aucun envoi sous transaction ni sous le verrou du journal d'audit."""
+    if not notification_ids:
+        return
+    from .astreinte import send_pending as send_oncall
+    send_oncall(session_factory, settings, notification_ids)     # astreinte de l'équipe d'abord (ADR-0032)
+    for i in notification_ids:
+        _envoyer(session_factory, settings, i)
+    _secours(session_factory, settings, notification_ids)
 
 
 def queue_secours(db: DbSession, settings: Settings, n: Notification) -> Notification | None:
@@ -153,25 +192,35 @@ def queue_secours(db: DbSession, settings: Settings, n: Notification) -> Notific
 
 
 def retry_failed(session_factory, settings: Settings, now=None) -> int:
-    """Relance les courriels en échec, avec un délai croissant (2^essais minutes) et un nombre d'essais borné.
-    Chaque tentative reste inscrite au registre des notifications [PDIS IV.2.3.h, j]. Renvoie le nombre relancé."""
+    """Tâche de relance et de reprise des courriels. Relance ceux en échec, avec un délai croissant (2^essais minutes)
+    et un nombre d'essais borné. Reprend ceux qu'un arrêt a laissés « en_attente » ou « en_cours » (délais de
+    keryx/boite_envoi.py) ; une ligne déjà prise le nombre maximal de fois passe en « echec ». Chaque tentative reste
+    inscrite au registre des notifications [PDIS IV.2.3.h, j]. Renvoie le nombre de courriels relancés ou repris."""
     from datetime import timedelta
-    if not settings.smtp_host:
-        return 0
     now = now or utcnow()
     db = session_factory()
     try:
-        rows = db.scalars(select(Notification).where(Notification.status == "echec", Notification.canal_id.is_(None),
-                                                     Notification.attempts < settings.notify_max_attempts)).all()
-        due = [n.id for n in rows if as_utc(n.ts) + timedelta(minutes=2 ** (n.attempts or 1)) <= now]
-        claimed = []
-        for i in due:  # prise atomique : un seul worker relance chaque courriel
-            if db.execute(update(Notification).where(Notification.id == i, Notification.status == "echec")
-                          .values(status="en_attente")).rowcount:
-                claimed.append(i)
+        relances = []
+        if settings.smtp_host:
+            rows = db.scalars(select(Notification).where(Notification.status == "echec", Notification.canal_id.is_(None),
+                                                         Notification.attempts < settings.notify_max_attempts)).all()
+            relances = [(n.id, "echec", None) for n in rows
+                        if as_utc(n.ts) + timedelta(minutes=2 ** (n.attempts or 1)) <= now]
+        reprises, abandons = boite_envoi.a_reprendre(db, settings, canal=False, max_essais=settings.notify_max_attempts,
+                                                     now=now)
+        abandonnes = []
+        for n in abandons:
+            if boite_envoi.abandonner(db, n):
+                abandonnes.append(n.id)
+                audit.record(db, "keryx", "notification.failed", "notification", n.id, n.tenant_id,
+                             {"error": boite_envoi.ERREUR_INTERROMPU, "essais": n.attempts})
+                audit.record(db, "keryx", "notification.send", "notification", n.id, n.tenant_id,
+                             {"status": "echec", "recipient": n.recipient})
         db.commit()
-        due = claimed
     finally:
         db.close()
-    send_pending(session_factory, settings, due)
-    return len(due)
+    # Prise atomique de chaque ligne dans _envoyer : une seule tâche relance ou reprend chaque courriel.
+    faits = [i for i, depuis, essais in relances + reprises if _envoyer(session_factory, settings, i, depuis, essais)]
+    if faits or abandonnes:
+        _secours(session_factory, settings, faits + abandonnes)
+    return len(faits)

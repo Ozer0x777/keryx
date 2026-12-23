@@ -103,6 +103,7 @@ def settings(tmp_path):
     yield Settings(database_url=url, cookie_secure=False, auto_create_schema=True, public_url="https://keryx.local",
                    secret_key=SECRET_KEY, attachments_dir=str(tmp_path / "pj"), smtp_host=None,
                    clamav_host=None, web_dist=str(tmp_path / "no_web"), wazuh_agents_poll_s=0, astreinte_tick_s=0,
+                   notify_retry_interval_s=0,
                    reglages_seuil_s=0)
     if drop:
         import gc

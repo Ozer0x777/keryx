@@ -35,7 +35,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit
+from . import audit, boite_envoi
 from .config import Settings
 from .ids import as_utc, rfc3339, utcnow
 from .models import OnCallChannel, Notification, Tenant, Ticket, TicketEvent
@@ -379,42 +379,60 @@ def queue_new_ticket(db: DbSession, settings: Settings, tenant: Tenant, ticket: 
     return [_queue(db, settings, "astreinte", ticket, tenant, channel, actor)]
 
 
-def send_pending(session_factory, settings: Settings, notification_ids: list[str]) -> None:
-    """Envoie les messages d'astreinte et d'escalade en attente ; chaque tentative est inscrite au registre."""
-    if not notification_ids:
-        return
-    box = SecretBox(settings.secret_key)
+def _envoyer(session_factory, settings: Settings, box: SecretBox, notification_id: str,
+             depuis: str = boite_envoi.EN_ATTENTE, essais_vus: int | None = None) -> bool:
+    """Envoie un message de la boîte d'envoi sur son canal (keryx/boite_envoi.py) : prise atomique, envoi sans
+    transaction ouverte ni verrou du journal d'audit, puis résultat. Faux : une autre tâche l'a pris ou traité."""
+    prise = boite_envoi.prendre(session_factory, notification_id, canal=True, depuis=depuis, essais_vus=essais_vus)
+    if prise is None:
+        return False
     db = session_factory()
     try:
-        rows = db.scalars(select(Notification).where(Notification.id.in_(notification_ids),
-                                                     Notification.status == "en_attente",
-                                                     Notification.canal_id.is_not(None))).all()
-        for n in rows:
-            channel = db.get(OnCallChannel, n.canal_id)
-            n.attempts = (n.attempts or 0) + 1
-            n.ts = utcnow()
-            if channel is None or not channel.active:
-                n.status, n.http_status, reason = "canal_inactif", None, "canal_inactif"
-            else:
-                try:
-                    n.http_status = deliver(settings, box, channel, json.loads(n.content))
-                    n.status, reason = "envoye", None
-                except DeliveryError as exc:
-                    n.status, n.http_status, reason = "echec", exc.http_status, exc.reason
-                except Exception as exc:  # noqa: BLE001 - toute erreur d'envoi finit en « echec », jamais en suspens
-                    n.status, n.http_status, reason = "echec", None, type(exc).__name__
-            audit.record(db, "keryx", "astreinte.envoi", "notification", n.id, n.tenant_id,
-                         {"motif": n.motif, "canal": n.recipient, "statut": n.status, "code": n.http_status,
-                          **({"erreur": reason} if reason else {})})
+        channel = db.get(OnCallChannel, prise.canal_id)
+        if channel is not None:
+            db.expunge(channel)          # lu hors session pendant l'envoi
+        db.rollback()
+    finally:
+        db.close()
+    code = None
+    if channel is None or not channel.active:
+        statut, reason = "canal_inactif", "canal_inactif"
+    else:
+        try:
+            code = deliver(settings, box, channel, json.loads(prise.content))
+            statut, reason = "envoye", None
+        except DeliveryError as exc:
+            statut, code, reason = "echec", exc.http_status, exc.reason
+        except Exception as exc:  # noqa: BLE001 - toute erreur d'envoi finit en « echec », jamais en suspens
+            statut, code, reason = "echec", None, type(exc).__name__
+    db = session_factory()
+    try:
+        rendu = boite_envoi.rendre(db, prise, statut, http_status=code)
+        audit.record(db, "keryx", "astreinte.envoi", "notification", prise.id, prise.tenant_id,
+                     {"motif": prise.motif, "canal": prise.recipient, "statut": statut, "code": code,
+                      **({"erreur": reason} if reason else {}),
+                      **({} if rendu else {"reprise_par_une_autre_tache": True})})
         db.commit()
     finally:
         db.close()
+    return True
+
+
+def send_pending(session_factory, settings: Settings, notification_ids: list[str]) -> None:
+    """Envoie les messages d'astreinte et d'escalade en attente ; chaque tentative est inscrite au registre. Appelé
+    après la transaction qui a inscrit les lignes : aucun envoi sous transaction ni sous le verrou du journal."""
+    if not notification_ids:
+        return
+    box = SecretBox(settings.secret_key)
+    for i in notification_ids:
+        _envoyer(session_factory, settings, box, i)
 
 
 def tick(session_factory, settings: Settings, now=None) -> dict:
-    """Tâche de fond : escalade des tickets prévenus et non acquittés au-delà du délai, relance des envois en échec."""
+    """Tâche de fond : escalade des tickets prévenus et non acquittés au-delà du délai, relance des envois en échec,
+    reprise des messages qu'un arrêt a laissés « en_attente » ou « en_cours » (keryx/boite_envoi.py)."""
     now = as_utc(now) if now else utcnow()
-    escalated, retried = [], []
+    escalated, relances, reprises = [], [], []
     db = session_factory()
     try:
         rows = db.execute(select(Ticket, Tenant).join(Tenant, Tenant.id == Ticket.tenant_id).where(
@@ -438,14 +456,20 @@ def tick(session_factory, settings: Settings, now=None) -> dict:
         escalated = [n.id for n in escalated + silences]
         failed = db.scalars(select(Notification).where(Notification.canal_id.is_not(None), Notification.status == "echec",
                                                        Notification.attempts < MAX_ATTEMPTS)).all()
-        for n in failed:
-            if as_utc(n.ts) + timedelta(minutes=2 ** (n.attempts or 1)) > now:
-                continue
-            if db.execute(update(Notification).where(Notification.id == n.id, Notification.status == "echec")
-                          .values(status="en_attente")).rowcount:
-                retried.append(n.id)
+        relances = [n.id for n in failed if as_utc(n.ts) + timedelta(minutes=2 ** (n.attempts or 1)) <= now]
+        reprises, abandons = boite_envoi.a_reprendre(db, settings, canal=True, max_essais=MAX_ATTEMPTS, now=now)
+        for n in abandons:
+            if boite_envoi.abandonner(db, n):
+                audit.record(db, "keryx", "astreinte.envoi", "notification", n.id, n.tenant_id,
+                             {"motif": n.motif, "canal": n.recipient, "statut": "echec", "code": None,
+                              "erreur": boite_envoi.ERREUR_INTERROMPU, "essais": n.attempts})
         db.commit()
     finally:
         db.close()
-    send_pending(session_factory, settings, escalated + retried)
-    return {"escalades": len(escalated) - len(silences), "battements_manquants": signales, "relances": len(retried)}
+    send_pending(session_factory, settings, escalated)
+    box = SecretBox(settings.secret_key)
+    # Prise atomique de chaque ligne dans _envoyer : une seule tâche relance ou reprend chaque message.
+    relances = [i for i in relances if _envoyer(session_factory, settings, box, i, "echec")]
+    reprises = [i for i, depuis, essais in reprises if _envoyer(session_factory, settings, box, i, depuis, essais)]
+    return {"escalades": len(escalated) - len(silences), "battements_manquants": signales, "relances": len(relances),
+            "reprises": len(reprises)}
