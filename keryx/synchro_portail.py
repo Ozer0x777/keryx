@@ -171,6 +171,7 @@ def appliquer_lot(db: DbSession, settings, corps: dict) -> dict:
     db.flush()
     attente = set(db.scalars(select(Saisie.ticket_id).where(Saisie.etat == "en_attente")))
     appliques, ignores, differes = [], [], []
+    versions: dict[str, int] = {}
     for o in corps.get("objets") or []:
         kind, oid, version, data = o.get("type"), str(o.get("id", ""))[:36], int(o.get("version", 0)), o.get("data")
         if kind not in projection.TYPES or not oid or version < 1:
@@ -179,6 +180,7 @@ def appliquer_lot(db: DbSession, settings, corps: dict) -> dict:
         recu = db.get(SyncRecu, (kind, oid))
         if recu is not None and version <= recu.version:
             ignores.append(cle)                    # rejeu ou message en retard : jamais de retour en arrière
+            versions[cle] = recu.version           # la console repart d'un numéro supérieur (réponse perdue)
             continue
         ticket_id = oid if kind == "ticket" else ((data or {}).get("ticket_id") or (recu.ticket_id if recu else None))
         if ticket_id and ticket_id in attente:
@@ -228,7 +230,8 @@ def appliquer_lot(db: DbSession, settings, corps: dict) -> dict:
     if appliques or accuses:
         audit.record(db, "console", "sync.reception", "tenant", settings.portail_client, tenant.id if tenant else None,
                      {"appliques": len(appliques), "ignores": len(ignores), "differes": len(differes), "saisies": accuses})
-    return {"appliques": appliques, "ignores": ignores, "differes": differes, "saisies_traitees": accuses}
+    return {"appliques": appliques, "ignores": ignores, "differes": differes, "saisies_traitees": accuses,
+            "versions": versions}
 
 
 # ---------------------------------------------------------------------------------------------- application ASGI

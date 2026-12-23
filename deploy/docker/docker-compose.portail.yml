@@ -12,7 +12,12 @@
 #   joignable QUE depuis la console (filtrage de la zone d'échange, IV.3.10, à la charge de l'infrastructure) ;
 # - certificats de l'autorité de synchronisation dans ./synchro (keryx pki, voir docs/deploiement-portail.md).
 # Le reste ne change pas : caddy et son pare-feu applicatif en blocage devant le portail (IV.3.13.g), ClamAV
-# (profil antivirus, imposé par install.sh pour un portail, IV.3.13.a), aucune sortie réseau de keryx.
+# (profil antivirus, imposé par install.sh pour un portail, IV.3.13.a).
+#
+# Sortie réseau de keryx sur un portail : le réseau synchro-entree ne peut pas être « internal » (Docker n'y publierait
+# pas le port 8443). Il donne donc au conteneur keryx une route vers l'extérieur, même avec KERYX_SORTIE_FERMEE=true :
+# ce kit ne ferme pas, à lui seul, la sortie d'un portail. Elle se ferme sur l'hôte (règle de la chaîne DOCKER-USER,
+# docs/deploiement-portail.md, section 4) ou par le filtrage de la zone d'échange (IV.3.10).
 
 services:
   keryx:
@@ -34,5 +39,7 @@ services:
       synchro-entree: {}
 
 networks:
-  synchro-entree:                      # console -> portail, port 8443 : à filtrer pour n'admettre que la console
+  # console -> portail, port 8443 : à filtrer pour n'admettre que la console. Pont non interne (port publié) : il
+  # laisse aussi sortir keryx tant que l'hôte ne filtre pas (chaîne DOCKER-USER, voir l'en-tête de ce fichier).
+  synchro-entree:
     driver: bridge

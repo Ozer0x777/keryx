@@ -161,7 +161,7 @@ Décision : ADR-0043. Code : `keryx/taches.py`.
 | `reglages-seuils` | Seuils de faux positifs des règles | 3 600 s (`KERYX_REGLAGES_SEUIL_S`) | hors portail |
 | `parc-wazuh` | Relevé des agents de chaque manager | 300 s (`KERYX_WAZUH_AGENTS_POLL_S`) | hors portail |
 | `analyse-llm` | File d'analyses du modèle local, une à la fois | 5 s (`KERYX_LLM_POLL_S`) | `KERYX_LLM_ACTIF`, hors portail |
-| `synchro-portails` | Cycle de chaque portail actif, nettoyage de la file d'envoi | 15 s au plus (`KERYX_SYNC_INTERVAL_S`), aussitôt après un changement | console |
+| `synchro-portails` | Cycle de chaque portail actif (chacun traité à part : l'erreur d'un portail n'arrête pas les autres), nettoyage de la file d'envoi | 15 s au plus (`KERYX_SYNC_INTERVAL_S`), aussitôt après un changement | console |
 | `export-audit` | Export syslog du journal d'audit | 2 s (`KERYX_SYSLOG_POLL_S`), aussitôt après une écriture de ce processus | `KERYX_SYSLOG_HOST` |
 | `controle-journal` | Vérification du journal d'audit et point de contrôle automatique (ADR-0007) | réveil toutes les 5 min, passage toutes les 24 h (`KERYX_AUDIT_CONTROLE_S`, échéance lue en base) | sauf portail |
 | `demandes-api` | Actions que l'API confie au worker : synchronisation immédiate, messages d'essai | 1 s | mode worker seulement |

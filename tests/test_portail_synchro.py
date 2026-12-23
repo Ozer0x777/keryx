@@ -483,6 +483,10 @@ def test_la_file_d_envoi_survit_au_menage_meme_vide(banc, alert):
     from keryx.models import SyncFile
     ingest(banc.console, banc.world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
     assert banc.cycle()["ok"]
+    # Le ménage garde les lignes récentes (fenêtre de relecture) : celles-ci sont vieillies pour qu'il les retire.
+    for f in banc.db.scalars(select(SyncFile)):
+        f.created_at = f.created_at - synchro.FENETRE_FILE - timedelta(minutes=1)
+    banc.db.commit()
     synchro.nettoyer_file(banc.console.state.SessionLocal)
     a = login(banc.console, banc.db, "analyst_acme")
     a.post("/api/v1/tickets/ACME-1/comments", json={"body_html": "<p>Après le ménage.</p>", "visible_client": True})

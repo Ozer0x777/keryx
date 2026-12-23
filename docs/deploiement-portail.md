@@ -94,6 +94,24 @@ docker compose exec keryx python -m keryx.cli portail cle-audit      # clé de s
   (IV.3.13.g, ADR-0035).
 - Le port 8443 (interface de synchronisation) est publié à côté de 443. Le filtrage de la zone d'échange ne doit
   l'ouvrir qu'à l'adresse de la console. `KERYX_SYNC_ADRESSE` restreint l'interface d'écoute de la machine.
+- **Sortie réseau du conteneur `keryx`.** Pour publier le port 8443, le réseau Docker `synchro-entree` ne peut pas
+  être interne : il donne au conteneur `keryx` une route vers l'extérieur, même avec `KERYX_SORTIE_FERMEE=true`. Le
+  kit ne ferme donc pas à lui seul la sortie d'un portail, qui est la machine la plus exposée du dispositif. Fermer
+  cette sortie sur l'hôte, en plus du filtrage de la zone d'échange (IV.3.10) : la règle ci-dessous refuse toute
+  connexion ouverte par un conteneur depuis ce réseau, et laisse passer les réponses aux connexions de la console.
+
+  ```sh
+  PONT="br-$(docker network inspect -f '{{.Id}}' "$(docker compose config --format json | python3 -c \
+    'import json,sys; print(json.load(sys.stdin)["networks"]["synchro-entree"]["name"])')" | cut -c1-12)"
+  iptables -I DOCKER-USER -i "$PONT" -m conntrack --ctstate NEW -j DROP
+  iptables -I INPUT -i "$PONT" -m conntrack --ctstate NEW -j DROP        # vers l'hôte lui-même
+  ```
+
+  Le nom du pont suit l'identifiant du réseau : il change si le réseau est recréé (`docker compose down` puis
+  `up`). Rejouer alors ces commandes, et les inscrire dans le mécanisme qui rend le pare-feu de l'hôte persistant
+  (service au démarrage, `iptables-persistent`, équivalent nftables). Vérification, la règle posée :
+  `docker compose exec keryx python -c "import socket; socket.create_connection(('192.0.2.1', 443), 3)"` doit échouer
+  par délai dépassé depuis une machine qui a une route par défaut, et la console doit toujours synchroniser le portail.
 
 Puis, dans la console, **Administration > Portails > Déclarer un portail** (ou
 `docker compose exec keryx python -m keryx.cli declarer-portail ACME https://<adresse>:8443 https://acme.portail.exemple.fr --cle-audit <clé>`) :
@@ -118,12 +136,24 @@ portail. Une désactivation ferme aussitôt ses sessions.
   les `KERYX_SYNC_INTERVAL_S` secondes (15) et une comparaison complète toutes les heures. Un portail coupé ne perd
   rien : la file d'envoi est dans la base de la console, tout est rattrapé dans l'ordre au retour. Les notifications
   au client attendent l'accusé de son portail deux minutes au plus, puis partent avec la mention « portail en retard ».
+  Chaque portail est traité à part : un portail injoignable, défectueux ou qui répond n'importe quoi est noté en
+  erreur dans Administration > Portails, sans arrêter la synchronisation des autres clients ni retenir leurs
+  notifications. Si un portail a appliqué un envoi dont la réponse s'est perdue, il ignore l'envoi suivant du même
+  objet, de même numéro de version : la console ne le tient pas pour appliqué et le renvoie aussitôt avec un numéro
+  supérieur (désactivation d'un compte, commentaire repassé en interne, pièce retirée).
 - **Saisies du client.** Le portail présente une saisie à la console tant qu'il n'a pas reçu son accusé. Si l'accusé
   se perd (délai dépassé, coupure, console arrêtée entre le rejeu et l'envoi) ou si deux cycles se croisent (tâche de
   fond et bouton « Synchroniser maintenant »), la saisie revient à la console : elle n'y est pas rejouée une seconde
   fois. La console garde l'identifiant de chaque saisie rejouée (table `saisies_rejouees`, clé unique par client) et
   rend l'accusé d'origine, appliquée ou refusée avec le même motif : ni commentaire, ni pièce, ni action en double
   (PDIS IV.2.3.l ; ADR-0041).
+  Une panne de la console pendant le rejeu (stockage des pièces indisponible, erreur 5xx) n'est pas un refus : la
+  saisie reste en attente sur le portail, qui garde le dépôt du client, et elle est rejouée aux cycles suivants, les
+  saisies suivantes attendant leur tour. Le premier report est inscrit au journal (`portail.saisie_reportee`). Si la
+  panne dure plus de 24 heures, la saisie est refusée et le client le voit sur son portail. Une saisie mal formée ou
+  hors des bornes de l'API, un fichier plus gros que la taille maximale d'une pièce sont refusés sans être rejoués.
+  Un dépôt isolé que la console ne sait pas ouvrir (`KERYX_QUARANTINE_PASSWORD` différent entre la console et le
+  portail) n'est pas refusé : le portail est noté en erreur jusqu'à correction, et garde le dépôt.
   Cycle à la demande : bouton « Synchroniser maintenant » (fait par le worker, l'interface attend son résultat), ou
   `docker compose exec worker python -m keryx.cli synchroniser --complet`. La tâche, le bouton et la commande prennent
   le même bail : un seul cycle à la fois (ADR-0043).
@@ -145,7 +175,8 @@ portail. Une désactivation ferme aussitôt ses sessions.
   Comptes) : leurs secrets n'existaient que sur l'ancien portail, et les codes d'activation en cours sont annulés.
   Les saisies que la console n'avait pas encore rapatriées sont perdues.
 - **Mises à jour.** Console et portails se mettent à jour avec la même version de Keryx. Mettre à jour la console en
-  dernier : le protocole de synchronisation est versionné (`/sync/v1`).
+  dernier : le protocole de synchronisation est versionné (`/sync/v1`). Une console et un portail de versions
+  correctives différentes d'une même version mineure se parlent, dans les deux sens, le temps de la mise à jour.
 - **Portail installé en 0.14.0 (base SQLite).** Depuis la 0.15.0, le portail utilise PostgreSQL (ADR-0038). Après la
   mise à jour du kit et de `KERYX_VERSION`, sur le portail, recopier l'ancienne base avant de redémarrer Keryx :
 
@@ -181,7 +212,8 @@ portail. Une désactivation ferme aussitôt ses sessions.
 
 Aucun flux ne part du portail vers la zone d'analyse. Aucun flux n'entre dans la console depuis un portail. Les flux
 du kit tout-en-un (`docs/deploiement-docker.md`, matrice des flux) restent valables pour la console. Sur un portail,
-la sortie de Keryx est fermée.
+Keryx n'ouvre aucune connexion sortante (`KERYX_SORTIE_FERMEE=true`, aucune tâche de fond) ; le réseau Docker qui
+publie le port 8443 laisse toutefois une route de sortie au conteneur, à fermer sur l'hôte (section 4).
 
 ## 7. Ce qui reste à la charge du prestataire
 
