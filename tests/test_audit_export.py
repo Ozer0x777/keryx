@@ -272,6 +272,7 @@ def test_entree_de_la_ligne_de_commande_exportee_par_l_api(settings, app, db, mo
         assert r.lignes() == [] and r.connexions == 0
         api = create_app(dataclasses.replace(settings, syslog_host="127.0.0.1", syslog_port=r.port,
                                              syslog_transport="tcp", syslog_poll_s=1))
+        api.state.taches.demarrer()         # ce que fait le cycle de vie de l'API (mode « api »)
         try:
             lignes = r.attendre(lambda ligne: 'action="user.create"' in ligne, delai=5)
             m = BLOC.search(next(ligne for ligne in lignes if 'action="user.create"' in ligne))
@@ -285,6 +286,7 @@ def test_entree_de_la_ligne_de_commande_exportee_par_l_api(settings, app, db, mo
             lignes = r.attendre(lambda ligne: 'action="auth.' in ligne, delai=5)
             assert numeros(lignes) == sorted(numeros(lignes))
         finally:
+            api.state.taches.arreter()
             api.state.export_audit.arreter()
 
 

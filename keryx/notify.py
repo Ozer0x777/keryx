@@ -14,7 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session as DbSession
 
 from . import audit, boite_envoi
-from .config import Settings
+from .config import Settings, mode_taches
 from .ids import as_utc, utcnow
 from .models import Notification, Tenant, Ticket
 
@@ -164,6 +164,46 @@ def send_pending(session_factory, settings: Settings, notification_ids: list[str
     for i in notification_ids:
         _envoyer(session_factory, settings, i)
     _secours(session_factory, settings, notification_ids)
+
+
+def immediat(settings: Settings, notification_ids: list[str]) -> list[str]:
+    """Notifications que le processus de l'API envoie lui-même après la réponse. Mode worker (ADR-0043) : aucune,
+    le worker relève la boîte d'envoi (envoyer_en_attente) et l'API n'ouvre pas de connexion vers le relais."""
+    return [] if mode_taches(settings) == "worker" else list(notification_ids)
+
+
+LOT_ENVOI = 200
+SECOURS_RECENT_H = 24
+
+
+def envoyer_en_attente(session_factory, settings: Settings, arret=None) -> int:
+    """Tâche du worker : envoie ce que les transactions métier ont inscrit « en_attente » (courriels du client,
+    astreinte de l'équipe), les plus anciennes d'abord, et déclenche le moyen secondaire des tickets dont la
+    notification n'a aucun destinataire (PDIS IV.2.3.b). Même chemin que l'envoi après une requête : prise atomique
+    de chaque ligne (keryx/boite_envoi.py). Renvoie le nombre de lignes traitées."""
+    from datetime import timedelta
+
+    from sqlalchemy import exists
+    from sqlalchemy.orm import aliased
+    db = session_factory()
+    try:
+        ids = list(db.scalars(select(Notification.id).where(Notification.status == boite_envoi.EN_ATTENTE)
+                              .order_by(Notification.ts, Notification.id).limit(LOT_ENVOI)).all())
+        secours = aliased(Notification)
+        sans = list(db.scalars(
+            select(Notification.id).join(Tenant, Tenant.id == Notification.tenant_id)
+            .where(Notification.status == "sans_destinataire", Notification.canal_id.is_(None),
+                   Notification.ticket_id.is_not(None), Tenant.notif_secours_canal_id.is_not(None),
+                   Notification.ts >= utcnow() - timedelta(hours=SECOURS_RECENT_H),
+                   ~exists().where(secours.ticket_id == Notification.ticket_id, secours.motif == "secours"))
+            .limit(LOT_ENVOI)).all())
+        db.rollback()
+    finally:
+        db.close()
+    if arret is not None and arret.is_set():
+        return 0
+    send_pending(session_factory, settings, ids + sans)
+    return len(ids) + len(sans)
 
 
 def queue_secours(db: DbSession, settings: Settings, n: Notification) -> Notification | None:

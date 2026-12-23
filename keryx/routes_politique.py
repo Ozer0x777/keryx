@@ -182,7 +182,6 @@ def register(app, ctx) -> None:
     def essai_secours(client: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         """Essai du moyen secondaire de notification (PDIS IV.2.3.b), sans donnée de ticket, inscrit au registre."""
         import json as _json
-        from . import astreinte
         from .models import Notification
         require_role(user, "manager")
         tenant = next((t for t in user.tenants if t.key == client.upper()), None)
@@ -195,10 +194,12 @@ def register(app, ctx) -> None:
         text = f"[Keryx] Essai du moyen de notification secondaire du client {tenant.key} : aucune action demandée."
         msg = {"subject": f"[Keryx] Essai du moyen secondaire ({tenant.key})", "text": text,
                "data": {"type": "keryx.essai_notification", "client": tenant.key}}
-        try:
-            code, statut, erreur = astreinte.deliver(settings, ctx.box, c, msg), "envoye", None
-        except astreinte.DeliveryError as exc:
-            code, statut, erreur = exc.http_status, "echec", exc.reason
+        canal_id, tenant_id, acteur = c.id, tenant.id, user.username
+        db.rollback()                 # aucune transaction ouverte pendant l'envoi (ni pendant l'attente du worker)
+        # Envoyé par ce processus, ou par le worker en mode worker (ADR-0043, demande inscrite par routes_astreinte).
+        r = ctx.sortie("essai_canal", {"canal_id": canal_id, "msg": msg}, acteur)
+        code, statut, erreur = r.get("code"), r["statut"], r.get("erreur")
+        tenant, c = db.get(Tenant, tenant_id), db.get(OnCallChannel, canal_id)
         db.add(Notification(tenant_id=tenant.id, ticket_id=None, channel=c.kind[:16], recipient=c.name[:200],
                             content=_json.dumps(msg, ensure_ascii=False), status=statut, attempts=1, canal_id=c.id,
                             motif="essai_secours", http_status=code))

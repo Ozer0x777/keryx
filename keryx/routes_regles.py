@@ -29,7 +29,7 @@ from . import wazuh_context as wz
 from .db import verrouiller_ligne
 from .ids import as_utc, rfc3339, utcnow
 from .ingest import AlertRejected, ingest_alert
-from .notify import send_pending
+from .notify import immediat, send_pending
 from .models import AlerteEcartee, EnvoiRegles, RawAlert, Reglage, ReglageEvent, ReglagePreuve, RegleClient, Tenant, Ticket, User
 
 REGLE = r"^[A-Za-z0-9_.-]{1,32}$"     # même forme que la criticité imposée par règle (routes_politique.py)
@@ -663,7 +663,7 @@ def register(app, ctx) -> None:
         e.ticket_id, e.ticket_par = res.ticket.id, user.username
         evenement(db, db.get(Reglage, e.reglage_id), user.username, "alerte_ticket",
                   {"ticket": res.ticket.ref, "alert_sha256": e.sha256})
-        notif_ids = [n.id for n in res.notifications if n.status in ("en_attente", "sans_destinataire")]
+        notif_ids = immediat(settings, [n.id for n in res.notifications if n.status in ("en_attente", "sans_destinataire")])
         commit(db)
         return JSONResponse({"ticket": res.ticket.ref, "status": res.status}, status_code=201,
                             background=BackgroundTask(send_pending, ctx.SessionLocal, settings, notif_ids) if notif_ids else None)

@@ -19,9 +19,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, boite_envoi, export_audit, inbox, notify, projection, security
+from . import analyse_llm, audit, boite_envoi, export_audit, inbox, notify, projection, security, taches
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
+from .config import mode_taches
 from .ids import as_utc, rfc3339, utcnow
 from .mitre import valid_technique
 from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, MitreMapping, Notification, Session, Tenant, Ticket,
@@ -206,7 +207,9 @@ def register(app, ctx) -> None:
             u.activation_gen = (u.activation_gen or 0) + 1
             p = next((x for x in (notify.portail_du_client(db, settings, t) for t in u.tenants) if x), None)
             adresse = p.adresse if p else adresse
-        if settings.smtp_host and u.email:
+        # Mode worker (ADR-0043) : l'API n'ouvre pas de connexion vers le relais de messagerie, et le code ne s'écrit
+        # pas en clair dans la boîte d'envoi : il est rendu une fois à l'Admin, comme sans relais.
+        if settings.smtp_host and u.email and mode_taches(settings) != "worker":
             try:
                 notify._send(settings, u.email, "[Keryx] Activation de votre compte",
                              f"Votre code d'activation (valable 72 h) : {code}\n"
@@ -774,6 +777,11 @@ def register(app, ctx) -> None:
         # Export syslog du journal d'audit : curseur, retard et dernière erreur lus dans la base, et non la seule
         # présence d'un réglage [ASVS 5.0 16.3.4]. UDP : « à jour » ne garantit pas la réception.
         export = export_audit.etat(app.state.export_audit, db)
+        # Tâches de fond (ADR-0043) : bail, dernier passage, durée et dernière erreur de chacune, lus dans la base.
+        etat_taches = taches.etat(db, settings, app.state.taches)
+        tache_export = next((t for t in etat_taches["liste"] if t["nom"] == taches.EXPORT), None)
+        if tache_export and tache_export["active"] and etat_taches["mode"] != "aucune":
+            export["tache"] = True      # l'export est fait par la tâche du registre, dans ce processus ou dans le worker
         return {
             "generated_at": rfc3339(utcnow()),
             "database": "ok" if db.scalar(select(1)) == 1 else "erreur",
@@ -789,6 +797,7 @@ def register(app, ctx) -> None:
             "notifications_failed_24h": failed,
             # Boîte d'envoi (ADR-0041) : notifications ni envoyées ni reprises depuis plus de dix minutes.
             "notifications_en_souffrance": boite_envoi.en_souffrance(db),
+            "taches": etat_taches,
             "silent_sources": len(silent),
             # PDIS IV.2.3.b : moyen secondaire de notification absent, ou pas essayé depuis six mois.
             "sans_moyen_secondaire": sorted(t.key for t in db.scalars(select(Tenant)) if not t.notif_secours_canal_id),
