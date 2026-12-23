@@ -601,7 +601,7 @@ def machines_du_client(db: DbSession, t: Ticket) -> dict[str, str]:
 
 def _sens_suricata(d: dict) -> str:
     """Un port client éphémère dépasse 49151 ; le serveur écoute sur un port de service. Déduit des ports seulement."""
-    data = d.get("data") or {}
+    data = d.get("data") if isinstance(d.get("data"), dict) else {}
     try:
         sp, dp = int(data.get("src_port")), int(data.get("dest_port"))
     except (TypeError, ValueError):
@@ -626,7 +626,10 @@ def lecture_keryx(alertes: list[str], t: Ticket, machines: dict[str, str] | None
             d = json.loads(_alerte_compacte(payload))
         except ValueError:
             continue
-        if "suricata" in json.dumps(d.get("decoder", "")).lower() or "src_port" in (d.get("data") or {}):
+        if not isinstance(d, dict):
+            continue
+        data = d.get("data") if isinstance(d.get("data"), dict) else {}     # « data » vient de l'alerte : type non garanti
+        if "suricata" in json.dumps(d.get("decoder", "")).lower() or "src_port" in data:
             s = _sens_suricata(d)
             if s and s not in sens:
                 sens.append(s)
