@@ -75,6 +75,9 @@ class Settings:
     # Ingestion Wazuh
     min_rule_level: int = field(default_factory=lambda: _int("KERYX_MIN_RULE_LEVEL", 7))
     dedup_minutes: int = field(default_factory=lambda: _int("KERYX_DEDUP_MINUTES", 15))
+    # Wazuh 5 (ADR-0047) : niveau minimal d'un finding pour ouvrir un ticket (informational, low, medium, high,
+    # critical ; valeur inconnue : medium).
+    min_niveau_wazuh5: str = field(default_factory=lambda: (os.environ.get("KERYX_MIN_NIVEAU_WAZUH5") or "medium").strip().lower())
     max_alert_bytes: int = 1_000_000
     # Corps de requête ordinaire (JSON) : borne appliquée avant toute lecture, session ouverte ou non (voir bodylimit.py)
     max_body_bytes: int = field(default_factory=lambda: _int("KERYX_MAX_BODY_BYTES", 2 * 1024 * 1024))
@@ -215,6 +218,13 @@ class Settings:
     # Parc d'agents (ADR-0030) : intervalle du relevé de l'API Wazuh de chaque client, en secondes (0 : relevé manuel
     # seulement). Avec plusieurs processus, chacun relèverait : un seul processus doit l'avoir non nul.
     wazuh_agents_poll_s: int = field(default_factory=lambda: _int("KERYX_WAZUH_AGENTS_POLL_S", 300))
+    # Réception des alertes de Wazuh 5 (ADR-0047) : intervalle de lecture des findings dans l'indexeur de chaque client
+    # qui l'a activée, en secondes (0 : coupée) ; fenêtre relue à chaque passage avant le dernier finding traité, en
+    # secondes (un finding est écrit une à deux minutes après son événement, et un journal peut arriver en retard) ;
+    # findings traités au plus par client et par passage (le passage suivant reprend où celui-ci s'est arrêté).
+    wazuh5_poll_s: int = field(default_factory=lambda: _borne(_int("KERYX_WAZUH5_POLL_S", 60), 10, 3600, zero=True))
+    wazuh5_fenetre_s: int = field(default_factory=lambda: _borne(_int("KERYX_WAZUH5_FENETRE_S", 900), 120, 86400))
+    wazuh5_max_par_passage: int = field(default_factory=lambda: _borne(_int("KERYX_WAZUH5_MAX_PAR_PASSAGE", 5000), 100, 100000))
 
     # Recherche d'empreinte sur VirusTotal (ADR-0022) : DÉROGATION à « aucun service externe ». Seule une empreinte
     # (SHA-256 ou SHA-1) sort, avec la clé d'API de l'utilisateur qui lance la recherche (saisie dans son profil).
@@ -267,7 +277,7 @@ class Settings:
 # tests/test_cli_sans_tache.py échoue si une application « sans tâche » garde une tâche active.
 INTERVALLES_TACHES = ("sync_interval_s", "notify_retry_interval_s", "astreinte_tick_s", "reglages_seuil_s",
                       "wazuh_agents_poll_s", "llm_poll_s", "syslog_poll_s", "notify_envoi_s",
-                      "audit_controle_s")
+                      "audit_controle_s", "wazuh5_poll_s")
 
 MODES_TACHES = ("api", "worker", "aucune")
 

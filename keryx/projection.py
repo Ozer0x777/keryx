@@ -58,7 +58,8 @@ COLONNES: dict[str, tuple[type, tuple[str, ...]]] = {
     "client": (Tenant, (
         "id", "key", "name", "tlp_plancher", "max_attachment_mb", "acquittement_rapport", "wazuh_manager_version",
         "wazuh_agents_polled_at", "wazuh_agents_error", "wazuh_events_ok", "wazuh_api_url", "wazuh_api_user",
-        "wazuh_api_password", "wazuh_indexer_url", "wazuh_indexer_user", "wazuh_indexer_password", "created_at")),
+        "wazuh_api_password", "wazuh_indexer_url", "wazuh_indexer_user", "wazuh_indexer_password",
+        "importance_equipements", "created_at")),
     # Personnes nommées dans ce que le client voit (auteur, assigné, déposant) : nom et identifiant, jamais un secret.
     "personne": (User, ("id", "username", "display_name", "role")),
     # Comptes du client : leur cycle de vie (création, désactivation, activation à refaire) vient de la console ; leurs
@@ -67,7 +68,7 @@ COLONNES: dict[str, tuple[type, tuple[str, ...]]] = {
                       "enroll_code_expires", "activation_gen")),
     "ticket": (Ticket, (
         "id", "tenant_id", "seq", "ref", "title", "body_html", "status", "tlp", "criticite_initiale", "gravite",
-        "verdict", "dommages", "importance", "impact", "risque", "rule_id", "rule_level", "rule_description",
+        "verdict", "dommages", "importance", "impact", "risque", "rule_id", "rule_level", "rule_niveau", "format_alerte", "rule_description",
         "rule_groups", "rule_version", "agent_id", "agent_name", "agent_ip", "mitre", "mitre_source", "classification",
         "niveau_classification", "collecteur", "etat_client", "titre_client", "resume_client", "resume_client_le",
         "demande_client", "etat_client_at", "occurrences", "rex_required", "assignee_id", "detected_at", "last_seen_at",

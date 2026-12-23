@@ -323,9 +323,13 @@ def _valeur(alert: dict, chemin: str):
     return v
 
 
-def correspond(r: Reglage, alert: dict) -> bool:
+def correspond(r: Reglage, alert: dict, format: str = "4") -> bool:
     """Mêmes règles qu'une règle Wazuh générée : un agent parmi la liste, une adresse source parmi la liste, et tous
-    les champs (comparaison exacte du texte). Les critères de natures différentes se combinent en « et »."""
+    les champs (comparaison exacte du texte). Les critères de natures différentes se combinent en « et ». Pour un
+    finding Wazuh 5 (`format` « 5 »), les champs sont ceux du Wazuh Common Schema (keryx/wazuh_sigma.py)."""
+    if format == "5":
+        from . import wazuh_sigma       # import tardif : wazuh_sigma importe ce module
+        return wazuh_sigma.vise(r.definition, alert)
     d = Definition.model_validate(r.definition or {})
     if not (d.agents or d.ips or d.champs):
         return False          # une exception sans critère ne s'applique jamais
@@ -355,13 +359,13 @@ def actifs(db: DbSession, tenant_id: str, rule_id: str, now: datetime) -> list[R
 
 
 def ecarter(db: DbSession, tenant_id: str, alert: dict, *, rule_id: str, criticite: str, agent_name: str | None,
-            raw: str, sha256: str, wazuh_id: str | None, now: datetime, actor: str) -> Reglage | None:
+            raw: str, sha256: str, wazuh_id: str | None, now: datetime, actor: str, format: str = "4") -> Reglage | None:
     """Écarte l'alerte si une exception appliquée par Keryx la vise : ni ticket ni notification, mais l'alerte est
     conservée, rattachée au réglage, et l'écart est inscrit au journal d'audit. Jamais pour une criticité Élevée ou
     Critique. Appelée sous le verrou d'ingestion du client."""
     if criticite in CRITICITES_PROTEGEES:
         return None
-    r = next((x for x in actifs(db, tenant_id, rule_id, now) if correspond(x, alert)), None)
+    r = next((x for x in actifs(db, tenant_id, rule_id, now) if correspond(x, alert, format)), None)
     if r is None:
         return None
     db.add(AlerteEcartee(reglage_id=r.id, tenant_id=tenant_id, wazuh_id=wazuh_id, sha256=sha256, received_at=now,

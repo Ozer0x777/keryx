@@ -52,15 +52,47 @@ def propose_dommages(criticite: str | None, importance: str, grid: dict | None =
     return min(DOMMAGES, key=lambda d: (abs(_RANK[gravite(d, importance, grid)] - target), DOMMAGES.index(d)))
 
 
+# Wazuh 5 (ADR-0047, décision du mainteneur du 23/12/2026) : cinq niveaux en mots. `high` vaut Moyenne par défaut :
+# tout `high` en Élevée rendrait le retour d'expérience obligatoire sur trop de tickets ; les règles importantes sont
+# remontées par la criticité imposée par règle (Politique du client). Sous le seuil d'entrée : pas de ticket.
+NIVEAUX_WAZUH5 = ("informational", "low", "medium", "high", "critical")
+_CRITICITE_WAZUH5 = {"informational": "Faible", "low": "Faible", "medium": "Faible", "high": "Moyenne", "critical": "Critique"}
+
+
+def criticite_wazuh5(niveau: str, seuil: str = "medium") -> str | None:
+    """Criticité initiale d'un finding Wazuh 5. None = sous le seuil d'entrée (`medium` par défaut), aucun ticket."""
+    if niveau not in NIVEAUX_WAZUH5:
+        return None
+    seuil = seuil if seuil in NIVEAUX_WAZUH5 else "medium"
+    if NIVEAUX_WAZUH5.index(niveau) < NIVEAUX_WAZUH5.index(seuil):
+        return None
+    return _CRITICITE_WAZUH5[niveau]
+
+
 def importance_from_alert(alert: dict) -> str:
     """Importance de l'équipement lue dans le label d'agent Wazuh « importance »
-    (section <labels> d'ossec.conf, reprise dans les alertes). Par défaut : standard."""
+    (section <labels> d'ossec.conf, reprise dans les alertes 4.x). Par défaut : standard."""
     agent = alert.get("agent") if isinstance(alert.get("agent"), dict) else {}
     labels = agent.get("labels") or alert.get("labels") or {}
     if not isinstance(labels, dict):
         return "standard"
     value = str(labels.get("importance", "")).strip().lower()
     return value if value in IMPORTANCES else "standard"
+
+
+def importance_equipement(tenant, agent_name: str | None, label: str | None = None) -> tuple[str, str]:
+    """Importance d'un équipement et sa provenance (ADR-0047, qui complète l'ADR-0003), dans cet ordre :
+    1. « fiche » : la valeur réglée dans Keryx sur la fiche de l'agent (parc), par client ;
+    2. « label » : le label d'agent Wazuh 4.x « importance » porté par l'alerte, si la fiche ne dit rien ;
+    3. « defaut » : standard.
+    La fiche prime : elle est réglée par le manager d'équipe avec le client, tracée, et ne dépend pas de la version de
+    Wazuh (les labels d'agent n'existent plus en Wazuh 5)."""
+    fiche = (getattr(tenant, "importance_equipements", None) or {}).get(agent_name or "")
+    if fiche in IMPORTANCES:
+        return fiche, "fiche"
+    if label in IMPORTANCES:
+        return label, "label"
+    return "standard", "defaut"
 
 
 def is_rex_required(severity: str | None) -> bool:

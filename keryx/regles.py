@@ -22,16 +22,21 @@ TRIS = ("fp", "alertes", "tickets", "derniere", "regle")
 
 
 def observer(db: DbSession, tenant_id: str, rule_id: str, description: str, niveau: int, groupes: list,
-             now: datetime) -> RegleClient:
+             now: datetime, niveau_texte: str | None = None, espace: str | None = None) -> RegleClient:
     """Inscrit ou met à jour la règle dans le catalogue du client. Appelé sous le verrou d'ingestion du client : deux
     alertes simultanées du même client ne créent pas deux lignes."""
     r = db.scalars(select(RegleClient).where(RegleClient.tenant_id == tenant_id, RegleClient.rule_id == rule_id)).first()
     if r is None:
         r = RegleClient(tenant_id=tenant_id, rule_id=rule_id, description=description, niveau=niveau,
+                        niveau_texte=niveau_texte, espace=espace,
                         groupes=list(groupes), premiere_vue_at=now, derniere_vue_at=now, alertes_total=1)
         db.add(r)
         return r
     r.description, r.niveau, r.derniere_vue_at = description, niveau, now
+    if niveau_texte is not None:
+        r.niveau_texte = niveau_texte
+    if espace is not None and r.espace != espace:
+        r.espace, r.cm_id = espace, None       # règle passée d'un espace à l'autre : correspondance à relire
     if list(r.groupes or []) != list(groupes):
         r.groupes = list(groupes)
     r.alertes_total = (r.alertes_total or 0) + 1
@@ -112,6 +117,8 @@ def _vide() -> dict:
 def vue(t: Tenant, rule_id: str, r: RegleClient | None, ind: dict | None) -> dict:
     return {"client": t.key, "rule_id": rule_id,
             "description": r.description if r else None, "niveau": r.niveau if r else None,
+            "niveau_texte": (r.niveau_texte or str(r.niveau)) if r else None,
+            "espace": r.espace if r else None, "cm_id": r.cm_id if r else None,
             "groupes": list(r.groupes or []) if r else [],
             "premiere_vue_at": rfc3339(r.premiere_vue_at) if r else None,
             "derniere_vue_at": rfc3339(r.derniere_vue_at) if r else None,

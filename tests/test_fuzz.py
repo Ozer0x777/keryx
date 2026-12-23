@@ -27,6 +27,14 @@ ALERTES = [
     b"~\x00\x00\n",                       # titre sur plusieurs lignes et caractère nul : trouvé par le fuzzing
     b'{"rule": {"id": "1", "level": 12, "description": "a\\u0000b"}, "full_log": "\\u0000"}',
     b'{"rule": {"id": "1", "level": 12, "groups": [[[[[[]]]]]]}, "timestamp": "9999-99-99"}',
+    # Findings Wazuh 5 (ADR-0047) : document nu, enveloppe de recherche, niveaux et champs hostiles.
+    b'{"wazuh": {"rule": {"id": "6c47af5a-cb11-52de-b1e4-55daec23d704", "level": "high", "title": "<b>x</b>"}}}',
+    b'{"_id": "a\\u0000b", "_index": 3, "_source": {"@timestamp": "9999-99-99", "wazuh": {"rule": {"id": "r", '
+    b'"level": "critical", "tags": [[[[]]]], "mitre": {"technique": {"id": "T1", "name": [null, 1]}}}, '
+    b'"agent": {"name": "a\\nb", "groups": "x", "host": {"ip": {"a": 1}}}}, "event": {"original": "\\u0000"}}}',
+    b'{"wazuh": {"rule": {"id": "r", "level": 10}}}', b'{"wazuh": {"rule": []}, "rule": {"id": "1", "level": 12}}',
+    b'{"_source": [], "wazuh": {"rule": {"id": "r", "level": "medium"}}}',
+    b"a\x00b\x00c\x00d\x00e",          # longueur impaire : réparti dans un finding
 ]
 
 
