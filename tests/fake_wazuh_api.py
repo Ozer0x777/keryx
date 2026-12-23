@@ -123,6 +123,11 @@ class FakeWazuhApi:
                     return self._send(200, {"data": {"title": "Wazuh API REST", "api_version": outer.version}, "error": 0})
                 if url.path == "/agents":
                     q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                    # Wazuh 5.0.0 n'a plus le champ node_name (framework/wazuh/core/agent.py, tag v5.0.0) : la demande
+                    # de Keryx y est refusée. Le code exact n'a pas été relevé sur un vrai manager 5.
+                    if outer.version.startswith("5.") and "node_name" in q.get("select", ""):
+                        return self._send(400, {"title": "Bad Request", "detail": "Not a valid select field: node_name",
+                                                "error": 400})
                     # Comme le vrai manager (Wazuh 4.14) : un « + » non encodé se lit comme un espace, tri refusé.
                     if "sort" in q and q["sort"].lstrip("+-") not in ("id", "name", "dateAdd", "lastKeepAlive"):
                         return self._send(400, {"title": "Bad Request", "detail": f"Not a valid sort field: {q['sort']!r}",

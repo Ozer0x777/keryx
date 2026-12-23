@@ -84,6 +84,9 @@ def refresh_tenant(db: DbSession, settings, box, tenant: Tenant) -> dict:
         snap = wa.fetch(cfg)
     except wa.ApiError as exc:
         tenant.wazuh_agents_error = exc.message[:300]
+        if getattr(exc, "manager_version", None):
+            # Version lue avant l'échec (un manager Wazuh 5 refuse encore la liste des agents telle que Keryx la demande).
+            tenant.wazuh_manager_version = exc.manager_version
         log.warning("Parc Wazuh : relevé en échec pour %s (%s)", tenant.key, exc.reason)
         return {"erreur": tenant.wazuh_agents_error}
     events = None

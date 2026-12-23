@@ -206,6 +206,7 @@ def fetch(cfg: ApiConfig) -> Snapshot:
         bearer = {"Authorization": f"Bearer {token}"}
         status, data = call("GET", "/", bearer)
         manager = version_of((_json(data, "version").get("data") or {}).get("api_version")) if status == 200 else None
+        conn["manager"] = manager
         agents, offset, truncated = {}, 0, False
         while True:
             query = {"limit": PAGE, "offset": offset, "select": SELECT, "sort": "+id"}
@@ -235,6 +236,10 @@ def fetch(cfg: ApiConfig) -> Snapshot:
                 truncated = True
                 break
         return Snapshot(manager, list(agents.values()), truncated)
+    except ApiError as exc:
+        # La version lue avant l'échec reste connue : elle décide du générateur de règles (4.x ou 5, ADR-0040).
+        exc.manager_version = conn.get("manager")
+        raise
     except wz.IndexerError as exc:
         raise _api_message(exc) from exc
     except TimeoutError as exc:

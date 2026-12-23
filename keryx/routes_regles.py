@@ -2,8 +2,9 @@
 
 [PDIS IV.2.1.i liste des règles par client ; IV.5.1.e règles les plus déclenchées ; IV.3.8.g cloisonnement] Réservé
 à l'équipe (analyste, manager), sur ses seuls clients : un client hors périmètre reçoit la même réponse qu'un client
-inexistant. L'Admin et le Client n'y ont pas accès. Keryx n'agit pas sur Wazuh (ADR-0030) : il génère la règle Wazuh 4.x des
-réglages validés (lot 5), que l'équipe dépose à la main.
+inexistant. L'Admin et le Client n'y ont pas accès. Keryx n'agit pas sur Wazuh (ADR-0030) : il génère la règle Wazuh des
+réglages validés (lot 5 : XML 4.x ; lot 9 : Sigma pour un client en Wazuh 5, routes_regles5.py), que l'équipe dépose à
+la main, ou qu'il envoie lui-même pour un client qui a donné son accord écrit (lots 8 et 9).
 """
 from __future__ import annotations
 
@@ -23,8 +24,11 @@ from starlette.background import BackgroundTask
 
 from sqlalchemy.exc import IntegrityError
 
-from . import audit, bulletin_regles, regles, reglages, wazuh_regles, wazuh_xml
+from types import SimpleNamespace
+
+from . import audit, bulletin_regles, regles, reglages, routes_regles5, wazuh_regles, wazuh_xml
 from . import wazuh_agents as wa
+from . import wazuh_sigma
 from . import wazuh_context as wz
 from .db import verrouiller_ligne
 from .ids import as_utc, rfc3339, utcnow
@@ -213,15 +217,14 @@ def register(app, ctx) -> None:
 
     def raisons_envoi(db: DbSession, t: Tenant) -> list[dict]:
         """Ce qui empêche Keryx d'écrire dans le manager du client ; vide : envoi possible."""
+        if v5.est(t):
+            return v5.raisons_envoi(db, t)
         out = []
         partage = reglages.manager_partage(db, t)
         if partage:
             out.append(wazuh_xml.message("Manager tenu pour partagé : {raison} Keryx n'écrit que sur un manager dédié au "
                                          "client (un compte qui écrit des règles agit sur tous les clients du manager).",
                                          raison=partage))
-        v5 = wazuh5(t)
-        if v5:
-            out.append(v5)
         if not t.wazuh_api_url:
             out.append(wazuh_xml.message("Adresse de l'API du manager Wazuh non configurée (Administration)."))
         if not t.wazuh_regles_accord:
@@ -334,7 +337,8 @@ def register(app, ctx) -> None:
         actif = next((e for e in envois if e.statut in ("depose", "recharge")), None)
         return {"client": t.key, "disponible": not raisons, "raisons": [r["texte"] for r in raisons],
                 "raisons_i18n": raisons, "accord": t.wazuh_regles_accord, "compte": bool(t.wazuh_regles_user),
-                "fichier": wazuh_xml.nom_fichier(t.key), "sha256_courant": courant,
+                "fichier": wazuh_sigma.nom_fichier(t.key) if v5.est(t) else wazuh_xml.nom_fichier(t.key),
+                "format": wazuh_sigma.FORMAT if v5.est(t) else wazuh_xml.FORMAT, "sha256_courant": courant,
                 "a_jour": bool(actif and actif.sha256 == courant and actif.statut == "recharge"),
                 "en_cours": any(e.verrou for e in envois),
                 "envois": [vue_envoi(e, i == 0) for i, e in enumerate(envois)]}
@@ -346,6 +350,8 @@ def register(app, ctx) -> None:
         erreur : le fichier précédent est remis. Le rechargement reste décidé par un manager [PDIS IV.2.1.m, n, o]."""
         require_role(user, "manager")
         t = le_client(db, user, client)
+        if v5.est(t):
+            return v5.envoyer(db, user, t)
         raisons = raisons_envoi(db, t)
         if raisons:
             raise HTTPException(409, raisons[0]["texte"])
@@ -417,6 +423,8 @@ def register(app, ctx) -> None:
         if not envois or envois[0].id != ident:
             raise HTTPException(409, "Seul le dernier envoi peut être rechargé ou annulé.")
         e = envois[0]
+        if e.fichier.endswith(v5.SUFFIXE) != v5.est(t):
+            raise HTTPException(409, "Cet envoi a été fait pour une autre version de Wazuh : il ne se reprend plus.")
         if e.statut not in statuts:
             raise HTTPException(409, "Cet envoi n'est pas dans un état qui le permet.")
         return e
@@ -438,6 +446,24 @@ def register(app, ctx) -> None:
         if deployes or e.reglages:
             t.version_regles = version         # reportée sur chaque nouveau ticket du client (PDIS IV.2.1.w)
 
+    def retour_reglages(db: DbSession, t: Tenant, e: EnvoiRegles, qui: str, now: datetime, etait_recharge: bool,
+                        motif: str) -> None:
+        """Après un retour arrière : les réglages que l'envoi avait déployés repassent en « validé » et la version du
+        jeu de règles du client redevient celle d'avant."""
+        for ref in (e.deployes or []):
+            r = db.scalars(select(Reglage).where(Reglage.tenant_id == t.id, Reglage.ref == ref)).first()
+            if r is None:
+                continue
+            r = verrouiller_ligne(db, Reglage, r.id)
+            if r.statut not in reglages.ACTIFS:
+                continue
+            avant = r.statut
+            r.statut, r.updated_at = "valide", now
+            r.deploye_par, r.deploye_at, r.verifie_par, r.verifie_at = None, None, None, None
+            evenement(db, r, qui, "statut", {"de": avant, "vers": "valide", "motif": motif, "envoi": e.id})
+        if etait_recharge and t.version_regles == f"{e.fichier} {e.sha256[:12]}":
+            t.version_regles = e.version_avant
+
     @app.post("/api/v1/envoi-regles/{client}/{ident}/recharger")
     def recharger_regles(client: str = Path(max_length=16), ident: str = Path(max_length=36),
                          user: User = Depends(current_user), db: DbSession = Depends(get_db)):
@@ -445,6 +471,8 @@ def register(app, ctx) -> None:
         fichier sont alors déclarés déployés, avec le nom et l'empreinte du fichier comme version."""
         require_role(user, "manager")
         t = le_client(db, user, client)
+        if v5.est(t):
+            return v5.mettre_en_service(db, user, t, ident)
         raisons = raisons_envoi(db, t)
         if raisons:
             raise HTTPException(409, raisons[0]["texte"])
@@ -481,6 +509,8 @@ def register(app, ctx) -> None:
         avait été rechargé, les règles sont rechargées et les réglages qu'il avait déployés repassent en « validé »."""
         require_role(user, "manager")
         t = le_client(db, user, client)
+        if v5.est(t):
+            return v5.annuler(db, user, t, ident)
         liberer_perimes(db, t)
         e = dernier_envoi(db, t, ident, ("depose", "recharge"))
         cfg = config_ecriture(t)          # adresse de l'API retirée depuis l'envoi : 409, rien n'est verrouillé
@@ -504,20 +534,8 @@ def register(app, ctx) -> None:
             s.close()
         now = utcnow()
         t = db.get(Tenant, t.id)
-        motif = "Retour arrière de l'envoi des règles : fichier précédent remis sur le manager Wazuh."
-        for ref in (e.deployes or []):
-            r = db.scalars(select(Reglage).where(Reglage.tenant_id == t.id, Reglage.ref == ref)).first()
-            if r is None:
-                continue
-            r = verrouiller_ligne(db, Reglage, r.id)
-            if r.statut not in reglages.ACTIFS:
-                continue
-            avant = r.statut
-            r.statut, r.updated_at = "valide", now
-            r.deploye_par, r.deploye_at, r.verifie_par, r.verifie_at = None, None, None, None
-            evenement(db, r, user.username, "statut", {"de": avant, "vers": "valide", "motif": motif, "envoi": e.id})
-        if etait_recharge and t.version_regles == f"{e.fichier} {e.sha256[:12]}":
-            t.version_regles = e.version_avant
+        retour_reglages(db, t, e, user.username, now, etait_recharge,
+                        "Retour arrière de l'envoi des règles : fichier précédent remis sur le manager Wazuh.")
         e.statut, e.annule_par, e.annule_at, e.message = "annule", user.username, now, avertissement or e.message
         e.verrou, e.updated_at = None, now
         audit.record(db, user.username, "reglage.retour_wazuh", "tenant", t.key, t.id,
@@ -685,16 +703,14 @@ def register(app, ctx) -> None:
         return vue_complete(db, r, tenant)
 
     # ------------------------------------------------------------------ règle Wazuh 4.x générée (ADR-0040, lot 5)
-    def wazuh5(t: Tenant) -> dict | None:
-        """Manager Wazuh 5 : ni règles XML ni dépôt de fichier (docs/memo-wazuh5.md) ; le générateur Sigma viendra."""
-        if (wazuh_xml.version_majeure(t.wazuh_manager_version) or 4) >= 5:
-            return wazuh_xml.message("Manager Wazuh {version} : les règles s'y écrivent au format Sigma, que Keryx ne "
-                                     "génère pas encore. Le générateur de Keryx vise Wazuh 4.x.",
-                                     version=t.wazuh_manager_version)
-        return None
-
     def raison(msg: dict | None) -> dict:
         return {"raison": msg["texte"] if msg else None, "raison_i18n": msg}
+
+    # Client en Wazuh 5 (version du manager relevée par le parc) : mêmes routes, générateur Sigma et API Content
+    # Manager (routes_regles5.py, complément du 23/12/2026 de l'ADR-0040).
+    v5 = routes_regles5.creer(ctx, SimpleNamespace(
+        raison=raison, prendre=prendre, liberer_perimes=liberer_perimes, envois_de=envois_de, dernier_envoi=dernier_envoi,
+        declarer_deploye=declarer_deploye, retour_reglages=retour_reglages, vue_envoi=vue_envoi, REJEU_FENETRE=REJEU_FENETRE))
 
     def catalogue_de(db: DbSession, t: Tenant, rule_ids: set) -> dict:
         ids = {x for x in rule_ids if x}
@@ -718,15 +734,14 @@ def register(app, ctx) -> None:
         require_role(user, "analyst", "manager")
         r, tenant = charger(user, ref, db)
         t = db.get(Tenant, tenant.id)
+        if v5.est(t):
+            return v5.apercu(db, user, r, t)
         base = {"format": wazuh_xml.FORMAT, "fichier": wazuh_xml.nom_fichier(t.key),
                 "dans_fichier": r.statut in wazuh_xml.STATUTS_FICHIER, "numero": r.numero_wazuh,
                 "provisoire": r.numero_wazuh is None, "xml": None, "avertissements": [], "partage": None}
         if r.application != "wazuh_manuel":
             return {**base, "dans_fichier": False, "disponible": False, "generable": False,
                     **raison(wazuh_xml.message("Exception appliquée par Keryx à l'ingestion : aucune règle Wazuh."))}
-        v5 = wazuh5(t)
-        if v5:
-            return {**base, "disponible": False, "generable": False, **raison(v5)}
         partage = reglages.manager_partage(db, t)
         numero = r.numero_wazuh
         if numero is None:
@@ -745,9 +760,8 @@ def register(app, ctx) -> None:
         """Fichier `keryx_<CLE>.xml` du client : règles des réglages validés, déployés ou vérifiés."""
         (tid, _), = perimetre(user, client).items()
         t = db.get(Tenant, tid)
-        v5 = wazuh5(t)
-        if v5:
-            raise HTTPException(409, v5["texte"])
+        if v5.est(t):
+            return t, v5.construire(db, user, t)[0], False
         partage = reglages.manager_partage(db, t)
         agents = reglages.agents_client(db, t)
         items = db.scalars(select(Reglage).where(Reglage.tenant_id == t.id, Reglage.application == "wazuh_manuel",
@@ -795,11 +809,14 @@ def register(app, ctx) -> None:
         empreinte, ce qui relie la version déclarée au déploiement au contenu déposé [PDIS IV.2.1.i, n]."""
         require_role(user, "analyst", "manager")
         t, vue, _ = construire(db, user, client)
+        if vue["format"] == wazuh_sigma.FORMAT and not vue["contenu"]:
+            raise HTTPException(409, "Aucune règle à modifier dans Wazuh pour ce client : il n'y a pas de fichier.")
         audit.record(db, user.username, "reglage.export_wazuh", "tenant", t.key, t.id,
-                     {"fichier": vue["nom"], "sha256": vue["sha256"], "reglages": [x["ref"] for x in vue["inclus"]],
+                     {"fichier": vue["nom"], "format": vue["format"], "sha256": vue["sha256"], "reglages": [x["ref"] for x in vue["inclus"]],
                       "exclus": [x["ref"] for x in vue["exclus"]], "partage": vue["partage"] is not None})
         commit(db)
-        return Response(vue["contenu"], media_type="application/xml", headers={
+        media = "application/json" if vue["format"] == wazuh_sigma.FORMAT else "application/xml"
+        return Response(vue["contenu"], media_type=media, headers={
             "Content-Disposition": f'attachment; filename="{vue["nom"]}"', "X-Keryx-SHA256": vue["sha256"],
             "Cache-Control": "no-store"})
 
@@ -840,7 +857,9 @@ def register(app, ctx) -> None:
             if not body.rule_id:
                 raise HTTPException(422, "Indiquer la règle à régler.")
             if db.scalars(select(RegleClient.id).where(RegleClient.tenant_id == tid,
-                                                       RegleClient.rule_id == body.rule_id)).first() is None:
+                                                       RegleClient.rule_id == body.rule_id)).first() is None \
+                    and not (v5.est(db.get(Tenant, tid)) and v5.regle_connue(db.get(Tenant, tid), body.rule_id)):
+                # Client en Wazuh 5 : une règle de son indexeur est connue même sans ticket (complément du 23/12/2026).
                 raise HTTPException(422, "Règle inconnue pour ce client : elle doit avoir déjà produit une alerte.")
         if body.application == "keryx" and body.type != "exception":
             raise HTTPException(422, KERYX_EXCEPTION)
