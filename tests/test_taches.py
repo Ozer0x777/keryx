@@ -599,7 +599,7 @@ def test_worker_arret_propre_sur_sigterm(settings, app, db, tmp_path):
     db.rollback()
     lignes = db.scalars(select(TacheFond)).all()
     assert lignes and all(ligne.jeton is None for ligne in lignes)
-    assert any(ligne.dernier_detenteur.endswith(":worker") for ligne in lignes)
+    assert any((ligne.dernier_detenteur or "").endswith(":worker") for ligne in lignes)   # une tâche jamais passée n'a pas de détenteur
 
 
 # ---------------------------------------------------------------- État du système
