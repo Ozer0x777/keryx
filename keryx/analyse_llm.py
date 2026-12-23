@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, projection, sortie_http
+from . import audit, portee, projection, sortie_http
 from .config import Settings
 from .db import serialize_writes, verrouiller_ligne
 from .ids import as_utc, utcnow
@@ -1495,7 +1495,7 @@ def _ordre_priorite():
 def traiter_suivante(SessionLocal, settings: Settings, appel: Callable = appeler_modele) -> AnalyseLlm | None:
     """Traite au plus une analyse. Renvoie l'analyse traitée, ou None si la file est vide ou occupée. Lève
     ModeleInjoignable (après avoir remis l'analyse en file) quand le serveur du modèle ne répond pas."""
-    with SessionLocal() as db:
+    with portee.session_systeme(SessionLocal, "analyse par le modèle local") as db:
         reprendre_bloquees(db, settings)
         _verrouiller_file(db)
         if db.scalar(select(func.count()).select_from(AnalyseLlm).where(AnalyseLlm.statut == "en_cours")):
@@ -1558,7 +1558,7 @@ def traiter_suivante(SessionLocal, settings: Settings, appel: Callable = appeler
         log.exception("Analyse %s", a_id)
         erreur = f"Erreur inattendue ({type(exc).__name__})."
     duree = int((time.monotonic() - debut) * 1000)
-    with SessionLocal() as db:
+    with portee.session_systeme(SessionLocal, "analyse par le modèle local") as db:
         a = db.get(AnalyseLlm, a_id)
         if injoignable:
             a.statut, a.started_at, a.erreur = "en_attente", None, injoignable

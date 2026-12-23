@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import __version__, audit, projection
+from . import __version__, audit, portee, projection
 from . import attachments as att
 from .db import make_engine, make_session_factory
 from .ids import rfc3339, utcnow, uuid7
@@ -242,7 +242,7 @@ def create_sync_app(settings, SessionLocal=None) -> FastAPI:
     app = FastAPI(title="Keryx synchronisation", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
 
     def db_() -> DbSession:
-        return SessionLocal()
+        return portee.session_systeme(SessionLocal, "interface de synchronisation du portail")
 
     @app.middleware("http")
     async def _borne(request: Request, call_next):

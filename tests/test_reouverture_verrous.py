@@ -11,7 +11,7 @@ from keryx.api import create_app
 from keryx.models import AuditEntry, InboxItem, Tenant, Ticket, TicketEvent
 from keryx.workflow import TransitionError, check_transition, est_reouverture
 
-from .conftest import ALERT_NO_MITRE, ALERT_SSH_BRUTEFORCE, ingest, login
+from .conftest import ALERT_NO_MITRE, ALERT_SSH_BRUTEFORCE, ingest, login, session_de_test
 from .test_attachments import REGISTRY, zip_bytes
 
 MOTIF = "Le client signale une reprise de l'activité suspecte."
@@ -299,12 +299,12 @@ def test_file_d_analyses_verrou_d_audit_toujours_avant_celui_de_la_file(settings
     S = app.state.SessionLocal
     for action in (analyse_llm.suspendre, analyse_llm.reprendre):
         pris.clear()
-        with S() as s:
+        with session_de_test(S) as s:
             assert action(s) == 1
             s.commit()
         assert pris == attendu
     pris.clear()
-    with S() as s:
+    with session_de_test(S) as s:
         t = s.scalars(select(Ticket)).one()
         assert analyse_llm.mettre_en_file(s, t, "analyst_acme") is None            # déjà une analyse en attente
         s.commit()

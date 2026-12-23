@@ -17,7 +17,7 @@ from keryx.api import create_app
 from keryx.db import Base, make_engine
 from keryx.models import AnalyseLlm, Comment, RawAlert, Ticket
 
-from .conftest import ALERT_SSH_BRUTEFORCE, _pg_database, ingest, login
+from .conftest import ALERT_SSH_BRUTEFORCE, _pg_database, ingest, login, session_de_test
 
 pytestmark = pytest.mark.skipif(not os.environ.get("KERYX_TEST_PG_URL"), reason="PostgreSQL requis")
 ROOT = Path(__file__).parents[1]
@@ -153,7 +153,7 @@ def test_file_d_analyses_et_journal_d_audit_sans_interblocage(settings, db, worl
     app = create_app(dataclasses.replace(settings, llm_actif=True, llm_poll_s=0))
     ref = ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE)).json()["ticket"]
     S = app.state.SessionLocal
-    a, b = S(), S()
+    a, b = session_de_test(S), session_de_test(S)
     try:
         for x in a.scalars(select(AnalyseLlm)).all():
             x.statut = "terminee"                         # la première analyse ne bloque plus une nouvelle mise en file

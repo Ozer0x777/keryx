@@ -16,7 +16,7 @@ from keryx.db import make_engine, make_session_factory
 from keryx.ids import utcnow
 from keryx.models import Attachment, Tenant, User, WazuhAgent, WazuhAgentEvent
 
-from .conftest import ALERT_SSH_BRUTEFORCE, ingest, login
+from .conftest import ALERT_SSH_BRUTEFORCE, ingest, login, session_de_test
 
 REG = {"description": "capture fournie", "collected_at": "2026-11-20T10:00:00Z", "method": "copie depuis le poste",
        "sensitivity": "TLP:AMBER"}
@@ -79,7 +79,7 @@ def portail(tmp_path, settings, app, db, tenant):
     s = dataclasses.replace(settings, database_url=url, mode="portail", portail_client=tenant.key,
                             attachments_dir=str(tmp_path / "pj-portail"))
     papp = create_app(s)
-    pdb = make_session_factory(make_engine(url, immediate=False))()
+    pdb = session_de_test(make_session_factory(make_engine(url, immediate=False)))
     copies = []
     for kind, oid, data in projection.objets(db, tenant):
         projection.appliquer(pdb, kind, oid, data)

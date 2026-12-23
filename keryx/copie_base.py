@@ -13,7 +13,7 @@ from __future__ import annotations
 from sqlalchemy import Integer, func, inspect, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import audit
+from . import audit, portee
 from .db import Base, make_engine, make_session_factory
 
 LOT = 500
@@ -95,7 +95,7 @@ def _copier(src, dst) -> dict:
         ecarts = [t.name for t in tables if _compte(s, t) != _compte(d, t)]
     if ecarts:
         raise CopieError("Nombre de lignes différent après la copie : " + ", ".join(ecarts))
-    db = make_session_factory(dst)()
+    db = portee.session_systeme(make_session_factory(dst), "copie de la base")
     try:
         ok, rompu = audit.verify_chain(db)
     finally:

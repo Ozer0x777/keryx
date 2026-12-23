@@ -15,7 +15,7 @@ from keryx.cli import main as cli_main
 from keryx.db import make_engine, make_session_factory
 from keryx.models import AuditEntry, SyncFile, Ticket, User
 
-from .conftest import ALERT_SSH_BRUTEFORCE, SECRET_KEY, _pg_database, ingest, login
+from .conftest import ALERT_SSH_BRUTEFORCE, SECRET_KEY, _pg_database, ingest, login, session_de_test
 
 RACINE = Path(__file__).parents[1]
 
@@ -53,7 +53,7 @@ def source(app, db, world, settings, monkeypatch):
 
 
 def _session(url):
-    return make_session_factory(make_engine(url, immediate=False))()
+    return session_de_test(make_session_factory(make_engine(url, immediate=False)))
 
 
 def test_copie_complete_et_journal_verifie(source, cible, db):

@@ -37,7 +37,12 @@ def make_engine(url: str, immediate: bool = True) -> Engine:
 
 
 def make_session_factory(engine: Engine):
-    return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    """Fabrique de sessions, avec le filtre par client de l'ORM (keryx/portee.py, ADR-0044) : une session lit les
+    tables à client seulement après avoir annoncé sa portée."""
+    from . import portee
+    fabrique = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    portee.installer(fabrique)
+    return fabrique
 
 
 def verrouiller_ligne(db: Session, modele, ident):

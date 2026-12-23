@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 from sqlalchemy.orm import object_session
 
-from . import audit
+from . import audit, portee
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .ids import as_utc, rfc3339, utcnow
@@ -101,14 +101,14 @@ def refresh_tenant(db: DbSession, settings, box, tenant: Tenant) -> dict:
 def poll_all(session_factory, settings, box) -> int:
     """Relevé de tous les clients configurés (tâche de fond). Renvoie le nombre de clients relevés."""
     done = 0
-    with session_factory() as db:
+    with portee.session_systeme(session_factory, "relevé du parc d'agents") as db:
         ids = [t.id for t in db.scalars(select(Tenant).where(Tenant.wazuh_api_url.is_not(None)))]
     for tid in ids:
         lock = tenant_lock(tid)
         if not lock.acquire(blocking=False):
             continue
         try:
-            with session_factory() as db:
+            with portee.session_systeme(session_factory, "relevé du parc d'agents") as db:
                 t = db.get(Tenant, tid)
                 if t is None or not wa.api_configured(t):
                     continue

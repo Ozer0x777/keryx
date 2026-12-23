@@ -26,6 +26,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session as DbSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from . import portee
 from .config import Settings
 from .ids import as_utc, utcnow
 from .models import Notification
@@ -68,7 +69,7 @@ def prendre(session_factory, notification_id: str, canal: bool, depuis: str = EN
     pour une relance, « en_cours » pour la reprise d'une prise abandonnée, alors avec `essais_vus`, le nombre de
     prises lu, pour ne pas reprendre une ligne qu'une autre tâche vient elle-même de reprendre). None : une autre
     tâche l'a prise ou traitée."""
-    db = session_factory()
+    db = portee.session_systeme(session_factory, "boîte d'envoi des notifications")
     try:
         cond = [Notification.id == notification_id, Notification.status == depuis, _canal(canal)]
         if essais_vus is not None:

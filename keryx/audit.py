@@ -24,6 +24,7 @@ from typing import Any, NamedTuple
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
+from . import portee
 from .db import serialize_writes
 from .ids import rfc3339, utcnow
 from .models import AuditEntry
@@ -96,7 +97,9 @@ def record(
 ) -> AuditEntry:
     # Sérialise l'ajout : deux transactions ne doivent jamais chaîner sur la même entrée.
     serialize_writes(db, AUDIT_LOCK_ID)
-    last = db.scalars(select(AuditEntry).order_by(AuditEntry.seq.desc()).limit(1)).first()
+    # La chaîne est unique pour l'instance : sa dernière entrée se lit quelle que soit la portée de la session.
+    with portee.systeme(db, "chaîne du journal d'audit"):
+        last = db.scalars(select(AuditEntry).order_by(AuditEntry.seq.desc()).limit(1)).first()
     prev = last.hash if last else GENESIS
     seq = (last.seq + 1) if last else 1
     ts = rfc3339(utcnow())
@@ -192,12 +195,14 @@ def verifier(db: DbSession, depuis: tuple[int, str] | None = None, checkpoint: t
 def verify_chain(db: DbSession, checkpoint: tuple[int, str] | None = None) -> tuple[bool, int | None]:
     """Recalcule toute la chaîne. Avec un point de contrôle (seq, sceau) conservé à l'extérieur,
     détecte aussi la suppression des dernières entrées. Renvoie (ok, première entrée en défaut)."""
-    r = verifier(db, checkpoint=checkpoint)
+    with portee.systeme(db, "vérification de la chaîne du journal d'audit"):
+        r = verifier(db, checkpoint=checkpoint)
     return r.ok, r.seq_defaut
 
 
 def head(db: DbSession) -> tuple[int, str]:
-    last = db.scalars(select(AuditEntry).order_by(AuditEntry.seq.desc()).limit(1)).first()
+    with portee.systeme(db, "tête de la chaîne du journal d'audit"):
+        last = db.scalars(select(AuditEntry).order_by(AuditEntry.seq.desc()).limit(1)).first()
     return (last.seq, last.hash) if last else (0, GENESIS)
 
 
