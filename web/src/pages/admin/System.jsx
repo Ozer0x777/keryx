@@ -6,6 +6,7 @@ import { useConfirm } from '../../components/Confirm.jsx'
 import { utcClock } from '../../dates.js'
 import { formatUtc } from '../../labels.js'
 import { exportDetail, exportTone } from '../../exportAudit.js'
+import { tacheTone, tachesVue } from '../../taches.js'
 
 export default function System() {
   const [s, setS] = useState(null)
@@ -43,6 +44,8 @@ export default function System() {
   ] : []
   // Export syslog du journal d'audit : curseur, retard et dernière erreur lus en base ; rouge en échec ou en retard.
   const ex = s ? exportDetail(s.audit_export) : null
+  // Tâches de fond (ADR-0043) : bail, dernier passage, durée et dernière erreur de chacune, lus en base.
+  const tf = s ? tachesVue(s.taches) : null
   return (
     <section className="card section" aria-label={tr("État du système")}>
       <header className="section-head"><h2>{tr("État du système")}</h2><button type="button" onClick={load}>{tr("Actualiser")}</button></header>
@@ -74,6 +77,30 @@ export default function System() {
             {!ex.tache && tr("Ce processus n'exporte pas lui-même (KERYX_SYSLOG_POLL_S=0) : un autre processus de l'API doit le faire.")}
           </p>
         )}
+        {tf && <>
+          <h3>{tr("Tâches de fond")}</h3>
+          <p className="muted small">
+            {tr("Tâches périodiques exécutées {lieu}. Chaque tâche tient un bail en base pendant son passage : elle ne tourne jamais deux fois en même temps, même avec plusieurs processus.", { lieu: tr(tf.lieu) })}{' '}
+            {tf.mode === 'worker' && <>{tr("L'API n'en exécute aucune : si les tâches sont en retard, vérifier que le worker tourne.")}{' '}</>}
+            {tf.coupees > 0 && tr('Tâches coupées par leur réglage ou sans objet dans ce déploiement : {n}.', { n: tf.coupees })}
+          </p>
+          {(tf.retards > 0 || tf.echecs > 0) && <p className="error" role="alert">{tr('Tâches en retard : {r}. Tâches dont le dernier passage a échoué : {e}.', { r: tf.retards, e: tf.echecs })}</p>}
+          {tf.actives.length > 0 && (
+            <div className="table-wrap" tabIndex={0} role="region" aria-label={tr('Tâches de fond')}><table className="grid">
+              <thead><tr><th scope="col">{tr('Tâche')}</th><th scope="col">{tr('État')}</th><th scope="col">{tr('Dernier passage')}</th><th scope="col">{tr('Durée')}</th><th scope="col">{tr('Processus')}</th><th scope="col">{tr('Dernière erreur')}</th></tr></thead>
+              <tbody>{tf.actives.map((t) => (
+                <tr key={t.nom}>
+                  <th scope="row">{tr(t.libelle)}<div className="muted small">{tr('toutes les {n} s', { n: t.intervalle })}</div></th>
+                  <td><span className={`pill ${tacheTone(t.etat)}`}>{tr(t.etat)}</span></td>
+                  <td>{t.dernier ? formatUtc(t.dernier) : tr('jamais')}</td>
+                  <td>{t.duree}</td>
+                  <td className="mono small">{t.processus}</td>
+                  <td>{t.erreur && <><span className="mono">{t.erreur.texte}</span>{t.erreur.date && ` (${formatUtc(t.erreur.date)})`}</>}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          )}
+        </>}
       </>}
       <h3>{tr("Rétention des alertes brutes")}</h3>
       <p className="muted small">{tr("Seules les alertes brutes des tickets clos, plus anciennes que la durée du client, sont supprimées. Les tickets, le registre des actions et les pièces sont conservés. La durée d'un client se règle dans sa fiche ; sans valeur propre, la durée par défaut ci-dessous s'applique.")}</p>
