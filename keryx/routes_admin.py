@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, notify, portee, projection, security, taches
 from . import wazuh_agents as wa
+from . import wazuh_findings
 from . import wazuh_context as wz
 from .config import mode_taches
 from .ids import as_utc, rfc3339, utcnow
@@ -84,6 +85,8 @@ class ClientPatchIn(BaseModel):
     wazuh_regles_user: str | None = Field(default=None, max_length=128)
     wazuh_regles_password: str | None = Field(default=None, max_length=256)
     wazuh_regles_accord: str | None = Field(default=None, max_length=300)
+    # Réception des alertes de Wazuh 5 : Keryx lit les findings dans l'indexeur du client (ADR-0047).
+    wazuh5_ingestion: bool | None = None
 
 
 WAZUH_FIELDS = ("wazuh_dashboard_url", "wazuh_indexer_url", "wazuh_index_pattern", "wazuh_indexer_source", "wazuh_indexer_user",
@@ -101,7 +104,7 @@ class MitreIn(BaseModel):
     technique: str = Field(max_length=16)
     name: str = Field(default="", max_length=200)
     tactic: str = Field(default="", max_length=120)
-    rule_id: str | None = Field(default=None, max_length=32)
+    rule_id: str | None = Field(default=None, max_length=64)       # 36 caractères pour une règle Wazuh 5 (ADR-0047)
     rule_group: str | None = Field(default=None, max_length=120)
 
 
@@ -397,6 +400,9 @@ def register(app, ctx) -> None:
                 "wazuh_regles_credentials_set": bool(t.wazuh_regles_user and t.wazuh_regles_password),
                 "wazuh_regles_accord": t.wazuh_regles_accord,
                 "wazuh_agents_polled_at": rfc3339(t.wazuh_agents_polled_at), "wazuh_agents_error": t.wazuh_agents_error,
+                # Wazuh 5 (ADR-0047) : version retenue pour ce client et état de la lecture de ses findings.
+                "wazuh_version": wz.version_wazuh(t), "wazuh_manager_version": t.wazuh_manager_version,
+                "wazuh5": {**wazuh_findings.etat(t), "intervalle_s": settings.wazuh5_poll_s},
                 "tickets": tickets, "created_at": rfc3339(t.created_at)}
 
     def apply_wazuh_api(db: DbSession, t: Tenant, body: ClientPatchIn, sent: set, trust_before: tuple) -> str:
@@ -618,6 +624,29 @@ def register(app, ctx) -> None:
             except wz.ConfigError as exc:
                 raise HTTPException(422, str(exc))
             changed.extend(f for f in WAZUH_FIELDS if f in sent)
+        if body.wazuh5_ingestion is not None and body.wazuh5_ingestion != bool(t.wazuh5_ingestion):
+            if body.wazuh5_ingestion:
+                # Mêmes refus que la lecture elle-même : compte de lecture, source distincte sur un indexeur partagé,
+                # source qui borne en Wazuh 5 [PDIS IV.3.8.g]. La lecture commence à l'activation : les findings
+                # antérieurs ne deviennent pas des tickets.
+                t.wazuh5_ingestion = True
+                db.flush()
+                try:
+                    wazuh_findings.configuration(db, settings, box, t)
+                except wazuh_findings.Refus as exc:
+                    raise HTTPException(422, exc.message)
+                t.wazuh5_curseur, t.wazuh5_reprise, t.wazuh5_erreur, t.wazuh5_lu_at = utcnow(), None, None, None
+            else:
+                t.wazuh5_ingestion, t.wazuh5_reprise, t.wazuh5_erreur = False, None, None
+            changed.append("wazuh5_ingestion")
+            details["wazuh5_ingestion"] = bool(t.wazuh5_ingestion)
+        elif t.wazuh5_ingestion and sent & set(WAZUH_FIELDS):
+            # Réglage de l'indexeur changé pendant que la lecture est active : il doit rester lisible et borné.
+            db.flush()
+            try:
+                wazuh_findings.configuration(db, settings, box, t)
+            except wazuh_findings.Refus as exc:
+                raise HTTPException(422, f"{exc.message} Couper d'abord la lecture des alertes de Wazuh 5 de ce client.")
         audit.record(db, user.username, "client.update", "tenant", t.key, t.id, details)
         commit(db)
         return client_view(t)
