@@ -24,8 +24,8 @@ Trois niveaux, du plus simple au plus bas :
 3. client_httpx() et lire_borne_httpx() : pour les connecteurs qui gardent httpx (mandataire explicite de VirusTotal,
    TLS mutuel des portails). C'est le seul endroit du code qui construit un client httpx.
 
-[OWASP ASVS 5.0.0 : 1.3.6, 12.3.1, 12.3.2, 13.1.3, lus par extraits (rapport d'audit de la 0.16.0) : à relire avant
-inscription dans la matrice ; PDIS IV.3.8.d d'après docs/deploiement-docker.md]
+[OWASP ASVS 5.0.0 : 1.3.6, 12.3.1, 12.3.2, 13.1.3, 13.2.4, 13.2.5, texte consulté le 23/12/2026 ; RFC 9110, section
+15.4 ; PDIS IV.3.8.d d'après docs/deploiement-docker.md]
 """
 from __future__ import annotations
 

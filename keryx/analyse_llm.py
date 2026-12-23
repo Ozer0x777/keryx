@@ -368,8 +368,8 @@ def _propre(texte: str) -> str:
 # 2. chaque bloc est encadré par des lignes qui portent un jeton aléatoire tiré pour CETTE requête : un texte injecté
 #    ne peut ni refermer son bloc, ni en ouvrir un autre, ni se faire passer pour une note de Keryx ;
 # 3. un texte qui ressemble à une consigne adressée au modèle est signalé à l'analyste et plafonne la confiance.
-# [OWASP, « LLM01:2025 Prompt Injection », lu par extraits dans le rapport d'audit de la 0.16.0 : à relire avant
-# inscription dans la matrice]
+# [OWASP, « LLM01:2025 Prompt Injection », page consultée le 23/12/2026 : filtrer les entrées et les sorties, séparer
+# et identifier le contenu externe, valider le format de sortie, essais d'adversité]
 _INVISIBLES = re.compile("[" + chr(0xAD) + chr(0x200B) + "-" + chr(0x200F) + chr(0x202A) + "-" + chr(0x202E) + chr(0x2060) + "-"
                          + chr(0x2064) + chr(0x2066) + "-" + chr(0x2069) + chr(0xFEFF) + "]")
 # chevrons et barre, avec leurs sosies (pleine chasse, petite forme, guillemets simples, chevrons mathématiques)
@@ -386,7 +386,7 @@ MARQUEURS = re.compile(
     + "|" + _G + r"{2}/?SYS" + _D + r"{2}"                                                 # <<SYS>>
     + "|" + _G + r"\s*/?\s*donn[ée]es\b[^<>\r\n]{0,80}" + _D                                # balise des prompts jusqu'à 3.8
     + "|" + _G + r"{2,}\s*/?\s*KERYX\b[^\r\n]{0,160}?" + _D + r"{2,}"                       # ligne de bloc imitée
-    + "|" + _G + r"{3}\s*KERYX-",                                                          # la même, incomplète
+    + "|" + _G + r"{2,}\s*/?\s*KERYX\b",                                                   # la même, incomplète
     re.IGNORECASE)
 # Débuts de ligne qui imitent ce que Keryx ou l'équipe écrit autour des données. Dans une alerte (JSON), un retour à la
 # ligne est écrit « \n » : les deux formes sont reconnues.
@@ -692,7 +692,7 @@ def construire_messages(db: DbSession, settings: Settings, t: Ticket, a: Analyse
         """Ajoute un bloc : secrets masqués, marqueurs rendus inertes. exterieur : texte qu'un attaquant peut avoir
         écrit (ticket, alerte, logs collés) ; le détecteur de consignes ne lit que ceux-là, pas l'avis d'un collègue."""
         propre, vus = rendre_inerte(masquer_secrets(_propre(texte)))
-        for s in vus + (detecter_consignes(propre) if exterieur else []):
+        for s in (vus + detecter_consignes(propre)) if exterieur else []:
             if s not in signaux:
                 signaux.append(s)
         blocs.append((nature, propre))
@@ -1472,9 +1472,10 @@ def rendre_commentaire(r: dict, modele: str, version: int, demande: dict | None 
             f"Motif : {dl['motif']}") + "</p><p>Ajoutez-les au ticket puis relancez l'analyse.</p>")
     if signaux or r.get("oriente"):
         quoi = (" (" + e(" ; ".join(signaux)) + ")") if signaux else ""
-        h.append("<p><strong>Attention</strong> : les données de ce ticket contiennent un texte qui ressemble à une consigne "
-                 f"adressée au modèle ou à un avis glissé pour l'analyste{quoi}. Lisez l'alerte brute avant cette analyse : "
-                 "rien de ce que ce texte affirme n'est établi.</p>")
+        ou = "les données de ce ticket contiennent" if signaux else "la réponse du modèle reprend"
+        h.append(f"<p><strong>Attention</strong> : {ou} un texte qui ressemble à une consigne adressée au modèle ou à un "
+                 f"avis glissé pour l'analyste{quoi}. Lisez l'alerte brute avant cette analyse : rien de ce que ce texte "
+                 "affirme n'est établi.</p>")
     s = signalements(r)
     if s:
         h.append("<p><strong>Attention</strong> : le modèle a employé des termes de qualification (« " + e(" », « ".join(s))
