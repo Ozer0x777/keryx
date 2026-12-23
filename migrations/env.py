@@ -1,24 +1,28 @@
-"""Migrations Keryx (Alembic). URL de base : KERYX_DATABASE_URL."""
+"""Migrations Keryx (Alembic). URL de base : KERYX_DATABASE_URL_MIGRATIONS (rôle propriétaire du schéma, ADR-0045) si
+elle est réglée, sinon KERYX_DATABASE_URL."""
 from alembic import context
 from sqlalchemy import event
 
 from keryx import models  # noqa: F401  (enregistre les tables)
-from keryx.config import Settings
-from keryx.db import Base, make_engine
+from keryx.config import Settings, url_migrations
+from keryx.db import Base, annoncer_systeme, make_engine
 
 config = context.config
 target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
-    context.configure(url=Settings().database_url, target_metadata=target_metadata,
+    context.configure(url=url_migrations(Settings()), target_metadata=target_metadata,
                       literal_binds=True, render_as_batch=True)
     with context.begin_transaction():
         context.run_migrations()
 
 
 def run_migrations_online() -> None:
-    engine = make_engine(Settings().database_url)
+    settings = Settings()
+    # Portée système : une migration de données voit toutes les lignes malgré la Row-Level Security, même menée par
+    # un rôle propriétaire sans droit de superutilisateur (politiques forcées, migration 0044).
+    engine = annoncer_systeme(make_engine(url_migrations(settings)))
     sqlite = engine.dialect.name == "sqlite"
     if sqlite:
         # SQLite recrée une table pour certaines modifications (mode « batch » : copie, suppression, renommage).
@@ -37,6 +41,13 @@ def run_migrations_online() -> None:
                 broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
                 if broken:
                     raise RuntimeError(f"Migration annulée : {len(broken)} ligne(s) orpheline(s) après migration.")
+            elif settings.database_url_migrations and settings.database_url.startswith("postgresql"):
+                # Rôles séparés : les tables que la migration vient de créer reçoivent les droits du rôle applicatif,
+                # dans la même transaction. Rôle pas encore créé : `keryx roles-base` le fera.
+                from keryx import roles_pg
+                role = roles_pg.nom_du_role(settings.database_url)
+                if role != connection.engine.url.username and roles_pg.existe(connection, role):
+                    roles_pg.accorder(connection, role)
 
 
 if context.is_offline_mode():

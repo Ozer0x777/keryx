@@ -5,7 +5,8 @@ empreintes, le tout chiffré par blocs en AES-256-GCM (construction STREAM : un 
 indicateur de dernier bloc, donc toute troncature, permutation ou modification est détectée).
 La clé de chiffrement est dérivée de KERYX_SECRET_KEY (HKDF) : conserver cette clé hors de la sauvegarde.
 PostgreSQL : la base est exportée avec `pg_dump --format=custom` (l'outil doit être installé et dans le PATH,
-ou indiqué par KERYX_PG_DUMP) ; la restauration utilise `pg_restore` vers une base VIDE dont l'URL est donnée.
+ou indiqué par KERYX_PG_DUMP) ; la restauration utilise `pg_restore` vers une base VIDE dont l'URL est donnée, avec
+le rôle propriétaire du schéma (il crée les tables et leurs politiques de Row-Level Security, ADR-0045).
 """
 from __future__ import annotations
 
@@ -132,8 +133,15 @@ def create(database_url: str, attachments_dir: str, secret_key_b64: str, out_pat
         if _is_pg(database_url):
             snap, name = os.path.join(tmp, "keryx.pgdump"), "keryx.pgdump"
             dsn, env = _pg_args(database_url)
-            r = subprocess.run([_pg_tool("pg_dump", "KERYX_PG_DUMP"), "--format=custom", "--no-owner", "--file", snap,
-                                "--dbname", dsn], env=env, capture_output=True, text=True)
+            # Row-Level Security (ADR-0045) : l'export annonce la portée système et demande à pg_dump de lire à
+            # travers les politiques ; il contient donc toutes les lignes, que le rôle soit le rôle applicatif, le
+            # propriétaire ou un superutilisateur. Sans cela, pg_dump s'arrête à la première table protégée.
+            # --no-privileges : les droits du rôle applicatif ne sont pas exportés (le rôle peut ne pas exister là où
+            # la base sera restaurée) ; ils se reposent avec `keryx roles-base`.
+            env["PGOPTIONS"] = (env.get("PGOPTIONS", "") + " -c keryx.portee=systeme").strip()
+            r = subprocess.run([_pg_tool("pg_dump", "KERYX_PG_DUMP"), "--format=custom", "--no-owner", "--no-privileges",
+                                "--enable-row-security", "--file", snap, "--dbname", dsn],
+                               env=env, capture_output=True, text=True)
             if r.returncode != 0:
                 raise BackupError("pg_dump a échoué : " + r.stderr.strip()[:300])
         else:
@@ -185,7 +193,11 @@ def restore(in_path: str, secret_key_b64: str, dest_dir: str, pg_restore_url: st
     has_pg = "keryx.pgdump" in manifest["files"]
     if has_pg and pg_restore_url:
         dsn, env = _pg_args(pg_restore_url)
-        r = subprocess.run([_pg_tool("pg_restore", "KERYX_PG_RESTORE"), "--no-owner", "--exit-on-error", "--dbname", dsn,
+        # Portée système pour le chargement des lignes : sans effet tant que les politiques ne sont pas posées (elles
+        # le sont après les données), utile si la base cible les porte déjà.
+        env["PGOPTIONS"] = (env.get("PGOPTIONS", "") + " -c keryx.portee=systeme").strip()
+        r = subprocess.run([_pg_tool("pg_restore", "KERYX_PG_RESTORE"), "--no-owner", "--no-privileges",
+                            "--exit-on-error", "--dbname", dsn,
                             os.path.join(dest_dir, "keryx.pgdump")], env=env, capture_output=True, text=True)
         if r.returncode != 0:
             hint = ""

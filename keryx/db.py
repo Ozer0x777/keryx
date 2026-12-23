@@ -36,6 +36,18 @@ def make_engine(url: str, immediate: bool = True) -> Engine:
     return engine
 
 
+def annoncer_systeme(engine: Engine) -> Engine:
+    """PostgreSQL : toute transaction ouverte par ce moteur annonce la portée système à la base, pour les politiques
+    de Row-Level Security (keryx/rls.py, ADR-0045). Réservé aux opérations qui travaillent sur la base entière sans
+    passer par une session : migrations, copie de base. Réglage de transaction (SET LOCAL) : rien ne reste sur la
+    connexion après la transaction. Sans effet sous SQLite."""
+    if engine.dialect.name == "postgresql":
+        @event.listens_for(engine, "begin")
+        def _portee_systeme(conn):
+            conn.exec_driver_sql("SELECT set_config('keryx.portee', 'systeme', true)")
+    return engine
+
+
 def make_session_factory(engine: Engine):
     """Fabrique de sessions, avec le filtre par client de l'ORM (keryx/portee.py, ADR-0044) : une session lit les
     tables à client seulement après avoir annoncé sa portée."""

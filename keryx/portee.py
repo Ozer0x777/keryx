@@ -15,15 +15,16 @@ annoncé ne lit et n'écrit que les tables communes : toute requête sur une tab
 pour qu'un oubli se voie en test au lieu de devenir une fuite.
 
 Les filtres écrits dans les routes restent la première barrière. Ce module ne couvre ni le SQL brut (`text()`), ni
-les tables filles sans `tenant_id` (commentaires, événements), protégées par le chargement de leur ticket : d'où la
-Row-Level Security prévue ensuite (ADR-0041, décision 4). [PDIS IV.3.8.g ; PRIS IV.3.d]
+les tables filles sans `tenant_id` (commentaires, événements), protégées par le chargement de leur ticket : la
+Row-Level Security de PostgreSQL les couvre (keryx/rls.py, ADR-0045). Sous PostgreSQL, ce module lui transmet la portée
+de la session à chaque transaction, par des réglages de transaction (`transmettre`). [PDIS IV.3.8.g ; PRIS IV.3.d]
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from sqlalchemy import event, false, or_
+from sqlalchemy import event, false, or_, text
 from sqlalchemy.orm import Session, with_loader_criteria
 from sqlalchemy.sql import visitors
 from sqlalchemy.sql.expression import TableClause
@@ -31,6 +32,11 @@ from sqlalchemy.sql.expression import TableClause
 CLE = "portee"
 CLE_ECRITURES = "portee_ecritures"   # portée qui juge les écritures pendant un élargissement en lecture seule
 CLIENTS, ADMIN, SYSTEME = "clients", "admin", "systeme"
+# Row-Level Security de PostgreSQL (ADR-0045) : réglages de transaction lus par les politiques (keryx/rls.py), et
+# dernier couple transmis à la base dans la transaction en cours de la session.
+REGLAGE_PORTEE, REGLAGE_CLIENTS = "keryx.portee", "keryx.clients"
+CLE_TRANSMIS = "portee_transmise"
+_TRANSMETTRE = text(f"SELECT set_config('{REGLAGE_PORTEE}', :portee, true), set_config('{REGLAGE_CLIENTS}', :clients, true)")
 
 # Tables qui portent un tenant_id et que le filtre laisse de côté, avec la raison.
 HORS_FILTRE = {
@@ -103,8 +109,66 @@ def portee_utilisateur(user) -> Portee:
     return portee_clients(t.id for t in user.tenants)
 
 
+def reglages(portee: Portee | None) -> tuple[str, str]:
+    """Valeurs de keryx.portee et keryx.clients pour une portée de session ; vides : aucune portée, aucune ligne."""
+    if portee is None:
+        return "", ""
+    if portee.genre == CLIENTS:
+        return CLIENTS, ",".join(sorted(portee.clients))
+    return portee.genre, ""
+
+
+def transmettre(db: Session, connexion=None, tolerant: bool = False) -> None:
+    """PostgreSQL : annonce à la base la portée de la session pour la transaction en cours (ADR-0045). Les politiques
+    de Row-Level Security lisent ces réglages. `set_config(..., true)` équivaut à SET LOCAL : la valeur disparaît à
+    la fin de la transaction et ne reste donc jamais sur une connexion rendue au pool. Sans transaction ouverte, rien
+    n'est envoyé : l'écouteur `after_begin` le fera à son ouverture. Sans effet sous SQLite.
+
+    `tolerant` : pour rendre une portée après une erreur ; si la transaction est déjà condamnée, l'envoi est
+    abandonné sans masquer l'erreur d'origine (plus rien ne s'y exécutera, et la suivante repart sans portée)."""
+    if getattr(getattr(db.bind, "dialect", None), "name", None) != "postgresql":
+        return
+    voulu = reglages(db.info.get(CLE))
+    if db.info.get(CLE_TRANSMIS) == voulu:
+        return
+    try:
+        if connexion is None:
+            if not db.in_transaction():
+                return
+            connexion = db.connection()
+            if db.info.get(CLE_TRANSMIS) == voulu:      # la transaction vient de s'ouvrir : after_begin a transmis
+                return
+        connexion.execute(_TRANSMETTRE, {"portee": voulu[0], "clients": voulu[1]})
+    except Exception:
+        db.info.pop(CLE_TRANSMIS, None)
+        if not tolerant:
+            raise
+        return
+    db.info[CLE_TRANSMIS] = voulu
+
+
+def _transaction_ouverte(session: Session, transaction, connexion) -> None:
+    if not transaction.nested:
+        # Connexion neuve ou rendue au pool : les réglages de la transaction précédente ont disparu avec elle.
+        session.info[CLE_TRANSMIS] = ("", "")
+    transmettre(session, connexion)
+
+
+def _transaction_finie(session: Session, _transaction) -> None:
+    # Fin d'une transaction ou d'un point de reprise : un retour en arrière a pu rendre aux réglages leur valeur
+    # d'avant. L'état transmis n'est plus connu ; il est renvoyé à la prochaine requête.
+    session.info.pop(CLE_TRANSMIS, None)
+
+
+# Posés sur toute session, et non sur les seules fabriques filtrées : une session qui a annoncé une portée la
+# transmet à la base, d'où qu'elle vienne. Sans cela, elle ne lirait aucune ligne sous PostgreSQL.
+event.listen(Session, "after_begin", _transaction_ouverte)
+event.listen(Session, "after_transaction_end", _transaction_finie)
+
+
 def declarer(db: Session, portee: Portee) -> Portee:
     db.info[CLE] = portee
+    transmettre(db)
     return portee
 
 
@@ -118,6 +182,7 @@ def declarer_systeme(db: Session, motif: str) -> Session:
     if not motif:
         raise ValueError("Portée système : motif obligatoire.")
     db.info[CLE] = Portee(SYSTEME, motif=motif)
+    transmettre(db)
     return db
 
 
@@ -137,7 +202,10 @@ def systeme(db: Session, motif: str, ecriture: bool = False):
 
     Par défaut seules les lectures sont élargies : une écriture envoyée pendant le bloc reste jugée par la portée
     d'origine. `ecriture=True` élargit aussi les écritures du bloc : ce qui attendait dans la session est envoyé à
-    la base avant, sous la portée d'origine, et les écritures du bloc le sont avant de la rendre."""
+    la base avant, sous la portée d'origine, et les écritures du bloc le sont avant de la rendre.
+
+    Sous PostgreSQL, la portée système est transmise à la base pour la durée du bloc (Row-Level Security) : la base
+    ne distingue pas lectures et écritures, le contrôle des écritures du bloc reste celui de ce module."""
     if not motif:
         raise ValueError("Portée système : motif obligatoire.")
     absent = object()
@@ -158,6 +226,7 @@ def systeme(db: Session, motif: str, ecriture: bool = False):
                 db.info.pop(cle, None)
             else:
                 db.info[cle] = valeur
+        transmettre(db, tolerant=True)
 
 
 class Filtre:
@@ -216,6 +285,7 @@ class Filtre:
         return or_(col.is_(None), dans) if table in COMMUNES else dans
 
     def sur_execution(self, etat) -> None:
+        transmettre(etat.session)
         portee = etat.session.info.get(CLE)
         if CLE_ECRITURES in etat.session.info and not etat.is_select:
             portee = etat.session.info[CLE_ECRITURES][0]     # élargissement en lecture seule
@@ -245,6 +315,7 @@ class Filtre:
             etat.statement = etat.statement.options(*options)
 
     def avant_ecriture(self, session, _contexte, _instances) -> None:
+        transmettre(session)
         portee = session.info.get(CLE)
         if CLE_ECRITURES in session.info:
             portee = session.info[CLE_ECRITURES][0]
