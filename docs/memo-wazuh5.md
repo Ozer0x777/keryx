@@ -1,22 +1,27 @@
 # Mémo : préparer Keryx pour Wazuh 5
 
-- **Date** : 21/12/2026, mis à jour le 23/12/2026. **Statut** : étude ; seul le réglage des règles est implémenté
-  (ADR-0040, lot 9, 23/12/2026). Le reste est à reprendre avant la bascule du SOC sur Wazuh 5, prochaine grosse mise à
-  jour (décision du mainteneur, 21/12/2026).
+- **Date** : 21/12/2026, mis à jour le 23/12/2026. **Statut** : les points 1 à 9 du plan sont codés (réglage des
+  règles : ADR-0040, lot 9 ; réception des alertes, niveaux, contexte, parc, importance, battement : ADR-0047, le
+  23/12/2026). Les décisions A à F sont prises (23/12/2026). Reste : l'essai sur une préproduction avec de vrais
+  agents, avant la bascule du SOC sur Wazuh 5 (voir « À essayer »).
 - **Sources** : Wazuh 5.0.0, publié le 15/12/2026. Dépôts `wazuh/wazuh` et `wazuh/wazuh-indexer-plugins` au tag
   `v5.0.0` (`api/api/spec/spec.yaml`, `framework/wazuh/core/agent.py`, `docs/guide/migration/*.md`, `docs/ref/`),
   comparés au tag `v4.14.11`. Lus le 21/12/2026. **Le 21/12/2026, rien n'avait été essayé sur un vrai Wazuh 5.** Le
   23/12/2026, les règles ont été essayées sur un indexeur `wazuh/wazuh-indexer:5.0.0` jetable, sans manager ni moteur :
-  les points marqués **essayé** en viennent, et le détail est dans l'ADR-0040 (lot 9). L'API du manager 5 et
-  l'ingestion n'ont toujours pas été essayées.
+  les points marqués **essayé** en viennent, et le détail est dans l'ADR-0040 (lot 9). Le même jour, un second essai
+  (indexeur 5.0.0 avec son moteur de détection, manager `wazuh/wazuh-manager:5.0.0`, conteneurs jetables) a porté sur
+  la réception des alertes et sur l'API du manager : voir « Essai du 23/12/2026 : réception des alertes » et
+  l'ADR-0047.
 - Points marqués **vérifié** : relus directement dans les sources citées. Les autres viennent de l'étude et sont à
   confirmer.
 
 ## En bref
 
-En l'état, Keryx ne fonctionne pas avec un Wazuh 5 : l'ingestion, la criticité, le contexte de l'indexeur, le parc et
-le battement de cœur cassent. La détection passe du manager à l'indexeur, avec des règles Sigma et des « findings » à
-la place des alertes.
+Avant l'ADR-0047, Keryx ne fonctionnait pas avec un Wazuh 5 : l'ingestion, la criticité, le contexte de l'indexeur,
+le parc et le battement de cœur cassaient. La détection passe du manager à l'indexeur, avec des règles Sigma et des
+« findings » à la place des alertes. Depuis le 23/12/2026, Keryx lit lui-même les findings dans l'indexeur de chaque
+client et gère les deux versions à la fois ; le tableau ci-dessous garde l'état de départ, la section « Plan » dit
+ce qui est fait.
 
 ## Ce qui casse
 
@@ -86,24 +91,42 @@ Keryx gère les deux versions à la fois, avec une détection automatique :
 - **Garde-fous** : sans API du manager branchée, Keryx prend la version des dernières alertes reçues ; un choix manuel
   « Wazuh 4 / Wazuh 5 » dans la Politique du client prime sur la détection, pour les cas ambigus.
 
-## Plan proposé
+## Plan (points 1 à 8 faits le 23/12/2026, ADR-0047)
 
-1. **Petites corrections, faisables tout de suite** (S) : `node_name` demandé seulement en 4.x ; identifiants de
-   règle à 64 caractères (migration).
-2. **Couche de normalisation** (M) : un module traduit l'alerte 4.x ou le finding 5.x en une structure interne unique,
-   seule lue par l'ingestion, MITRE, les éléments relevés et l'astreinte. L'alerte brute reste conservée telle quelle.
-   Version de Wazuh par client (`Tenant.wazuh_manager_version` existe déjà).
-3. **Deux échelles de niveau** (M) : garder le niveau d'origine en texte et en déduire la criticité.
-4. **Réception des findings** (L) : voir la décision A.
-5. **Contexte de l'indexeur et parc** (M) : motifs d'index, champs et source selon la version.
-6. **Importance des équipements** (S ou M) : voir la décision C.
-7. **Battement de cœur** (M).
-8. **Faux Wazuh des tests** (M) : `tests/fake_wazuh_api.py`, `tests/fake_indexer.py`, le fuzzing et l'exemple d'alerte.
+1. **Fait.** `node_name` demandé seulement en 4.x (et demande refaite sans lui si la version n'a pas pu être lue) ;
+   identifiants de règle à 64 caractères (migration `0046`).
+2. **Fait.** Couche de normalisation (`keryx/alerte_wazuh.py`) : l'alerte 4.x ou le finding 5.x devient une structure
+   interne unique, seule lue par l'ingestion, MITRE et l'astreinte ; les éléments relevés et l'analyse par le modèle
+   lisent le document sans son enveloppe. L'alerte brute reste conservée telle quelle. Version de Wazuh par client :
+   choix de la Politique, puis version du manager, puis format de la dernière alerte.
+3. **Fait.** Deux échelles de niveau : niveau d'origine gardé en texte, criticité selon la décision B, seuil
+   d'entrée `KERYX_MIN_NIVEAU_WAZUH5`.
+4. **Fait.** Réception des findings (`keryx/wazuh_findings.py`, tâche `findings-wazuh5`) : décision A.
+5. **Fait.** Contexte de l'indexeur et parc : index, champs et source selon la version ; les tickets anciens lisent
+   toujours les index 4.x.
+6. **Fait.** Importance des équipements réglée sur la fiche de l'agent : décision C.
+7. **Fait.** Battement de cœur par la lecture de l'indexeur (ADR-0047, décision 10).
+8. **Fait.** Faux Wazuh des tests (`tests/fake_wazuh_api.py`, `tests/fake_indexer.py`), fuzzing, exemple
+   `exemple-finding-wazuh5.json`.
 9. **ADR-0040** : le lot 5 a été fait en XML 4.x (22/12/2026) : les managers actuels sont en 4.14 et la migration est
    reportée, et le support des deux versions est décidé. **Fait le 23/12/2026 (lot 9)** : générateur Sigma pour les
    clients passés en 5, choisi par la version du manager, et envoi par l'API Content Manager. Il dépend encore du
    point 1 (le relevé du parc doit réussir sur un manager 5 ; d'ici là, seule la version lue avant l'échec est gardée)
    et du point 4 (sans ingestion, aucun événement Wazuh 5 n'est conservé pour l'essai avant mise en service).
+
+## Décisions prises par le mainteneur le 23/12/2026
+
+- **A** : Keryx lit lui-même `wazuh-findings-v5-*` dans l'indexeur du client, avec le compte de lecture par client ;
+  le webhook du tableau de bord n'est pas retenu.
+- **B** : `critical` Critique, `high` Moyenne, `medium` Faible ; `low` et `informational` sans ticket.
+- **C** : importance tenue dans Keryx sur la fiche de l'agent, par client ; le label 4.x reste lu si la fiche ne dit
+  rien ; « standard » par défaut.
+- **D** : pas d'élévation automatique de la criticité par le nombre d'occurrences.
+- **E** : clé du catalogue = identifiant de règle tel qu'il arrive dans le finding ; l'identifiant Content Manager
+  est gardé à côté ; criticité imposée par règle et table MITRE sur cette clé.
+- **F** : Wazuh 4 et 5 en parallèle ; rien n'est retiré du support de la 4.x.
+
+Le détail de ce qui a été codé est dans l'ADR-0047. Les questions telles qu'elles étaient posées :
 
 ## Décisions à prendre (avec la recommandation)
 
@@ -134,6 +157,46 @@ Keryx gère les deux versions à la fois, avec une détection automatique :
   été avec le compte `admin`.
 - Battement de cœur, volume produit par une force brute.
 - URL d'un finding dans le tableau de bord.
+
+## Essai du 23/12/2026 : réception des alertes
+
+Conteneurs jetables `wazuh/wazuh-indexer:5.0.0` (avec son moteur de détection) et `wazuh/wazuh-manager:5.0.0`,
+supprimés après l'essai. Le manager n'avait aucun agent connecté : les événements ont été écrits à la main dans
+`wazuh-events-v5-*`, et les findings ont été produits par les détecteurs de l'indexeur.
+
+**Essayé, et constaté :**
+
+- Les findings sont dans des flux de données `wazuh-findings-v5-<catégorie>` (`access-management`, `applications`,
+  `cloud-services`, `network-activity`, `other`, `security`, `system-activity`, `unclassified`), les événements
+  dans `wazuh-events-v5-<catégorie>`. Un événement sans `wazuh.integration.category` valide ne produit pas de
+  finding.
+- Un finding n'a pas de champ d'identifiant : c'est le `_id` du document (22 caractères). Son `@timestamp` est
+  celui de l'événement, pas celui de son écriture. Il porte l'événement entier, `wazuh.rule` (`id`, `level`,
+  `title`, `tags`, `mitre`, `compliance`), `wazuh.agent` (dont `groups`), `wazuh.cluster` (`name`, `node`),
+  `wazuh.space.name` et `event.doc_id` (l'événement d'origine).
+- Retard d'écriture : les détecteurs passent toutes les une à deux minutes ; un finding a paru au plus 110 secondes
+  après son événement.
+- Lecture par un compte restreint : un rôle limité à `read` sur `wazuh-findings-v5-*` et `wazuh-events-v5-*`
+  suffit à Keryx (lecture des findings, contexte, dernier événement par agent) ; il ne lit ni les règles ni
+  `.opensearch-sap-custom-rules-config` et n'écrit rien. Avec une sécurité au niveau du document sur
+  `wazuh.agent.groups`, le compte ne voit que les findings du groupe.
+- Le code de Keryx a lu ces findings de bout en bout : tickets créés avec la bonne criticité, second passage sans
+  doublon, contexte lu dans `wazuh-events-v5-*`.
+- `GET /agents` sur un manager 5.0.0 : avec `node_name`, refus 400, erreur 1724 (« Not a valid select field ») ;
+  sans, 200 ; pas d'agent `000`. `GET /` rend `api_version` « 5.0.0 ». Le relevé de Keryx réussit. Essayé avec le
+  compte par défaut de l'API, pas avec un compte au rôle `agents_readonly`.
+
+**Non essayé, à faire sur une préproduction :**
+
+- Des findings produits par de vrais agents (décodeurs et intégrations réels), et leur volume.
+- Le finding d'une règle personnalisée lu par la tâche, avec la correspondance vers l'identifiant Content Manager.
+- Un journal arrivé en retard de plus de quinze minutes (fenêtre `KERYX_WAZUH5_FENETRE_S`).
+- Le battement de cœur sur un parc réel : fréquence réelle des événements d'un client peu actif.
+- L'adresse d'un finding dans le tableau de bord (modèle d'URL du client).
+- Le volume produit par une force brute, et une règle d'agrégation côté Wazuh (l'indexeur porte un index
+  `.opensearch-sap-correlation-alerts`, non essayé).
+- La stabilité de l'UUID d'une règle entre deux installations.
+- Un compte de l'API du manager au rôle `agents_readonly`.
 
 ## Non confirmé
 

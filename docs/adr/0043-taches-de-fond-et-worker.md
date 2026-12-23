@@ -105,3 +105,5 @@
   l'API, `keryx worker --une-fois`, `--etat`, arrêt sur SIGTERM d'un processus réel, état du système),
   `tests/test_cli_sans_tache.py`, `tests/test_audit_export.py`, `tests/test_migrations.py` (migration `0042`),
   `web/tests/taches.test.mjs`.
+- **Complément du 23/12/2026 (ADR-0047)** : une tâche de plus au registre, `findings-wazuh5` (lecture des alertes
+  de Wazuh 5 dans l'indexeur des clients, `KERYX_WAZUH5_POLL_S`), hors portail, sous bail comme les autres.

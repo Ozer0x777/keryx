@@ -89,6 +89,9 @@ ajouter un label dans l'`ossec.conf` de l'agent concerné :
 Keryx lit `agent.labels.importance` dans l'alerte. À vérifier sur ton instance que le label
 apparaît bien à cet emplacement dans le JSON des alertes.
 
+Depuis l'ADR-0047, l'importance se règle aussi dans Keryx, sur la fiche de l'agent (« Parc Wazuh », manager
+d'équipe) : la fiche prime sur le label, qui reste lu quand elle ne dit rien. En Wazuh 5, seule la fiche existe.
+
 ## 5. (Optionnel) Journal d'audit de Keryx dans Wazuh
 
 Définir `KERYX_SYSLOG_HOST` (nom, adresse IPv4 ou IPv6) sur le serveur Keryx, et le transport
@@ -168,6 +171,51 @@ Sur **chaque manager (chaque nœud qui analyse)** du client :
 Dans Keryx, le manager active le battement du client dans **Politique des clients**, avec la période de la tâche
 planifiée (5 minutes) et le délai d'alerte (15 minutes par défaut, au moins deux périodes). Le délai court dès
 l'activation : un client activé mais jamais branché est signalé. Le retour des battements est signalé aussi.
+
+## Wazuh 5 : Keryx lit les alertes dans l'indexeur
+
+Wazuh 5 n'a plus de bloc `<integration>` (un bloc restant empêche le manager de démarrer) : les sections 2 et 3 ne
+valent que pour Wazuh 4.x. Pour un client en Wazuh 5, Keryx lit lui-même ses alertes (« findings ») dans l'indexeur
+du client (ADR-0047). Rien n'est à installer sur le manager. Les deux versions fonctionnent en même temps : pendant
+la bascule d'un client, ses alertes 4.x continuent d'arriver par sa clé d'ingestion.
+
+1. **Compte de lecture dans l'indexeur du client.** Créer un utilisateur dédié, avec un rôle limité à l'action
+   `read` sur les motifs `wazuh-findings-v5-*` et `wazuh-events-v5-*`, sans aucun droit de grappe. Essayé le
+   23/12/2026 sur un indexeur 5.0.0 : ce rôle suffit à la lecture des alertes, au contexte d'un ticket et au dernier
+   événement par agent. Sur un indexeur partagé entre plusieurs clients, ajouter au rôle une sécurité au niveau du
+   document sur le groupe du client :
+
+   ```json
+   {"index_permissions": [{"index_patterns": ["wazuh-findings-v5-*", "wazuh-events-v5-*"],
+                           "dls": "{\"term\": {\"wazuh.agent.groups\": \"acme\"}}",
+                           "allowed_actions": ["read"]}]}
+   ```
+
+2. **Source du client.** Dans Keryx (Admin, Administration > Clients > Paramétrer > Contexte Wazuh) : adresse de
+   l'indexeur, compte de lecture, autorité de certification, et la source : « Cluster » (nom du cluster du client,
+   champ `wazuh.cluster.name`) si le manager ne sert que ce client, « Groupe d'agents » (champ
+   `wazuh.agent.groups`) si le manager est partagé. Dès que deux clients de Keryx lisent le même indexeur, la source
+   est obligatoire pour chacun, du même type et de nom différent : sans elle, Keryx refuse de lire. Le groupe
+   `default` et une source de type « Manager » sont refusés pour Wazuh 5. Un agent qui porte les groupes de deux
+   clients n'est rattaché à aucun des deux.
+3. **Activer la lecture** : même écran, « Lire les alertes de Wazuh 5 (findings) de ce client dans son indexeur ».
+   La lecture part de l'activation (et des quinze minutes qui précèdent). L'état (dernière lecture, échec) est
+   affiché à l'Admin et, dans la Politique, au manager d'équipe.
+4. **Niveaux** : `critical` ouvre un ticket Critique, `high` Moyenne, `medium` Faible ; `low` et `informational`
+   n'ouvrent pas de ticket (`KERYX_MIN_NIVEAU_WAZUH5`). Pour une règle `high` importante, imposer sa criticité dans
+   la Politique (identifiant de la règle tel qu'il figure dans l'alerte).
+5. **Importance des équipements** : les labels d'agent n'existent plus. Le manager d'équipe règle l'importance sur
+   la fiche de l'agent, dans « Parc Wazuh ».
+6. **Parc d'agents** (section 6) : inchangé, avec l'API du manager 5.
+7. **Battement de cœur** (section 7) : la tâche planifiée et la règle XML ne servent plus. Avec le battement activé
+   dans la Politique, Keryx le constate à chaque lecture : l'indexeur répond et un événement du client y a été écrit
+   pendant la période. Régler le délai d'alerte au-dessus du plus long silence normal du parc du client.
+
+Limites : Wazuh 5 n'a plus de corrélation dans les règles (une force brute devient une série d'alertes de niveau
+bas, sous le seuil) et Keryx n'en invente pas ; un journal arrivé avec plus de quinze minutes de retard n'est pas lu
+(`KERYX_WAZUH5_FENETRE_S`). L'essai du 23/12/2026 a été fait sans vrais agents : à valider sur ta préproduction.
+Envoyer un finding d'essai par l'API : `curl ... -d @exemple-finding-wazuh5.json` (même commande que pour
+`exemple-alerte.json`).
 
 ## Rétention des alertes côté Wazuh : 12 mois (à relever)
 

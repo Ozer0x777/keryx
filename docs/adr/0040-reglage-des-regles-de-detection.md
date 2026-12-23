@@ -329,3 +329,12 @@
   `tests/test_reglages_wazuh5.py` (lot 9, faux indexeur `tests/fake_wazuh5.py` : aperçu, fichier, envoi, garde-fous,
   cloisonnement), `tests/test_wazuh5_reel.py` (lot 9, facultatif, vrai indexeur), `e2e/scenarios/99-regles.mjs` (catalogue, proposition
   par un analyste, validation et déploiement par le manager, règle et fichier générés, téléchargement).
+- **Complément du 23/12/2026 (ADR-0047), clé du catalogue** : le catalogue des règles d'un client est tenu sur
+  l'identifiant de règle tel qu'il arrive dans l'alerte : `rule.id` en 4.x, `wazuh.rule.id` en 5 (UUID ; colonnes
+  portées à 64 caractères, migration `0046`). La criticité imposée par règle et la table MITRE portent sur cette
+  même clé. Le catalogue garde le niveau d'origine en texte (`niveau_texte`), l'espace de la règle (`espace`) et son
+  identifiant Content Manager (`cm_id` : celui du finding pour une règle standard ; pour une règle personnalisée
+  promue, celui que donne `.opensearch-sap-custom-rules-config`, lu quand le compte de lecture en a le droit).
+  Depuis la lecture des findings, les événements Wazuh 5 conservés servent à l'essai avant mise en service du
+  lot 9 ; le relevé du parc réussit sur un manager 5. La version du client suit désormais le choix de la Politique,
+  puis la version du manager, puis le format des dernières alertes.

@@ -118,3 +118,9 @@
 - **Conséquences** : une table des canaux, des champs de suivi d'acquittement et d'escalade sur le ticket, une tâche
   de fond pour les escalades et la surveillance du battement (comme la relance des notifications), une règle et un
   exemple de tâche planifiée dans `integrations/wazuh/`, des tests avec un faux service de webhook.
+- **Complément du 23/12/2026 (ADR-0047)** : en Wazuh 5 il n'y a plus d'agent `000` ni de règle XML ; la ligne de
+  journal du manager ne produit plus d'alerte. Pour un client dont Keryx lit les findings, le battement est noté à
+  chaque passage de cette lecture quand l'indexeur répond et qu'un événement de la source du client y a été écrit
+  depuis moins que la période réglée. Le délai, le message « CHAÎNE MUETTE » et le rétablissement sont inchangés.
+  Limite : des événements arrivent, mais rien ne prouve que les détecteurs de l'indexeur tournent. Le battement 4.x
+  ne change pas.

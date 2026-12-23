@@ -55,3 +55,8 @@
   n'était pas encodé et valait un espace : le manager répondait 400 (« Not a valid sort field »). Il est désormais
   encodé (`%2B`) et le faux manager des tests (`tests/fake_wazuh_api.py`) refuse, comme le vrai, un tri mal formé.
 - **Tests** : `tests/test_parc.py`, `e2e/scenarios/04-parc.mjs`, `e2e/scenarios/97-parc-ticket.mjs`.
+- **Complément du 23/12/2026 (ADR-0047)** : un manager Wazuh 5 n'a plus le champ `node_name` ni d'agent `000` ; le
+  demander vaut un refus (400, erreur 1724, constaté sur un manager 5.0.0). Keryx ne le demande qu'à un manager 4.x
+  et refait la demande sans lui si la version n'a pas pu être lue. Pour un client en Wazuh 5, le dernier événement
+  par agent se lit dans `wazuh-events-v5-*` (champ `wazuh.agent.id`). La fiche d'un agent porte l'importance de
+  l'équipement, réglée par le manager d'équipe (`PUT /api/v1/parc/{client}/agents/{agent_id}/importance`).
