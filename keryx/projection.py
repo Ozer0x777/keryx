@@ -159,7 +159,10 @@ def collecteur(db: DbSession, t: Ticket) -> str | None:
     except ValueError:
         raw = None
     m = raw.get("manager") if isinstance(raw, dict) else None
-    return str(m.get("name"))[:200] if isinstance(m, dict) and m.get("name") else None
+    if not isinstance(m, dict):
+        return None
+    from .ingest import _str      # même nettoyage qu'à l'ingestion : l'alerte brute n'est pas une donnée sûre
+    return _str(m.get("name"), 200) or None
 
 
 def _client(t: Tenant) -> dict:
