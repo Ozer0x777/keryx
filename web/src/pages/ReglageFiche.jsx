@@ -83,7 +83,8 @@ function Ecartees({ r, onChange }) {
   )
 }
 
-// Règle Wazuh 4.x générée pour ce réglage (lot 5) : aperçu, numéro, avertissements, ou raison de ne pas la générer.
+// Règle Wazuh générée pour ce réglage (lot 5) : aperçu, avertissements, ou raison de ne pas la générer. Wazuh 4.x : une
+// règle fille numérotée. Wazuh 5 : la règle Sigma de l'indexeur, telle qu'elle sera une fois le réglage en service.
 function RegleWazuh({ r }) {
   const [w, setW] = useState(null)
   const [erreur, setErreur] = useState('')
@@ -91,6 +92,20 @@ function RegleWazuh({ r }) {
   if (erreur) return <p className="error" role="alert">{erreur}</p>
   if (!w) return <p className="muted">{tr('Chargement…')}</p>
   if (!w.disponible || !w.generable) return <p className="muted">{texteMessage(w.raison_i18n)}</p>
+  if (w.format === 'wazuh5_sigma') {
+    return (
+      <>
+        <p className="muted small">
+          {tr('Règle {id} (« {titre} ») de l’indexeur, telle qu’elle sera une fois ce réglage en service.', { id: w.regle_id, titre: w.titre })}{' '}
+          {w.dans_fichier ? tr('Incluse dans le fichier {f}.', { f: w.fichier }) : tr('Entrera dans le fichier {f} une fois validée.', { f: w.fichier })}{' '}
+          <Link to={`/regles/fichier?client=${encodeURIComponent(r.client)}`}>{tr('Voir le fichier du client')}</Link>
+        </p>
+        {w.partage && <p className="muted small">{tr('Wazuh tenu pour partagé : {r}', { r: tr(w.partage) })}</p>}
+        {w.avertissements.length > 0 && <ul className="avertissements small">{w.avertissements.map((a) => <li key={a.texte}>{texteMessage(a)}</li>)}</ul>}
+        <pre className="code-bloc" tabIndex={0} translate="no" aria-label={tr('Règle Wazuh générée')}>{w.regle}</pre>
+      </>
+    )
+  }
   return (
     <>
       <p className="muted small">
