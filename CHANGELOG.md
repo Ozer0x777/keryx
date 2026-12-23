@@ -4,6 +4,41 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.19.0] : 2026-12-23
+
+**À lire avant la mise à jour** : migration 0044 (Row-Level Security), sans effet sur les données, réversible (`alembic downgrade 0043`), sans effet sous SQLite. Fin de l'architecture issue de l'audit de la 0.16.0 (ADR-0041, ADR-0045).
+- **Kit Docker : relancer `./install.sh`**, pas `docker compose up -d` seul. Le script ajoute `POSTGRES_APP_PASSWORD` à `.env` ; sans elle, `docker compose` refuse de démarrer et le dit. L'API, le worker et la sauvegarde se connectent désormais avec le rôle `keryx_app`, sans droit sur le schéma. Le nouveau service `migrations` crée ce rôle et applique les migrations avant le démarrage de Keryx, puis s'arrête : `docker compose ps -a` le montre terminé (code 0), c'est normal. Sauvegarder le `.env` modifié. Essayé sur une installation 0.18.1 existante et sur une installation neuve.
+- **Hors du kit** : rien n'est imposé. Sans `KERYX_DATABASE_URL_MIGRATIONS`, un seul rôle sert les migrations et l'application, comme avant ; la Row-Level Security s'applique quand même à ce rôle s'il n'est pas superutilisateur. Pour séparer les rôles : `docs/exploitation.md`, « Rôles PostgreSQL et Row-Level Security ».
+- Un accès direct à la base avec un rôle non superutilisateur (`psql`, `pg_dump` à la main, outil de supervision qui lit les tickets) ne voit plus aucune ligne des tables à client sans `SET keryx.portee = 'systeme'`. `keryx backup` s'en charge.
+- `keryx restore --pg-url` et `keryx copier-base` demandent le rôle propriétaire de la base cible. Portail 0.14.0 : la procédure de copie de `docs/deploiement-portail.md` a changé.
+
+### Sécurité
+
+- Row-Level Security de PostgreSQL (ADR-0045 ; ADR-0041, décision 4 ; PDIS IV.3.8.g, PRIS IV.3.d, OWASP ASVS 5.0.0 8.2.2, 8.3.1, 8.4.1) : la base applique elle-même le cloisonnement par client, sous les routes et sous le filtre de l'ORM. Activée et forcée sur les 27 tables à client et sur 6 tables filles (commentaires, événements d'un ticket, chaîne de possession, évaluations des analyses, événements et preuves d'un réglage). Chaque transaction annonce la portée de sa session par des réglages de transaction (`SET LOCAL`, jamais conservés par une connexion du pool) ; sans portée, aucune ligne. Le SQL brut est couvert. Contrôle par mutation : filtre des routes et filtre de l'ORM retirés ensemble, la matrice de cloisonnement passe encore.
+- Rôles PostgreSQL séparés (ADR-0045 ; OWASP ASVS 5.0.0 13.2.2) : un rôle propriétaire du schéma applique les migrations ; le rôle applicatif ne peut ni créer, modifier, vider ou supprimer une table, ni désactiver une politique, et n'a pas `BYPASSRLS`. Kit Docker : le mot de passe du rôle propriétaire n'est plus donné qu'au service `migrations`.
+
+### Ajouté
+
+- Réglage des règles pour un client en Wazuh 5 (ADR-0040, lot 9 ; `docs/regles-wazuh5.md`). Keryx lit la règle Sigma dans l'indexeur du client et génère la règle modifiée : exception (sélection d'exclusion), changement de niveau, désactivation. Aperçu sur la fiche du réglage, fichier `keryx_<CLE>_wazuh5.json` avec empreinte, téléchargement inscrit à l'audit ; même circuit de validation, même registre et même bulletin qu'en Wazuh 4.x. Sur un indexeur partagé, une exception est limitée au groupe d'agents du client.
+- Envoi des règles à Wazuh 5 par l'API Content Manager, avec les garde-fous de l'envoi 4.x (Wazuh dédié au client, compte d'écriture, accord écrit, décision d'un manager) : écriture en espace Draft, promotion en espace Test, relecture et essai avant toute mise en service, retour arrière. Essayé sur un indexeur Wazuh 5.0.0.
+- Réglage `KERYX_DATABASE_URL_MIGRATIONS` et commande `keryx roles-base` (`--etat` contrôle les rôles et la Row-Level Security sans rien modifier). Kit Docker : service `migrations`, réseau `migrations-postgres`, `POSTGRES_APP_PASSWORD`.
+- Tests : la description OpenAPI, l'ordre de résolution des routes, leurs dépendances, les intergiciels et les gestionnaires d'exceptions sont figés par une référence versionnée (`tests/data/openapi-reference.json`) ; une route ajoutée ou modifiée demande de la régénérer volontairement (`python scripts/reference_openapi.py --ecrire`).
+- ADR-0045 (rôles PostgreSQL et Row-Level Security). Étude d'architecture : intégration de Velociraptor pour l'investigation et la réponse sur les postes depuis un ticket (ADR-0046, statut « proposé », sans code).
+
+### Modifié
+
+- Code : `keryx/api.py` découpé en modules de routes par domaine (1 812 lignes avant, 442 après : `routes_auth`, `routes_ingestion`, `routes_tickets`, `routes_traitement`, `routes_pieces`, `routes_interface`, `debit`), sans changement de comportement : la description OpenAPI est identique à l'octet (ADR-0041, complément du 23/12/2026).
+- Un client en Wazuh 5 n'est plus refusé par le générateur de règles. Wazuh 5.0 ne permet ni de modifier ni de désactiver une règle fournie par Wazuh (espace Standard) : Keryx le dit sur la fiche du réglage et propose l'exception appliquée par Keryx.
+- La version du manager lue par le relevé du parc est gardée même quand la liste des agents échoue (manager Wazuh 5). Le compte d'écriture des règles est effacé aussi quand l'adresse de l'indexeur du client change.
+- `keryx backup` sous PostgreSQL lit à travers les politiques en portée système et n'exporte plus les droits ; après une restauration dans une base neuve, `keryx roles-base` les repose. Alembic repose les droits du rôle applicatif après chaque migration.
+- Suite de tests sous PostgreSQL : l'application se connecte avec un rôle applicatif ; ni lui ni le rôle propriétaire des tests ne sont superutilisateurs.
+
+### Limites connues
+
+- La portée est annoncée par l'application : la Row-Level Security arrête une erreur de programmation (filtre oublié, SQL brut, table fille lue sans son ticket), pas l'exécution de SQL arbitraire avec le rôle applicatif. Tables sans politique, bornées par les routes : clients, comptes, sessions, cloche, suivi d'un portail. Coût non mesuré sur une base volumineuse.
+- Kit Docker : le rôle propriétaire `keryx` reste superutilisateur de l'instance PostgreSQL (rôle d'initialisation de l'image) ; il n'est plus employé que par le service `migrations`.
+- Wazuh 5 : Keryx ne reçoit pas encore les alertes de Wazuh 5 (ingestion à faire) ; l'essai d'un réglage sur événements conservés se réduit donc à la relecture des règles. Les identifiants de règle Wazuh 5 (UUID, 36 caractères) n'entrent pas encore au catalogue (32 caractères). Le relevé du parc d'un manager Wazuh 5 échoue encore (`node_name`).
+
 ## [0.18.1] : 2026-12-23
 
 **À lire avant la mise à jour** : aucune migration. Kit Docker : relancer `./install.sh` (ou `docker compose build caddy`) pour reconstruire l'image de Caddy.

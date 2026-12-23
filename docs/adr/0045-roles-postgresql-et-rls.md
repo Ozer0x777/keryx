@@ -1,6 +1,6 @@
 # ADR-0045 : Rôles PostgreSQL séparés et Row-Level Security
 
-- **Statut** : proposé le 23/12/2026, pour la 0.19.0 ; met en œuvre les deux dernières étapes de la décision 4 de
+- **Statut** : accepté le 23/12/2026, publié dans la 0.19.0 ; met en œuvre les deux dernières étapes de la décision 4 de
   l'ADR-0041 (« portée de session et filtre de l'ORM, puis séparation des rôles PostgreSQL, puis Row-Level Security »).
 - **Contexte** : le filtre de l'ORM (ADR-0044) borne toute requête de l'ORM aux clients du compte. Il laisse deux
   angles morts, écrits dans ses limites : le SQL brut (`text()`, requête passée à la connexion) et les tables filles
