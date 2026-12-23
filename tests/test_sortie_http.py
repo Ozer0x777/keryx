@@ -422,8 +422,10 @@ INTERDITS = re.compile(
     r"httpx\.(Client|AsyncClient|get|post|put|delete|head|request|stream)\(|urlopen\(|build_opener\(|OpenerDirector\(|"
     r"HTTPS?Connection\(|http\.client\.HTTPResponse\(|\bimport requests\b|\bimport aiohttp\b|\bimport urllib3\b|"
     r"socket\.create_connection\(|\.wrap_socket\(")
-# Sorties qui ne sont pas du HTTP : protocole ClamAV (INSTREAM, PING) sur le réseau interne du kit.
-HORS_HTTP = {("attachments.py", "socket.create_connection("), ("routes_admin.py", "socket.create_connection(")}
+# Sorties qui ne sont pas du HTTP : protocole ClamAV (INSTREAM, PING) sur le réseau interne du kit ; export syslog du
+# journal d'audit en TCP (RFC 6587) et en TLS (RFC 5425, certificat et nom d'hôte vérifiés, ADR-0007).
+HORS_HTTP = {("attachments.py", "socket.create_connection("), ("routes_admin.py", "socket.create_connection("),
+             ("export_audit.py", "socket.create_connection("), ("export_audit.py", ".wrap_socket(")}
 
 
 def test_aucun_client_http_hors_de_la_sortie_commune():
