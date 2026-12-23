@@ -25,8 +25,8 @@ from . import wazuh_context as wz
 from .config import mode_taches
 from .ids import as_utc, rfc3339, utcnow
 from .mitre import valid_technique
-from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, MitreMapping, Notification, Session, Tenant, Ticket,
-                     User, WazuhAgent, WebAuthnCredential)
+from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, AuditEntry, MitreMapping, Notification, Session, Tenant,
+                     Ticket, User, WazuhAgent, WebAuthnCredential)
 
 SILENT_KEY_HOURS = 24
 
@@ -135,6 +135,29 @@ def _sla_ok(sla: dict) -> bool:
 def register(app, ctx) -> None:
     get_db, current_user, require_role, commit = ctx.get_db, ctx.current_user, ctx.require_role, ctx.commit
     settings, box = ctx.settings, ctx.box
+    admin_guard = ctx.admin_guard
+
+    @app.get("/api/v1/audit/verify")
+    def audit_verify(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        require_role(user, "admin")
+        ok, bad = audit.verify_chain(db)
+        count = db.scalar(select(AuditEntry.seq).order_by(AuditEntry.seq.desc()).limit(1)) or 0
+        audit.record(db, user.username, "audit.verify", None, None, None, {"ok": ok})
+        commit(db)
+        return {"chain_ok": ok, "first_broken_seq": bad, "entries": count}
+
+    @app.get("/api/v1/admin/revue-comptes", dependencies=[Depends(admin_guard)])
+    def account_review(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Revue des comptes et des droits [PDIS IV.3.4.b, PRIS IV.3.n]."""
+        require_role(user, "admin")
+        users = db.scalars(select(User).order_by(User.role, User.username)).all()
+        audit.record(db, user.username, "admin.account_review", None, None, None, {"count": len(users)})
+        commit(db)
+        return {"generated_at": rfc3339(utcnow()), "items": [
+            {"username": u.username, "display_name": u.display_name, "role": u.role, "active": u.active,
+             "clients": [t.key for t in u.tenants], "last_login_at": rfc3339(u.last_login_at),
+             "recovery_codes_left": len(u.recovery_codes or []),
+             "locked": bool(u.locked_until and as_utc(u.locked_until) > utcnow())} for u in users]}
 
     def tenants_by_keys(db: DbSession, keys: list[str]) -> list[Tenant]:
         out = []

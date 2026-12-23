@@ -19,22 +19,21 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
 from . import attachments as att
-from . import audit, inbox
-from . import reglages
+from . import audit, inbox, reglages
 from .ids import rfc3339, utcnow
 from .iodef import SEVERITE as IODEF_SEVERITE_MAP
 from .iodef import STATUT as IODEF_STATUT_MAP
 from .iodef import validate as iodef_validate
 from .mitre import valid_technique
 from .models import (
-    TLP, VERDICTS, Attachment, Comment, CustodyEvent, MitreTechnique, NIVEAUX_CLASSIFICATION, Tenant, Ticket, User, tlp_rang,
+    TLP, VERDICTS, Attachment, Comment, CustodyEvent, MitreTechnique, NIVEAUX_CLASSIFICATION, Tenant, Ticket, User,
+    tlp_rang,
 )
 from .sanitize import clean_html
 from .severity import DOMMAGES, IMPORTANCES, gravite, is_rex_required
 from .workflow import TransitionError, _visible_text, check_transition, est_reouverture
 
 log = logging.getLogger("keryx")
-
 
 MAX_VERSION_CHARS = 20_000
 # Adresse d'une pièce citée dans un contenu riche (image insérée depuis l'éditeur).
