@@ -4,6 +4,15 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.18.1] : 2026-12-23
+
+**À lire avant la mise à jour** : aucune migration. Kit Docker : relancer `./install.sh` (ou `docker compose build caddy`) pour reconstruire l'image de Caddy.
+
+### Corrigé
+
+- Kit Docker : Caddy ne démarrait pas (« exec /usr/bin/caddy: operation not permitted », redémarrage en boucle, `install.sh` en échec sur `/healthz`) avec un constructeur qui conserve les attributs étendus (Docker 29 et buildx). L'image de construction officielle de Caddy pose `XCADDY_SETCAP=1` : xcaddy ajoutait la capability `cap_net_bind_service` au binaire, que le conteneur durci (`cap_drop: ALL`, `no-new-privileges`, utilisateur non root) ne peut plus accorder au lancement. Elle est désactivée (`XCADDY_SETCAP=0`) ; Caddy écoute sur 80 et 443 sans capability (`ip_unprivileged_port_start=0`). Le durcissement du conteneur est inchangé (ADR-0023, ADR-0035).
+- La construction de l'image de Caddy échoue si une capability réapparaît sur le binaire, et la CI vérifie que Caddy se lance avec le durcissement du kit.
+
 ## [0.18.0] : 2026-12-23
 
 **À lire avant la mise à jour** : migrations 0042 (tâches de fond) et 0043 (points de contrôle du journal d'audit), additives, appliquées par l'image au démarrage. Architecture issue de l'audit de la 0.16.0 (ADR-0041, ADR-0043, ADR-0044).

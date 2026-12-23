@@ -141,6 +141,11 @@ jobs:
       - run: npm ci
         working-directory: e2e
       - run: docker build -q -t keryx-caddy:2.11.9-coraza deploy/docker/caddy-image
+      - name: Caddy se lance avec le durcissement du kit (aucune capability sur le binaire)
+        run: |
+          test -z "$(docker run --rm --entrypoint getcap keryx-caddy:2.11.9-coraza /usr/bin/caddy)"
+          docker run --rm --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true \
+            --entrypoint /usr/bin/caddy keryx-caddy:2.11.9-coraza version
       - run: node run.mjs
         working-directory: e2e
         env:
