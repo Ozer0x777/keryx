@@ -2,7 +2,9 @@
 
 - **Statut** : accepté (24/11/2026). Amendé le 22/12/2026 par l'ADR-0040 (lot 8) : pour un client dont le manager est
   déclaré dédié et qui a donné son accord écrit, Keryx écrit son propre fichier de règles avec un second compte d'API
-  distinct ; le compte de lecture du parc reste en lecture seule.
+  distinct ; le compte de lecture du parc reste en lecture seule. Le 23/12/2026 (ADR-0040, lot 9), la même exception
+  vaut pour un client en Wazuh 5 : le compte d'écriture est alors présenté à l'indexeur (API Content Manager), et la
+  version du manager lue avant un échec du relevé est gardée.
 - **Contexte** : un agent Wazuh arrêté ne produit plus d'alerte, et rien dans Keryx ne le montrait : un poste ou un
   serveur pouvait sortir de la surveillance sans que l'équipe le voie. Le mainteneur demande un tableau de bord des
   agents : état, version, depuis quand ils sont hors ligne.
