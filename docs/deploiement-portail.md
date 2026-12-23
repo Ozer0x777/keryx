@@ -152,10 +152,15 @@ portail. Une désactivation ferme aussitôt ses sessions.
   ```sh
   docker compose stop keryx
   docker compose up -d --wait postgres
-  docker compose run --rm --no-deps keryx sh -c \
-    'alembic upgrade head && python -m keryx.cli copier-base sqlite:////data/keryx.db'
+  docker compose run --rm migrations          # rôle applicatif et schéma de la base neuve
+  docker compose run --rm --no-deps \
+    -e KERYX_DATABASE_URL_MIGRATIONS="postgresql+psycopg://keryx:$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)@postgres:5432/keryx" \
+    keryx python -m keryx.cli copier-base sqlite:////data/keryx.db
   docker compose up -d keryx
   ```
+
+  La copie se fait avec le rôle propriétaire de la base (ADR-0045) : elle remet les numéros automatiques à niveau, ce
+  que le rôle applicatif ne peut pas faire. Son mot de passe n'est donné qu'à ce conteneur temporaire.
 
   La copie garde les comptes du client et leurs secrets, le journal et le suivi de la synchronisation : rien n'est à
   réactiver, la console reprend où elle en était. Elle refuse une base PostgreSQL déjà remplie. Une fois le portail

@@ -8,6 +8,12 @@ Toute table qui porte un `tenant_id` est bornée aux clients de la session par l
 filtrée d'office et s'inscrit dans `tests/test_portee_orm.py` ; les tables filles sans `tenant_id` (commentaires,
 événements) restent protégées par le chargement de leur ticket.
 
+Sous PostgreSQL, les mêmes tables et six tables filles (`comments`, `ticket_events`, `custody_events`,
+`evaluations_llm`, `reglage_events`, `reglage_preuves`) portent en plus une politique de Row-Level Security
+(`keryx/rls.py`, migration 0044, ADR-0045). Une table nouvelle se classe dans `keryx/rls.py` (à client, fille ou
+sans politique, avec la raison) et, si elle est à client ou fille, reçoit sa politique dans sa migration :
+`tests/test_rls.py` échoue sinon.
+
 | Table | Rôle | Exigences |
 |---|---|---|
 | `tenants` | Client / commanditaire, compteur des références (`ACME-12`, incrément atomique), grille de gravité, contacts de notification | PDIS IV.3.8.g, IV.2.1.bb, IV.2.1.e/r/s, IV.2.3.g |
