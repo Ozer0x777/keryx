@@ -14,6 +14,7 @@ import threading
 from datetime import timedelta
 
 from fastapi import Depends, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse
 from starlette.background import BackgroundTask
 from sqlalchemy import func, select
@@ -27,8 +28,16 @@ from .ids import as_utc, rfc3339, utcnow
 from .ingest import AlertRejected, ingest_alert
 from .models import Tenant, Ticket, User, WazuhAgent, WazuhAgentEvent
 from .notify import immediat, send_pending
+from .severity import IMPORTANCES
 
 log = logging.getLogger("keryx.parc")
+IMPORTANCES_MAX = 20000                  # fiches d'importance par client : autant que d'agents par relevé
+
+
+class ImportanceIn(BaseModel):
+    """Importance d'un équipement pour le client : standard, sensible ou vital ; null : la fiche ne dit plus rien."""
+    importance: str | None = Field(default=None, max_length=16)
+
 OPEN = ("nouveau", "en_evaluation", "en_reponse")
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
@@ -51,7 +60,7 @@ def api_config(settings, box, tenant: Tenant, db: DbSession) -> wa.ApiConfig:
                         allow_loopback=settings.wazuh_allow_loopback, excluded_groups=others)
 
 
-def indexer_config(settings, box, tenant: Tenant) -> wz.IndexerConfig | None:
+def indexer_config(settings, box, tenant: Tenant, version: str | None = None) -> wz.IndexerConfig | None:
     if not wz.context_configured(tenant):
         return None
     session = object_session(tenant)
@@ -59,13 +68,16 @@ def indexer_config(settings, box, tenant: Tenant) -> wz.IndexerConfig | None:
         log.warning("Parc d'agents : source Wazuh du client %s non distincte de celle d'un autre client, dernier "
                     "événement non lu", tenant.key)
         return None     # la carte « Silencieux » reste masquée plutôt que de mêler les événements de deux clients
-    return wz.IndexerConfig(endpoint=wz.parse_indexer_url(tenant.wazuh_indexer_url, settings.wazuh_allow_loopback),
-                            username=box.decrypt(tenant.wazuh_indexer_user, f"wazuh_indexer_user:{tenant.id}"),
-                            password=box.decrypt(tenant.wazuh_indexer_password, f"wazuh_indexer_password:{tenant.id}"),
-                            tls_verify=tenant.wazuh_tls_verify, ca_pem=tenant.wazuh_ca_pem,
-                            index_pattern=tenant.wazuh_index_pattern or wz.DEFAULT_INDEX_PATTERN,
-                            time_field=wz.validate_time_field(settings.wazuh_time_field),
-                            allow_loopback=settings.wazuh_allow_loopback, source=tenant.wazuh_indexer_source)
+    cfg = wz.IndexerConfig(endpoint=wz.parse_indexer_url(tenant.wazuh_indexer_url, settings.wazuh_allow_loopback),
+                           username=box.decrypt(tenant.wazuh_indexer_user, f"wazuh_indexer_user:{tenant.id}"),
+                           password=box.decrypt(tenant.wazuh_indexer_password, f"wazuh_indexer_password:{tenant.id}"),
+                           tls_verify=tenant.wazuh_tls_verify, ca_pem=tenant.wazuh_ca_pem,
+                           index_pattern=tenant.wazuh_index_pattern or wz.DEFAULT_INDEX_PATTERN,
+                           time_field=wz.validate_time_field(settings.wazuh_time_field),
+                           allow_loopback=settings.wazuh_allow_loopback, source=tenant.wazuh_indexer_source)
+    # Client en Wazuh 5 : le dernier événement se lit dans wazuh-events-v5-*, avec les champs de Wazuh 5 (ADR-0047).
+    # Une source que cette version ne sait pas borner lève ConfigError : le dernier événement n'est pas lu.
+    return wz.pour_version(cfg, version or wz.version_wazuh(tenant), wz.EVENTS_PATTERN, wz.groupes_des_autres(session, tenant))
 
 
 def refresh_tenant(db: DbSession, settings, box, tenant: Tenant) -> dict:
@@ -91,7 +103,10 @@ def refresh_tenant(db: DbSession, settings, box, tenant: Tenant) -> dict:
         return {"erreur": tenant.wazuh_agents_error}
     events = None
     try:
-        icfg = indexer_config(settings, box, tenant)
+        # La version vient d'être lue sur le manager : elle décide des index et des champs du dernier événement.
+        lue = (wa.version_tuple(snap.manager_version) or (0,))[0]
+        icfg = indexer_config(settings, box, tenant,
+                              None if tenant.wazuh_version_forcee or not lue else "5" if lue >= 5 else "4")
         if icfg is not None:
             events = wa.last_events(icfg, [a["agent_id"] for a in snap.agents])
     except (wz.IndexerError, wz.ConfigError) as exc:
@@ -151,7 +166,8 @@ def register(app, ctx) -> None:
         ctx.require_role(user, "analyst", "manager")
 
     def importance_by_agent(db: DbSession, tenant: Tenant) -> dict[str, str]:
-        """Importance connue de chaque agent : celle du ticket le plus récent (label « importance » de l'alerte)."""
+        """Importance constatée de chaque agent : celle de son ticket le plus récent. Celle réglée sur la fiche de
+        l'agent (ADR-0047) prime, voir agent_view."""
         out = {}
         for agent_id, imp in db.execute(select(Ticket.agent_id, Ticket.importance).where(Ticket.tenant_id == tenant.id)
                                         .order_by(Ticket.created_at)).all():
@@ -168,8 +184,14 @@ def register(app, ctx) -> None:
                "os": " ".join(x for x in (a.os_name, a.os_version) if x) or None,
                "version": a.version, "status": a.status, "status_since": rfc3339(a.status_since),
                "last_keepalive": rfc3339(a.last_keepalive), "registered_at": rfc3339(a.registered_at),
-               "last_event_at": rfc3339(a.last_event_at), "groups": a.groups or [], "importance": imp.get(a.agent_id),
+               "last_event_at": rfc3339(a.last_event_at), "groups": a.groups or [],
                **wa.flags(a, tenant.wazuh_manager_version, now, events_known)}
+        # Importance de l'équipement [PDIS IV.2.1.w ; ADR-0003, ADR-0047] : la fiche réglée dans Keryx, sinon celle
+        # du dernier ticket de l'agent (label Wazuh 4.x ou valeur par défaut). La fiche est tenue par nom d'agent :
+        # elle survit à un changement de manager, où les numéros d'agent sont redistribués.
+        fiche = (tenant.importance_equipements or {}).get(a.name or "")
+        out["importance"] = fiche if fiche in IMPORTANCES else imp.get(a.agent_id)
+        out["importance_source"] = "fiche" if fiche in IMPORTANCES else ("ticket" if imp.get(a.agent_id) else None)
         if team:
             out.update({"node": a.node, "open_tickets": tickets.get(a.agent_id, 0)})
         return out
@@ -263,6 +285,35 @@ def register(app, ctx) -> None:
         audit.record(db, user.username, "parc.agent_view", "tenant", tenant.key, tenant.id, {"agent": a.agent_id})
         commit(db)
         return out
+
+    @app.put("/api/v1/parc/{client}/agents/{agent_id}/importance")
+    def agent_importance(client: str, agent_id: str, body: ImportanceIn, user: User = Depends(current_user),
+                         db: DbSession = Depends(get_db)):
+        """Règle l'importance d'un équipement pour le client (standard, sensible, vital), tenue dans Keryx sur la
+        fiche de l'agent [PDIS IV.2.1.w ; ADR-0047]. Elle sert au calcul de la gravité des prochains tickets de cet
+        équipement ; les tickets existants ne changent pas. Réservé au manager d'équipe, tracé."""
+        ctx.require_role(user, "manager")
+        tenant = tenant_for(user, client)
+        a = db.scalars(select(WazuhAgent).where(WazuhAgent.tenant_id == tenant.id, WazuhAgent.agent_id == agent_id[:16])).first()
+        if a is None or not a.name:
+            raise HTTPException(404, "Agent inconnu.")
+        if body.importance is not None and body.importance not in IMPORTANCES:
+            raise HTTPException(422, f"Importance attendue parmi : {', '.join(IMPORTANCES)}.")
+        tenant = db.get(Tenant, tenant.id)
+        fiches = dict(tenant.importance_equipements or {})
+        avant = fiches.get(a.name)
+        if body.importance is None:
+            fiches.pop(a.name, None)
+        else:
+            if a.name not in fiches and len(fiches) >= IMPORTANCES_MAX:
+                raise HTTPException(422, "Trop de fiches d'importance pour ce client.")
+            fiches[a.name] = body.importance
+        tenant.importance_equipements = fiches or None
+        audit.record(db, user.username, "parc.importance", "tenant", tenant.key, tenant.id,
+                     {"agent": a.agent_id, "nom": a.name, "avant": avant, "importance": body.importance})
+        commit(db)
+        return {"id": a.agent_id, "name": a.name, "importance": body.importance,
+                "importance_source": "fiche" if body.importance else None}
 
     @app.post("/api/v1/parc/{client}/refresh")
     def refresh(client: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
