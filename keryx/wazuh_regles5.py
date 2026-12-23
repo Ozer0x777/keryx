@@ -137,12 +137,13 @@ def _documents(s: Session, ids: list[str]) -> dict[str, dict]:
     corps = {"size": len(ESPACES) * len(ids), "query": {"terms": {"document.id": ids}},
              "_source": ["document", "space.name", "hash.sha256"]}
     for src in _chercher(s, INDEX_REGLES, corps, "les règles"):
-        d, espace = src.get("document"), (src.get("space") or {}).get("name")
-        if not isinstance(d, dict) or d.get("id") not in ids or espace not in ESPACES:
+        espace = src["space"].get("name") if isinstance(src.get("space"), dict) else None
+        d, empreinte = src.get("document"), src.get("hash")
+        if not isinstance(d, dict) or not isinstance(espace, str) or d.get("id") not in ids or espace not in ESPACES:
             continue                                   # l'indexeur n'est pas cru sur parole
         r = out.setdefault(d["id"], {"id": d["id"], "espaces": {}, "empreintes": {}})
         r["espaces"][espace] = d
-        r["empreintes"][espace] = (src.get("hash") or {}).get("sha256")
+        r["empreintes"][espace] = empreinte.get("sha256") if isinstance(empreinte, dict) else None
     return out
 
 
@@ -287,8 +288,8 @@ def integrations(s: Session, ids: list[str], espace: str = "test") -> dict[str, 
     for src in _chercher(s, INDEX_INTEGRATIONS, corps, "les intégrations", absent_ok=True):
         d = src.get("document") if isinstance(src.get("document"), dict) else {}
         if UUID.match(str(d.get("id") or "")):
-            for r in d.get("rules") or []:
-                if r in ids:
+            for r in d["rules"] if isinstance(d.get("rules"), list) else []:
+                if isinstance(r, str) and r in ids:
                     out.setdefault(r, d["id"])
     return out
 

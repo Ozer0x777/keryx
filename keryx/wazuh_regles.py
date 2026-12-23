@@ -73,7 +73,7 @@ class Session:
                 if status != 200:
                     raise wa.ApiError(f"L'API du manager Wazuh a répondu par une erreur à l'authentification ({status}).",
                                       f"statut_{status}")
-                token = (wa._json(data, "authentification").get("data") or {}).get("token")
+                token = _objet(wa._json(data, "authentification").get("data")).get("token")
                 if not isinstance(token, str) or not token or len(token) > 8192 or any(c in token for c in "\r\n "):
                     raise wa.ApiError("L'API du manager Wazuh n'a pas renvoyé de jeton utilisable.", "jeton")
                 self.bearer = {"Authorization": f"Bearer {token}"}
@@ -99,10 +99,22 @@ def _droits(status: int, quoi: str) -> None:
         raise wa.ApiError(f"Le compte d'écriture des règles n'a pas le droit de {quoi}.", "droits")
 
 
+def _objet(v) -> dict:
+    """La réponse du manager n'est pas crue sur parole : ce qui devrait être un objet et n'en est pas un est vide."""
+    return v if isinstance(v, dict) else {}
+
+
+def _liste(v) -> list:
+    return v if isinstance(v, list) else []
+
+
+def _codes_d_echec(doc: dict) -> list:
+    return [_objet(_objet(f).get("error")).get("code") for f in _liste(_objet(doc.get("data")).get("failed_items"))]
+
+
 def _echec(doc: dict) -> str | None:
     """Premier refus d'une réponse « affected_items / failed_items » de Wazuh, nettoyé et borné."""
-    data = doc.get("data") if isinstance(doc.get("data"), dict) else {}
-    for f in data.get("failed_items") or []:
+    for f in _liste(_objet(doc.get("data")).get("failed_items")):
         err = f.get("error") if isinstance(f, dict) and isinstance(f.get("error"), dict) else {}
         return f"{wz.clean_text(err.get('message'), 300)} ({err.get('code')})"
     if doc.get("error") not in (0, None):
@@ -118,7 +130,7 @@ def nom_valide(nom: str) -> str:
 
 def version(s: Session) -> str | None:
     status, data = s.call("GET", "/")
-    return wa.version_of((wa._json(data, "version").get("data") or {}).get("api_version")) if status == 200 else None
+    return wa.version_of(_objet(wa._json(data, "version").get("data")).get("api_version")) if status == 200 else None
 
 
 def lire(s: Session, nom: str) -> str | None:
@@ -132,8 +144,7 @@ def lire(s: Session, nom: str) -> str | None:
     except ValueError:
         doc = None
     if isinstance(doc, dict) and "data" in doc:            # réponse d'erreur en JSON : 1415, fichier absent
-        codes = [((f or {}).get("error") or {}).get("code") for f in (doc["data"] or {}).get("failed_items") or []]
-        if 1415 in codes:
+        if 1415 in _codes_d_echec(doc):
             return None
         raise wa.ApiError(f"Lecture du fichier refusée par Wazuh : {_echec(doc)}.", "lecture")
     try:
@@ -156,7 +167,7 @@ def supprimer(s: Session, nom: str) -> None:
     status, data = s.call("DELETE", f"/rules/files/{nom_valide(nom)}")
     _droits(status, "retirer son fichier de règles (rules:delete)")
     doc = wa._json(data, "suppression") if data else {}
-    codes = [((f or {}).get("error") or {}).get("code") for f in ((doc.get("data") or {}).get("failed_items") or [])]
+    codes = _codes_d_echec(doc)
     if status != 200 or (_echec(doc) and 1906 not in codes):        # 1906 : déjà absent
         raise wa.ApiError(f"Retrait du fichier refusé par Wazuh : {_echec(doc) or status}.", "suppression")
 
@@ -177,14 +188,14 @@ def rejouer(s: Session, event: str, log_format: str, location: str) -> dict:
     doc = wa._json(data, "logtest")
     if status != 200 or doc.get("error") not in (0, None):
         raise wa.ApiError(f"Rejeu refusé par Wazuh : {_echec(doc) or status}.", "logtest")
-    d = doc.get("data") or {}
+    d = _objet(doc.get("data"))
     token = d.get("token")
     if isinstance(token, str) and re.fullmatch(r"[0-9a-f]{1,32}", token):
         try:
             s.call("DELETE", f"/logtest/sessions/{token}")
         except wa.ApiError:
             pass                        # une session non fermée expire d'elle-même
-    rule = (d.get("output") or {}).get("rule") or {}
+    rule = _objet(_objet(d.get("output")).get("rule"))
     try:
         niveau = int(rule.get("level")) if rule.get("level") is not None else None
     except (TypeError, ValueError):
@@ -203,8 +214,11 @@ def recharger(s: Session) -> str:
     refus = _echec(doc)
     if status != 200 or refus:
         raise wa.ApiError(f"Rechargement refusé par Wazuh : {refus or status}.", "rechargement")
-    items = (doc.get("data") or {}).get("affected_items") or []
-    return wz.clean_text("; ".join(str((i or {}).get("msg", "")) for i in items if isinstance(i, dict)), 2000) or ""
+    data = doc.get("data")
+    items = data.get("affected_items") if isinstance(data, dict) else None
+    if (data is not None and not isinstance(data, dict)) or (items is not None and not isinstance(items, list)):
+        raise wa.ApiError("La réponse de l'API du manager Wazuh (rechargement) n'a pas la forme attendue.", "reponse_invalide")
+    return wz.clean_text("; ".join(str(i.get("msg", "")) for i in items or [] if isinstance(i, dict)), 2000) or ""
 
 
 AVERTISSEMENT = re.compile(r"\((\d{4})\):")
