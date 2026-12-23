@@ -106,6 +106,10 @@ x-env-application: &env-application
   KERYX_SYSLOG_DETAILS:
   KERYX_SYSLOG_POLL_S:
   KERYX_SYSLOG_MAX_OCTETS:
+  # Contrôle automatique du journal d'audit (ADR-0007) : vérification puis point de contrôle, 24 h par défaut.
+  KERYX_AUDIT_CONTROLE_S:
+  KERYX_AUDIT_CONTROLE_DIR:
+  KERYX_AUDIT_VERIF_COMPLETE_S:
   KERYX_OIDC_PROVIDERS:
   KERYX_OIDC_ENFORCE:
   KERYX_OIDC_REQUIRED_ACR:
@@ -224,6 +228,9 @@ services:
     volumes:
       - keryx_data:/data                  # pièces déposées (stockage « disk »)
       - ./confiance:/etc/keryx/confiance:ro
+      # Fichier des points de contrôle du journal d'audit (KERYX_AUDIT_CONTROLE_DIR=/var/lib/keryx-controle) : à
+      # activer avec un répertoire d'un autre disque ou partage, créé d'avance et accessible en écriture à 10001.
+      #- /chemin/hors/de/la/base:/var/lib/keryx-controle
     tmpfs:
       # Corps des requêtes en cours de réception (pièce de 20 Mio, référentiel ATT&CK de 80 Mio) : en mémoire, bornés.
       - /tmp:size=256m,mode=0700,uid=10001,gid=10001,noexec,nosuid,nodev

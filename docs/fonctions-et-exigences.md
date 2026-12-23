@@ -17,7 +17,7 @@ Chaque fonction de Keryx et les exigences auxquelles elle se rattache. La matric
 | HTML assaini (nh3, liste blanche) ; CSP sans source externe | ASVS chap. 1, 3 |
 | Pièces jointes 20 Mo, images ré-encodées, registre de collecte, ClamAV + quarantaine, chaîne de possession, preuves externes | PRIS VI.5.3.c, VI.2.4 ; ISO/IEC 27037 ; RFC 3227 ; ADR-0008 |
 | Notifications SMTP (référence + lien seulement) avec registre ; boîte d'envoi : envoi hors transaction, prise atomique, reprise après un arrêt | PDIS IV.2.3.a, b, g, h, j ; ADR-0009, ADR-0041 |
-| Journal d'audit scellé HMAC, point de contrôle externe, export syslog | PDIS IV.3.9.c, ISO 27002 8.15, RFC 5424 ; ADR-0007 |
+| Journal d'audit scellé HMAC, point de contrôle externe, export syslog ; vérification et points de contrôle automatiques, rupture signalée dans « État du système » | PDIS IV.3.9.c, ISO 27002 8.15, RFC 5424, RFC 3161 ; ADR-0007 |
 | Revue des comptes et des droits | PDIS IV.3.4.b |
 | Export IODEF JSON (sous-ensemble) | RFC 7970, RFC 8727 |
 | Classification ETSI GS ISI 002 (8 axes, dictionnaire de l'Annexe B) et export IODEF 2.0 recommandé par l'ETSI | PDIS IV.2.1.y ; ADR-0020 |
