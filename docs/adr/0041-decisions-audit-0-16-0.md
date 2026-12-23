@@ -53,3 +53,33 @@
 - **Tests** : décision 2, `tests/test_objets_communs.py` (l'import du référentiel ATT&CK suit la règle de la table
   de correspondance ; « tous les clients » se lit au moment de l'action) ; matrice du cloisonnement,
   `tests/test_cloisonnement_matrice.py` et `tests/cloisonnement_declarations.py`.
+- **Complément du 23/12/2026 : découpage de `keryx/api.py`** (0.19.0). Le fichier portait la construction de
+  l'application et 32 routes (1 812 lignes). Il garde `create_app`, les gestionnaires d'erreurs, les intergiciels,
+  les dépendances communes (session, rôle, accès à un ticket ou à une pièce, registre des actions) et l'inscription
+  des modules, soit 442 lignes. Les routes rejoignent des modules par domaine, au format des modules existants
+  (`register(app, ctx)`, dépendances reçues par le contexte, aucun import de `keryx.api`) :
+  `keryx/routes_auth.py` (authentification locale), `keryx/routes_ingestion.py` (ingestion Wazuh),
+  `keryx/routes_tickets.py` (file et fiche), `keryx/routes_traitement.py` (écritures sur un ticket),
+  `keryx/routes_pieces.py` (pièces et preuves), `keryx/routes_interface.py` (interface web) ; la vérification de la
+  chaîne d'audit et la revue des comptes rejoignent `keryx/routes_admin.py` ; la limitation de débit devient
+  `keryx/debit.py`. Le contexte est construit avant les routes et chaque module s'inscrit à la place qu'occupaient
+  ses routes : l'ordre de résolution ne change pas.
+  - **Garde-fou.** Avant tout déplacement, `scripts/reference_openapi.py` a produit
+    `tests/data/openapi-reference.json` sur le code d'origine : description OpenAPI complète, liste ordonnée des
+    routes, dépendances de chaque route (un contrôle de rôle placé en dépendance n'apparaît pas dans OpenAPI),
+    intergiciels, gestionnaires d'exceptions, cycle de vie, dans les trois modes. `tests/test_openapi_reference.py`
+    compare l'application à ce fichier, à l'octet près. La référence est restée identique à chaque étape du
+    découpage. Le numéro de version n'y est pas figé.
+  - **Règle qui en découle.** Une route ajoutée, retirée ou modifiée fait échouer ce test : la référence se régénère
+    volontairement (`python scripts/reference_openapi.py --ecrire`), sa différence se relit et se valide avec le
+    changement, et la route se déclare dans `tests/cloisonnement_declarations.py`. Une mise à jour de FastAPI ou de
+    Pydantic peut aussi changer la description : même geste.
+  - **Limites acceptées.** Les dépendances communes restent des fonctions définies dans `create_app` et passées par
+    le contexte, comme pour les modules existants : les sortir demanderait de changer la façon dont toutes les routes
+    reçoivent leurs dépendances, ce que ce découpage sans changement de comportement ne fait pas. Deux schémas
+    s'appellent `MitreIn` ; celui des techniques d'un ticket garde le nom publié `keryx__api__MitreIn` en déclarant
+    son module d'origine, pour que la description ne change pas. Le renommer serait un changement de l'API, à décider
+    à part. `keryx.api` réexporte `att` pour les tests qui remplacent l'analyse antivirus.
+  - **Tests.** `tests/test_openapi_reference.py` ; la matrice de cloisonnement passe sans modification ; deux tests
+    remplacent désormais `ingest_alert` et `send_pending` dans `keryx.routes_ingestion`, qui les appelle
+    (`tests/test_review_regressions.py`, `tests/test_boite_envoi.py`).

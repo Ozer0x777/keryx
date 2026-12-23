@@ -32,6 +32,13 @@ documentation.
 6. **Rédaction.** Documentation et messages de commit en français. Pas de tiret cadratin dans les fichiers Markdown
    (le contrôle `scripts/verif_depot.py` le refuse). Toute chaîne d'interface passe par `t()` / `tr()` et a sa
    traduction anglaise dans `web/src/i18n.en.js`.
+7. **Une route s'ajoute dans le module de son domaine.** Les routes sont dans `keryx/routes_*.py`, une fonction
+   `register(app, ctx)` par module ; `keryx/api.py` ne garde que la construction de l'application et les dépendances
+   communes (carte des modules : `docs/architecture.md`, ADR-0041). L'ordre d'inscription est l'ordre de résolution
+   des routes : un chemin fixe se déclare avant le chemin à paramètre qui le recouvre. Toute route ajoutée, retirée
+   ou modifiée change la description de l'API, figée par `tests/data/openapi-reference.json` : régénérer la
+   référence volontairement (`python scripts/reference_openapi.py --ecrire`), relire sa différence (`git diff`) et
+   la joindre au changement ; déclarer la route dans `tests/cloisonnement_declarations.py` (règle 3).
 
 ## Règles de code
 
@@ -54,6 +61,7 @@ cd e2e && node run.mjs                      # parcours dans un navigateur (CHROM
 ruff check .                                # analyse statique Python (règles : ruff.toml)
 cd web && npm run lint                      # analyse statique de l'interface (ESLint)
 python3 scripts/verif_depot.py              # aucun secret, aucun tiret cadratin en Markdown
+python scripts/reference_openapi.py         # description de l'API conforme à la référence (--ecrire : la régénérer)
 ```
 
 Les tests échouent sur tout avertissement de dépréciation (`pytest.ini`), et l'analyse statique sur tout
