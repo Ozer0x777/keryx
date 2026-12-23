@@ -23,6 +23,10 @@ filtrage, chiffrement IP entre zones, annuaires, exploitation et organisation re
                 │ SMTP (relais de la zone de notification) : seule la console envoie les notifications
 ```
 
+La console a deux conteneurs applicatifs depuis la 0.18.0 (ADR-0043) : `keryx`, l'API à laquelle l'équipe se connecte,
+et `worker`, qui exécute les tâches de fond. Les flèches du schéma qui partent de la console (synchronisation, SMTP)
+partent du worker seul : l'API n'ouvre aucune connexion vers les portails, le relais de messagerie ni le modèle.
+
 - La **console** est le kit Docker habituel en mode `console`. L'équipe s'y connecte, les alertes Wazuh y arrivent et
   les notifications en partent. Le rôle Client ne s'y connecte pas.
 - Chaque **portail** est le même kit, sur sa propre machine virtuelle, en mode `portail`. Il ne contient que ce que le
@@ -60,8 +64,14 @@ KERYX_DEPLOIEMENT=console ./install.sh
 ```
 
 `install.sh` écrit dans `.env` la ligne `COMPOSE_FILE=docker-compose.yml:docker-compose.console.yml`, que toutes les
-commandes `docker compose` de ce dossier suivent ensuite. Il donne les fichiers de `synchro/` au compte du conteneur
-de Keryx, le seul à pouvoir les lire. Le reste de l'installation est celui du kit tout-en-un, avec le premier compte Admin.
+commandes `docker compose` de ce dossier suivent ensuite, et ajoute le profil `worker` à `COMPOSE_PROFILES`. Il donne
+les fichiers de `synchro/` au compte du conteneur de Keryx, le seul à pouvoir les lire ; ils ne sont montés que dans
+le service `worker`.
+
+**Console installée avant la 0.18.0.** Les tâches de fond ne tournent plus dans l'API d'une console. Avant de mettre à
+jour, ajouter `worker` à `COMPOSE_PROFILES` dans `.env` (par exemple `COMPOSE_PROFILES=antivirus,worker`), puis
+lancer `./install.sh` : il refuse de continuer tant que le profil manque. Sans worker, aucune notification ne part
+et aucun portail n'est synchronisé ; Administration > État du système le montre (tâches en retard). Le reste de l'installation est celui du kit tout-en-un, avec le premier compte Admin.
 
 ## 4. Installer le portail d'un client
 
@@ -114,7 +124,9 @@ portail. Une désactivation ferme aussitôt ses sessions.
   fois. La console garde l'identifiant de chaque saisie rejouée (table `saisies_rejouees`, clé unique par client) et
   rend l'accusé d'origine, appliquée ou refusée avec le même motif : ni commentaire, ni pièce, ni action en double
   (PDIS IV.2.3.l ; ADR-0041).
-  Cycle à la demande : bouton « Synchroniser maintenant », ou `keryx synchroniser --complet` dans la console.
+  Cycle à la demande : bouton « Synchroniser maintenant » (fait par le worker, l'interface attend son résultat), ou
+  `docker compose exec worker python -m keryx.cli synchroniser --complet`. La tâche, le bouton et la commande prennent
+  le même bail : un seul cycle à la fois (ADR-0043).
 - **Journal d'audit.** Le journal de chaque portail est copié dans la console et vérifié. Une rupture du scellement
   arrête la copie et s'affiche dans Administration > Portails jusqu'à ce que l'Admin la reprenne après examen.
 - **Indicateurs** (PDIS IV.5.1.e, g). Le pilotage montre la disponibilité de chaque portail : la part des cycles
@@ -157,9 +169,9 @@ portail. Une désactivation ferme aussitôt ses sessions.
 
 | N° | Source | Destination | Port | Rôle | Chiffrement, authentification |
 |---|---|---|---|---|---|
-| P1 | Console (zone d'analyse) | Portail du client (zone d'échange) | 8443/TCP | Synchronisation : projection, saisies, journal | TLS 1.3 mutuel, autorité dédiée ; IPsec agréé entre zones à la charge de l'infrastructure (IV.3.8.e) |
+| P1 | Console, conteneur `worker` (zone d'analyse) | Portail du client (zone d'échange) | 8443/TCP | Synchronisation : projection, saisies, journal | TLS 1.3 mutuel, autorité dédiée ; IPsec agréé entre zones à la charge de l'infrastructure (IV.3.8.e) |
 | P2 | Postes du client (enclave de consultation, IV.3.13.h) | Portail du client | 443/TCP | Portail du client | TLS (certificat du portail), pare-feu applicatif, mot de passe et second facteur |
-| P3 | Console | Relais de messagerie (zone de notification) | 587/TCP | Notifications au client (numéro du ticket seulement) | STARTTLS ; seule la console envoie (IV.3.12) |
+| P3 | Console, conteneur `worker` | Relais de messagerie (zone de notification) | 587/TCP | Notifications au client (numéro du ticket seulement) | STARTTLS ; seule la console envoie (IV.3.12) |
 | P4 | Portail | Serveurs de signatures ClamAV, ou miroir interne | 443/TCP | Mise à jour des signatures antivirus | HTTPS ; à faire passer par la zone de mise à jour (IV.3.11) |
 
 Aucun flux ne part du portail vers la zone d'analyse. Aucun flux n'entre dans la console depuis un portail. Les flux

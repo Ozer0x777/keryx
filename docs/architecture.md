@@ -32,7 +32,7 @@ Vue d'ensemble. Les choix et leurs raisons sont dans les ADR (`docs/adr/`), le s
 | Preuves | Pièces jointes, empreintes SHA-256, chaîne de possession, quarantaine, horodatage | `keryx/attachments.py`, `keryx/s3store.py`, `keryx/timestamping.py` |
 | Référentiels | Cycle de vie ISO/IEC 27035, MITRE ATT&CK, ETSI ISI, IODEF | `keryx/workflow.py`, `keryx/mitre*.py`, `keryx/isi.py`, `keryx/iodef.py` |
 | Connecteurs Wazuh | Contexte d'un ticket dans l'indexeur, parc d'agents dans l'API du manager, en lecture seule | `keryx/wazuh_context.py`, `keryx/wazuh_agents.py` |
-| Tâches de fond | Fils dans le processus : relance et reprise des notifications, astreinte et escalade, seuil des réglages, relevé du parc d'agents, analyse par le modèle local, synchronisation des portails (console) | `keryx/api.py` (`notify-retry`, `astreinte`, `seuil-reglages`, `parc-wazuh`, `analyse-llm`), `keryx/synchro.py` (`synchro-portails`) |
+| Tâches de fond | Registre des tâches périodiques (ADR-0043) : envoi, relance et reprise des notifications, astreinte et escalade, seuil des réglages, relevé du parc d'agents, analyse par le modèle local, synchronisation des portails (console), export du journal d'audit. Un bail par tâche en base, arrêt propre, état dans « État du système ». Exécutées par l'API (`KERYX_TACHES=api`) ou par `keryx worker` (`KERYX_TACHES=worker`, défaut en console) | `keryx/taches.py`, `keryx/cli.py` (`worker`), `keryx/models.py` (`TacheFond`, `TacheDemande`) |
 | Boîte d'envoi | Notifications inscrites au registre par la transaction métier, envoyées ensuite : prise atomique, envoi hors transaction, reprise après un arrêt | `keryx/boite_envoi.py`, `keryx/notify.py`, `keryx/astreinte.py` |
 | Administration | Ligne de commande tracée au journal d'audit : comptes, clients, clés, sauvegarde | `keryx/cli.py`, `keryx/backup.py` |
 
@@ -93,6 +93,46 @@ identique (référence et lien), jamais une notification perdue. « État du sys
 envoyées ni reprises depuis plus de 10 minutes : un nombre non nul signale une tâche de relance ou une
 synchronisation des portails arrêtée.
 
+## Tâches de fond et worker
+
+Décision : ADR-0043. Code : `keryx/taches.py`.
+
+| Tâche | Rôle | Intervalle (réglage) | Active quand |
+|---|---|---|---|
+| `notifications-envoi` | Envoie ce que la boîte d'envoi tient `en_attente` | 2 s (`KERYX_NOTIFY_ENVOI_S`) | mode worker seulement (sinon l'API envoie après la requête) |
+| `notifications-relance` | Relance des courriels en échec, reprise après un arrêt | 300 s (`KERYX_NOTIFY_RETRY_S`) | toujours |
+| `astreinte` | Escalade, battement de cœur manquant, relance des canaux | 60 s (`KERYX_ASTREINTE_TICK_S`) | hors portail |
+| `reglages-seuils` | Seuils de faux positifs des règles | 3 600 s (`KERYX_REGLAGES_SEUIL_S`) | hors portail |
+| `parc-wazuh` | Relevé des agents de chaque manager | 300 s (`KERYX_WAZUH_AGENTS_POLL_S`) | hors portail |
+| `analyse-llm` | File d'analyses du modèle local, une à la fois | 5 s (`KERYX_LLM_POLL_S`) | `KERYX_LLM_ACTIF`, hors portail |
+| `synchro-portails` | Cycle de chaque portail actif, nettoyage de la file d'envoi | 15 s au plus (`KERYX_SYNC_INTERVAL_S`), aussitôt après un changement | console |
+| `export-audit` | Export syslog du journal d'audit | 2 s (`KERYX_SYSLOG_POLL_S`), aussitôt après une écriture de ce processus | `KERYX_SYSLOG_HOST` |
+| `demandes-api` | Actions que l'API confie au worker : synchronisation immédiate, messages d'essai | 1 s | mode worker seulement |
+
+Qui les exécute (`KERYX_TACHES`) :
+
+- `api` (défaut en tout-en-un et sur un portail) : le serveur de l'API les démarre avec son cycle de vie et les arrête
+  avec lui.
+- `worker` (défaut en console) : l'API n'en démarre aucune ; la commande `keryx worker` les porte, dans un processus
+  sans port d'écoute. L'API n'ouvre alors plus de connexion vers le relais de messagerie, les portails ni le modèle
+  (PDIS IV.3.8.d) : elle inscrit les notifications et les demandes en base, le worker les traite.
+- `aucune` : personne. Les commandes en ligne ne démarrent jamais de tâche, quel que soit le réglage.
+
+Exécution unique. Avant chaque passage, l'exécuteur prend le bail de la tâche (table `taches_fond`) par une mise à
+jour conditionnelle : une seule transaction l'obtient, sous SQLite comme sous PostgreSQL. Le bail a une échéance
+(`KERYX_TACHES_BAIL_S`, 120 s), repoussée tant que le passage dure, et il est rendu à la fin. Bail tenu ailleurs : le
+passage est sauté. Processus tué : le bail expire, un autre processus le reprend. Le bouton « Synchroniser
+maintenant » et la commande `keryx synchroniser` prennent le bail de la tâche de synchronisation : un seul cycle à
+la fois.
+
+Arrêt propre. À l'arrêt du serveur ou sur SIGTERM, plus aucun passage ne commence ; les passages en cours se
+terminent et rendent leur bail, dans la limite de `KERYX_TACHES_ARRET_S` (25 s). Un passage encore en cours à
+l'échéance garde son bail jusqu'à son expiration.
+
+État. « État du système » affiche pour chaque tâche active le dernier passage, sa durée, le processus, la dernière
+erreur (le nom de l'exception seulement), et signale une tâche en retard (aucun passage depuis trois intervalles)
+ou en échec.
+
 ## Frontières de confiance
 
 | Frontière | Ce qui la traverse | Contrôle |
@@ -111,6 +151,9 @@ Kit Docker (`deploy/docker/`, ADR-0023) : Caddy, Keryx et PostgreSQL au minimum 
 Keycloak (avec sa base), Garage (stockage objet) et sauvegarde planifiée. Conteneurs sans capability, en lecture
 seule, sans root. Image publiée et signée à chaque version (`docs/publication.md`).
 
-Limite : un seul processus Keryx. Les limites de débit sont partagées en base sous PostgreSQL (en mémoire sous
-SQLite, ADR-0010), mais les fils de fond tournent dans chaque processus ; plusieurs instances et la haute
-disponibilité n'ont pas été conçues ni testées.
+Profil `worker` : les tâches de fond dans un conteneur à part de l'API (imposé pour une console, ADR-0043).
+
+Limite : la haute disponibilité n'a pas été conçue ni testée. Les limites de débit sont partagées en base sous
+PostgreSQL (en mémoire sous SQLite, ADR-0010), et chaque tâche de fond tient un bail en base : plusieurs processus
+de l'API, ou un worker à côté d'elle, n'exécutent jamais deux fois la même tâche en même temps. La redondance de la
+base, du reverse proxy et de l'hôte reste à la charge de l'exploitant.

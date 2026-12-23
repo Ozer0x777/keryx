@@ -76,9 +76,12 @@ dépendent du prompt, de la quantification et des alertes, et ne sont pas reprod
    veut pas dire exacte : la valeur figure dans l'alerte, Keryx ne juge pas ce qu'elle affirme.
 4. Ne confier l'analyse automatique qu'ensuite, et rejouer l'échantillon à chaque changement de modèle ou de prompt.
 
-- Dans le processus Keryx : la file est relevée toutes les `KERYX_LLM_POLL_S` secondes.
-- Ou à part : `keryx travailleur-llm` (`--une-fois` vide la file puis s'arrête). Mettre alors `KERYX_LLM_POLL_S=0` sur
-  le processus web.
+- Par la tâche de fond `analyse-llm` (ADR-0043) : la file est relevée toutes les `KERYX_LLM_POLL_S` secondes, dans
+  l'API (`KERYX_TACHES=api`) ou dans le worker (`KERYX_TACHES=worker`, défaut d'une console : l'API n'appelle alors
+  jamais le modèle).
+- Ou à part : `keryx travailleur-llm` (`--une-fois` vide la file puis s'arrête), qui équivaut à
+  `keryx worker --seulement analyse-llm`. La tâche tient un bail en base : la commande et la tâche de fond ne
+  relèvent jamais la file en même temps, et `KERYX_LLM_POLL_S=0` sur l'autre processus n'est plus nécessaire.
 - Le travailleur n'a aucune porte d'entrée HTTP : il lit et écrit directement en base.
 
 ## Limites à connaître
