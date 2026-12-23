@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 from typing import Any, NamedTuple
 
 from sqlalchemy import select
@@ -53,9 +54,27 @@ def configure(secret_key_b64: str) -> None:
     _KEY.value = cle_scellement(secret_key_b64)
 
 
+# Forme des champs qu'une entrée recopie tels quels dans sa ligne syslog : date RFC 3339 stricte, sceaux en
+# hexadécimal. Le sceau ne garantit pas cette forme pour le journal d'un portail, qui détient sa propre clé.
+_TS = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})")
+_SCEAU = re.compile(r"[0-9a-f]{64}")
+
+
+def date_bien_formee(ts) -> bool:
+    return isinstance(ts, str) and _TS.fullmatch(ts) is not None
+
+
+def sceau_bien_forme(sceau) -> bool:
+    return isinstance(sceau, str) and _SCEAU.fullmatch(sceau) is not None
+
+
 def verifier_sceau(cle: bytes, e: dict) -> bool:
-    """Vérifie le sceau d'une entrée d'un autre journal Keryx (portail séparé, ADR-0037) avec sa clé de scellement."""
+    """Vérifie le sceau d'une entrée d'un autre journal Keryx (portail séparé, ADR-0037) avec sa clé de scellement.
+    Une entrée dont la date ou les sceaux n'ont pas la forme attendue est refusée, même bien scellée : la clé est
+    celle du portail, et ces champs sortent ensuite dans le flux syslog de la console."""
     try:
+        if not (date_bien_formee(e["ts"]) and sceau_bien_forme(e["hash"]) and sceau_bien_forme(e["prev_hash"])):
+            return False
         payload = _payload(e["seq"], e["ts"], e["actor"], e["action"], e.get("object_type"), e.get("object_id"),
                            e.get("tenant_id"), e.get("details"))
         attendu = hmac.new(cle, (e["prev_hash"] + _canonical(payload)).encode("utf-8"), hashlib.sha256).hexdigest()
@@ -232,14 +251,19 @@ def _ligne_syslog(entry, hostname: str, app: str, max_octets: int | None, masque
         return _neutralize(v)
 
     suite = "".join(f' {nom}="{sd_escape(valeur)}"' for nom, valeur in params)
+    # Date et sceau : recopiés seulement sous leur forme stricte. Une date d'une autre forme devient « - » (valeur
+    # absente, RFC 5424 §6.2.3) et un sceau d'une autre forme est échappé comme tout paramètre : une entrée venue
+    # d'un portail ne peut ni couper la ligne ni fermer le bloc structuré avant le paramètre « origine ».
+    date = entry.ts if date_bien_formee(entry.ts) else "-"
+    sceau = entry.hash if sceau_bien_forme(entry.hash) else sd_escape(str(entry.hash))
 
     def ligne(actor: str, objet: str, msg: str) -> str:
         sd = (
             f'[keryx@32473 seq="{entry.seq}" actor="{sd_escape(actor)}" '
             f'action="{sd_escape(entry.action)}" object="{sd_escape(objet)}" '
-            f'hash="{entry.hash}"{suite}]'
+            f'hash="{sceau}"{suite}]'
         )
-        return f"<110>1 {entry.ts} {_neutralize(hostname)} {app} - AUDIT {sd} {msg}"
+        return f"<110>1 {date} {_neutralize(hostname)} {app} - AUDIT {sd} {msg}"
 
     actor, objet = entry.actor, entry.object_id or "-"
     details = _canonical(entry.details or {})  # json.dumps échappe déjà les caractères de contrôle
