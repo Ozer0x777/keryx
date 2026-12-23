@@ -350,7 +350,7 @@ export default function Ticket() {
           )}
           <p className="head-facts muted small">
             <span>{tr('Détecté {when}', { when: formatUtc(t.detected_at) })}</span>
-            {isTeam && <span>{tr('créé par la règle {rule} (niveau {level})', { rule: t.rule.id, level: t.rule.level })}</span>}
+            {isTeam && <span>{tr('créé par la règle {rule} (niveau {level})', { rule: t.rule.id, level: t.rule.niveau ?? t.rule.level })}</span>}
             <span>{tr('{n} occurrence(s)', { n: t.occurrences })}{t.occurrences > 1 && t.last_seen_at ? `, ${tr('la dernière {when}', { when: formatUtc(t.last_seen_at) })}` : ''}</span>
             {t.agent?.name && <span>{isTeam ? tr('agent') : tr('machine')} <span className="mono">{isTeam ? [t.agent.id, t.agent.name, t.agent.ip].filter(Boolean).join(' ') : t.agent.name}</span></span>}
             <ClockNote delay={t.reception_delay_s} />
@@ -603,7 +603,7 @@ function AlertBlock({ t }) {
   return (
     <Section id="alerte" title={tr("Alerte Wazuh")} summary={tr('{n} alerte(s) brute(s) conservée(s) avec empreinte SHA-256', { n: t.raw_alerts })}>
       <dl className="kv">
-        <dt>{tr("Règle")}</dt><dd className="mono">{tr('{id} · niveau {level}', { id: t.rule.id, level: t.rule.level })}{t.rule.version ? ` · ${tr('version {v}', { v: t.rule.version })}` : ''}</dd>
+        <dt>{tr("Règle")}</dt><dd className="mono">{tr('{id} · niveau {level}', { id: t.rule.id, level: t.rule.niveau ?? t.rule.level })}{t.rule.version ? ` · ${tr('version {v}', { v: t.rule.version })}` : ''}</dd>
         <dt>{tr("Description")}</dt><dd>{t.rule.description}</dd>
         <dt>{tr("Groupes")}</dt><dd className="mono">{t.rule.groups.join(', ') || '—'}</dd>
         <dt>{tr("Agent")}</dt><dd className="mono">{[t.agent.id, t.agent.name, t.agent.ip].filter(Boolean).join(' · ') || '—'}</dd>

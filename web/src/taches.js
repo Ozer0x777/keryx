@@ -8,6 +8,7 @@ export const TACHE_LIBELLES = {
   'astreinte': 'Astreinte : escalade et relance',
   'reglages-seuils': 'Seuils de faux positifs des règles',
   'parc-wazuh': "Relevé du parc d'agents Wazuh",
+  'findings-wazuh5': 'Lecture des alertes de Wazuh 5',
   'analyse-llm': 'Analyse par le modèle de langage',
   'synchro-portails': 'Synchronisation des portails',
   'export-audit': "Export syslog du journal d'audit",

@@ -193,7 +193,7 @@ export default function ReglesFichier() {
                   </label>
                   <button type="submit">{tr('Proposer un réglage')}</button>
                 </form>
-                <p className="field-hint" id="regle5-aide">{tr('L’identifiant que Wazuh affiche pour la règle, ou celui que portent ses alertes (wazuh.rule.id). Les règles Wazuh 5 ne sont pas encore au catalogue de Keryx.')}</p>
+                <p className="field-hint" id="regle5-aide">{tr('L’identifiant que Wazuh affiche pour la règle, ou celui que portent ses alertes (wazuh.rule.id). Une règle Wazuh 5 entre au catalogue de Keryx à sa première alerte reçue.')}</p>
                 {f.partage && <p className="field-hint">{tr('Sur un indexeur partagé, chaque exception est limitée au groupe d’agents du client, ou à ses agents connus, et ni le niveau ni l’état d’une règle ne changent : ils vaudraient pour tous les clients. Un Wazuh dédié se déclare dans la Politique des clients.')}</p>}
               </>
             ) : (

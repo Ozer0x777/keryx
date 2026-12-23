@@ -101,7 +101,7 @@ export default function Regles() {
                         {me.clients.length > 1 && <td className="mono">{x.client}</td>}
                         <td className="mono"><button type="button" className="link" aria-pressed={choisie === id} onClick={() => setParam({ regle: choisie === id ? '' : id, page: page ? String(page) : '' })}>{x.rule_id}</button></td>
                         <td>{x.description || '—'}</td>
-                        <td className="num">{x.niveau ?? '—'}</td>
+                        <td className="num">{x.niveau_texte ?? x.niveau ?? '—'}</td>
                         <td className="num">{x.alertes_fenetre}</td>
                         <td className="num">{x.tickets}</td>
                         <td className="num">{x.qualifies}</td>
@@ -152,7 +152,7 @@ function RegleDetail({ id, fenetre, onClose }) {
       <p><Link className="btn-link" to={`/regles/reglages/nouveau?client=${encodeURIComponent(d.client)}&regle=${encodeURIComponent(d.rule_id)}`}>{tr('Proposer un réglage')}</Link></p>
       <p className="mono small muted">{(d.groupes || []).join(', ') || '—'}</p>
       <dl className="kv">
-        <dt>{tr('Niveau Wazuh')}</dt><dd>{d.niveau ?? '—'}</dd>
+        <dt>{tr('Niveau Wazuh')}</dt><dd>{d.niveau_texte ?? d.niveau ?? '—'}</dd>
         <dt>{tr('Première alerte')}</dt><dd>{d.premiere_vue_at ? formatUtc(d.premiere_vue_at) : '—'}</dd>
         <dt>{tr('Dernière alerte')}</dt><dd>{d.derniere_vue_at ? formatUtc(d.derniere_vue_at) : '—'}</dd>
         <dt>{tr('Alertes reçues')}</dt><dd>{tr('{n} au total, {f} sur {j} jours', { n: d.alertes_total, f: d.alertes_fenetre, j: d.fenetre_jours })}</dd>

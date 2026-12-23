@@ -205,7 +205,7 @@ export default function Parc() {
               )}
               <Versions versions={p.versions} manager={p.manager_version} />
             </section>
-            <AgentDetail key={`${p.client.key}-${selected || rows[0]?.id}`} p={p} id={selected || rows[0]?.id} team={team} onChanged={load} />
+            <AgentDetail key={`${p.client.key}-${selected || rows[0]?.id}`} p={p} id={selected || rows[0]?.id} team={team} manager={me.role === 'manager'} onChanged={load} />
           </div>
         </>
       )}
@@ -233,7 +233,9 @@ function Versions({ versions, manager }) {
   )
 }
 
-function AgentDetail({ p, id, team, onChanged }) {
+const IMPORTANCES = ['standard', 'sensible', 'vital']
+
+function AgentDetail({ p, id, team, manager, onChanged }) {
   const [d, setD] = useState(null)
   const [error, setError] = useState('')
   const [status, track] = useActionStatus()
@@ -259,6 +261,11 @@ function AgentDetail({ p, id, team, onChanged }) {
     })
     if (r) { track(async () => {}, tr('Ticket {ref} : {s}.', { ref: r.result.ref, s: r.result.status === 'created' ? tr('créé') : tr('complété') })); setTick((n) => n + 1); onChanged() }
   }
+  // Importance de l'équipement pour le client (PDIS IV.2.1.w) : tenue dans Keryx, réglée par le manager d'équipe.
+  const setImportance = (valeur) => track(async () => {
+    await api(`/parc/${p.client.key}/agents/${encodeURIComponent(d.id)}/importance`, { method: 'PUT', json: { importance: valeur || null } })
+    setTick((n) => n + 1)
+  }, tr('Importance enregistrée : elle vaut pour les prochains tickets de cet équipement.'))
   const segLabel = d.timeline_7d.map((s) => `${tr((STATUS[s.status] || STATUS.inconnu).label)} ${Math.round(s.share * 100)} %`).join(', ')
   return (
     <aside className="parc-detail card" aria-label={tr("Détail de l'agent")}>
@@ -281,7 +288,18 @@ function AgentDetail({ p, id, team, onChanged }) {
         <dt>{tr('Système')}</dt><dd>{d.os || '—'}</dd>
         <dt>{tr('Version')}</dt><dd><span className="mono">{d.version || '—'}</span> {d.version_gap ? `(${tr(GAP[d.version_gap])} ; ${tr('manager')} ${p.manager_version})` : d.version ? tr('(à jour)') : ''}</dd>
         <dt>{tr('Groupes')}</dt><dd className="mono small">{(d.groups || []).join(', ') || '—'}</dd>
-        {d.importance && <><dt>{tr('Importance')}</dt><dd>{tr(d.importance)}</dd></>}
+        {manager ? (
+          <>
+            <dt><label htmlFor="parc-importance">{tr('Importance')}</label></dt>
+            <dd>
+              <select id="parc-importance" value={d.importance_source === 'fiche' ? d.importance : ''} aria-describedby="parc-importance-aide" onChange={(e) => setImportance(e.target.value)}>
+                <option value="">{d.importance_source === 'ticket' ? tr('Non réglée (dernier ticket : {i})', { i: tr(d.importance) }) : tr('Non réglée (standard)')}</option>
+                {IMPORTANCES.map((i) => <option key={i} value={i}>{tr(i)}</option>)}
+              </select>
+              <p className="field-hint" id="parc-importance-aide">{tr("Réglée ici, elle sert à la gravité des prochains tickets de cet équipement et prime sur le label « importance » de l'agent Wazuh. Les tickets existants ne changent pas.")}</p>
+            </dd>
+          </>
+        ) : d.importance && <><dt>{tr('Importance')}</dt><dd>{tr(d.importance)}{d.importance_source === 'fiche' ? ` (${tr('réglée dans Keryx')})` : ''}</dd></>}
         <dt>{tr('Dernier contact')}</dt><dd>{d.last_keepalive ? formatUtc(d.last_keepalive) : tr('jamais')}</dd>
         {p.events_known && <><dt>{tr('Dernier événement')}</dt><dd>{d.last_event_at ? formatUtc(d.last_event_at) : tr('aucun depuis 30 j')}</dd></>}
         <dt>{tr('Enregistré le')}</dt><dd>{d.registered_at ? formatUtc(d.registered_at) : '—'}</dd>
