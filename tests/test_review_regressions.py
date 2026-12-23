@@ -15,7 +15,7 @@ from keryx import audit
 from keryx.ids import utcnow
 from keryx.models import AuditEntry, Session, Ticket
 
-from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, ingest, login, next_code
+from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, ingest, journal_modifiable, login, next_code
 
 
 # ---------------------------------------------------------------- authentification
@@ -75,22 +75,22 @@ def test_cle_invalide_ne_remplit_pas_le_journal(app, db, world, alert):
 def test_chaine_non_recalculable_sans_la_cle(app, db, world, alert):
     """Indépendante #2 : recalculer les empreintes (SHA-256 simple) ne suffit plus."""
     ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
-    entries = db.scalars(select(AuditEntry).order_by(AuditEntry.seq)).all()
-    prev = "0" * 64
-    for e in entries:  # un attaquant modifie un acteur puis recalcule une chaîne SHA-256
-        e.actor = "falsifie"
-        e.prev_hash = prev
-        e.hash = hashlib.sha256((prev + json.dumps({"x": e.seq})).encode()).hexdigest()
-        prev = e.hash
-    db.commit()
+    with journal_modifiable(app.state.settings, db) as j:
+        entries = j.scalars(select(AuditEntry).order_by(AuditEntry.seq)).all()
+        prev = "0" * 64
+        for e in entries:  # un attaquant modifie un acteur puis recalcule une chaîne SHA-256
+            e.actor = "falsifie"
+            e.prev_hash = prev
+            e.hash = hashlib.sha256((prev + json.dumps({"x": e.seq})).encode()).hexdigest()
+            prev = e.hash
     assert audit.verify_chain(db)[0] is False
 
 
 def test_troncature_detectee_par_point_de_controle(app, db, world, alert):
     ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
     checkpoint = audit.head(db)
-    db.delete(db.get(AuditEntry, checkpoint[0]))
-    db.commit()
+    with journal_modifiable(app.state.settings, db) as j:
+        j.delete(j.get(AuditEntry, checkpoint[0]))
     assert audit.verify_chain(db)[0] is True              # sans point de contrôle : invisible
     assert audit.verify_chain(db, checkpoint)[0] is False  # avec point de contrôle : détecté
 

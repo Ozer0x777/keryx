@@ -28,6 +28,7 @@ Les journaux rapatriés des portails sont vérifiés à leur arrivée par la syn
 """
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -54,6 +55,7 @@ INTEGRE, ROMPU = "intègre", "rompu"
 FICHIER = "keryx-points-de-controle.jsonl"
 HORODATAGE_MIN_S = 86400                    # au plus un jeton RFC 3161 par 24 h, quel que soit l'intervalle
 MOTIF_POINT_BASE = "point de contrôle conservé en base absent du journal ou différent"
+MARGE_HORLOGE_S = 300                       # écart d'horloge toléré avant de tenir une date de l'état pour fausse
 MOTIF_POINT_FICHIER = "point de contrôle du fichier externe absent du journal ou différent"
 
 
@@ -80,6 +82,36 @@ def _date(texte) -> datetime | None:
         return as_utc(datetime.fromisoformat(texte))
     except (TypeError, ValueError):
         return None
+
+
+def _socle_frais(db: DbSession):
+    """Socle de l'état, relu en base (colonne seule : jamais la valeur gardée par la session)."""
+    valeur = db.scalar(select(SystemSetting.value).where(SystemSetting.key == CLE_ETAT))
+    return (valeur or {}).get("socle")
+
+
+def _socle_scelle(db: DbSession, etat: dict) -> tuple[int, str, datetime | None] | None:
+    """Socle de la vérification, s'il s'appuie sur le journal : numéro, sceau et date de l'entrée scellée
+    `audit.controle_reprise` qu'il désigne. L'état vit dans une table que le rôle applicatif peut écrire : un socle
+    qui ne correspond pas à une telle entrée, de même numéro et de même sceau, est ignoré (la vérification repart
+    alors du début du journal). La date retenue est celle de l'entrée, pas celle de l'état."""
+    socle = etat.get("socle")
+    if not isinstance(socle, dict):
+        return None
+    seq, sceau = socle.get("seq"), socle.get("sceau")
+    e = None
+    if isinstance(seq, int) and seq > 0 and isinstance(sceau, str):
+        e = db.execute(select(AuditEntry.seq, AuditEntry.ts, AuditEntry.actor, AuditEntry.action,
+                              AuditEntry.object_type, AuditEntry.object_id, AuditEntry.tenant_id, AuditEntry.details,
+                              AuditEntry.prev_hash, AuditEntry.hash).where(AuditEntry.seq == seq)).first()
+    if e is not None and e.action == ACTION_REPRISE and hmac.compare_digest(e.hash, sceau) and hmac.compare_digest(
+            e.hash, audit._seal(e.prev_hash, audit._payload(e.seq, e.ts, e.actor, e.action, e.object_type,
+                                                            e.object_id, e.tenant_id, e.details))):
+        return seq, sceau, _date(e.ts)
+    log.error("Journal d'audit : le socle de vérification enregistré (entrée %s) ne correspond à aucune entrée "
+              "scellée %s. Il est ignoré : la vérification repart du début du journal.",
+              audit._neutralize(str(seq))[:20], ACTION_REPRISE)
+    return None
 
 
 # ---------------------------------------------------------------------------------------------- comparaisons
@@ -211,11 +243,13 @@ def passe(SessionLocal, settings: Settings, maintenant: datetime | None = None) 
     db = portee_orm.session_systeme(SessionLocal, "contrôle automatique du journal d'audit")
     try:
         etat = _lire(db)
-        socle = etat.get("socle") or {}
-        socle_seq, socle_at = int(socle.get("seq") or 0), _date(socle.get("date"))
+        socle_lu = etat.get("socle")
+        socle_seq, socle_sceau, socle_at = _socle_scelle(db, etat) or (0, None, None)
         verifie = db.execute(select(AuditControle.seq, AuditControle.sceau).where(AuditControle.verifie_at.is_not(None))
                              .order_by(AuditControle.seq.desc()).limit(1)).first()
         complete_at = _date(etat.get("complete_at"))
+        if complete_at is not None and complete_at > now + timedelta(seconds=MARGE_HORLOGE_S):
+            complete_at = None      # date à venir (écrite en base, horloge reculée) : elle ne reporte pas l'échéance
         delai = settings.audit_verif_complete_s
         # Complète : premier passage, rupture en cours (elle a pu être constatée avant le dernier point vérifié), ou
         # échéance de la vérification complète.
@@ -223,7 +257,7 @@ def passe(SessionLocal, settings: Settings, maintenant: datetime | None = None) 
                     or (delai > 0 and (now - complete_at).total_seconds() >= delai))
         portee = "complète" if complete else "incrémentale"
         if complete:
-            depuis = (socle_seq, socle["sceau"]) if socle_seq else None
+            depuis = (socle_seq, socle_sceau) if socle_seq else None
         else:
             depuis = (verifie.seq, verifie.sceau)
         db.rollback()
@@ -243,6 +277,8 @@ def passe(SessionLocal, settings: Settings, maintenant: datetime | None = None) 
             # 2. Sous le verrou du journal : ce qui a été écrit depuis la fin de la vérification est vérifié à son
             # tour, puis le point est posé. Rien ne peut s'intercaler entre la dernière entrée vérifiée et le point.
             serialize_writes(db, audit.AUDIT_LOCK_ID)
+            if _socle_frais(db) != socle_lu:
+                return _repris(db)
             reste = audit.verifier(db, depuis=(res.tete_seq, res.tete_sceau) if res.tete_seq else None)
             if not reste.ok:
                 defaut = (reste.seq_defaut, reste.motif)
@@ -275,6 +311,9 @@ def passe(SessionLocal, settings: Settings, maintenant: datetime | None = None) 
         if defaut is not None:
             # 3. Rupture : une entrée d'audit par rupture constatée, et non une par passage.
             seq_defaut, motif = defaut
+            serialize_writes(db, audit.AUDIT_LOCK_ID)
+            if _socle_frais(db) != socle_lu:
+                return _repris(db)
             deja = etat.get("etat") == ROMPU
             if deja and etat.get("seq_defaut") == seq_defaut:
                 motif = etat.get("motif") or motif      # même rupture, revue par une vérification d'une autre portée
@@ -303,6 +342,16 @@ def passe(SessionLocal, settings: Settings, maintenant: datetime | None = None) 
         return etat
     finally:
         db.close()
+
+
+def _repris(db: DbSession) -> dict:
+    """Une reprise (`keryx controle-journal --reprendre`) a été inscrite pendant ce passage : ses conclusions,
+    tirées de l'ancien socle, ne sont pas enregistrées. Rend l'état laissé par la reprise ; le passage suivant
+    vérifie depuis le nouveau socle."""
+    log.info("Journal d'audit : reprise inscrite pendant le passage du contrôle automatique, passage abandonné.")
+    etat = dict(db.scalar(select(SystemSetting.value).where(SystemSetting.key == CLE_ETAT)) or {})
+    db.rollback()
+    return etat
 
 
 def tache_controle_journal(SessionLocal, settings: Settings) -> dict | None:

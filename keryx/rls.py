@@ -28,6 +28,12 @@ from . import portee
 
 POLITIQUE = "keryx_portee"
 POLITIQUE_JOURNAL = "keryx_journal_ajout"
+# Journaux en ajout seul (complément du 23/12/2026 de l'ADR-0045) : opérations refusées par un déclencheur, quel que
+# soit le rôle, et droits retirés au rôle applicatif (keryx/roles_pg.py). table -> opérations refusées.
+# La copie du journal d'un portail garde la suppression : la destruction des données d'un client en fin de
+# prestation (PDIS IV.5.2.f) l'emporte, et s'inscrit elle-même au journal de la console.
+AJOUT_SEUL = "keryx_journal_ajout_seul"
+JOURNAUX = {"audit_log": ("UPDATE", "DELETE", "TRUNCATE"), "audit_portails": ("UPDATE", "TRUNCATE")}
 REGLAGE_PORTEE, REGLAGE_CLIENTS = portee.REGLAGE_PORTEE, portee.REGLAGE_CLIENTS
 
 # Tables filles : pas de tenant_id, le client est celui de la ligne parente. table -> (table parente, colonne).
@@ -113,6 +119,24 @@ def sql_activer(metadata) -> list[str]:
     return sql
 
 
+def sql_journaux() -> list[str]:
+    """Instructions qui posent le déclencheur d'ajout seul sur les journaux. Rejouables. Le message est composé
+    sans caractère « % » : l'instruction passe telle quelle par tous les pilotes."""
+    sql = [f"CREATE OR REPLACE FUNCTION {AJOUT_SEUL}() RETURNS trigger LANGUAGE plpgsql AS $keryx$ BEGIN "
+           "RAISE EXCEPTION USING MESSAGE = 'journal d''audit en ajout seul : ' || TG_OP || ' refusé sur ' "
+           "|| TG_TABLE_NAME, ERRCODE = 'insufficient_privilege'; END $keryx$"]
+    for table, operations in sorted(JOURNAUX.items()):
+        sql += [f"DROP TRIGGER IF EXISTS {AJOUT_SEUL} ON {table}",
+                f"CREATE TRIGGER {AJOUT_SEUL} BEFORE {' OR '.join(operations)} ON {table} "
+                f"FOR EACH STATEMENT EXECUTE FUNCTION {AJOUT_SEUL}()"]
+    return sql
+
+
+def sql_retirer_journaux() -> list[str]:
+    return [*(f"DROP TRIGGER IF EXISTS {AJOUT_SEUL} ON {table}" for table in sorted(JOURNAUX)),
+            f"DROP FUNCTION IF EXISTS {AJOUT_SEUL}()"]
+
+
 def sql_retirer(metadata) -> list[str]:
     sql = []
     for table in sorted(portee.ECRITURE_LIBRE):
@@ -140,12 +164,16 @@ def appliquer(connexion, metadata=None) -> int:
     metadata = _metadata(metadata)
     for instruction in sql_activer(metadata):
         connexion.execute(text(instruction))
+    for instruction in sql_journaux():
+        connexion.exec_driver_sql(instruction)
     return len(tables_protegees(metadata))
 
 
 def retirer(connexion, metadata=None) -> None:
     if connexion.dialect.name != "postgresql":
         return
+    for instruction in sql_retirer_journaux():
+        connexion.exec_driver_sql(instruction)
     for instruction in sql_retirer(_metadata(metadata)):
         connexion.execute(text(instruction))
 
@@ -173,3 +201,15 @@ def defauts(connexion, metadata=None) -> list[str]:
             manques.append(table)
     return manques
 
+
+
+def journaux_sans_declencheur(connexion) -> list[str]:
+    """Journaux dont le déclencheur d'ajout seul manque, est désactivé ou ne couvre pas toutes ses opérations."""
+    # pg_trigger.tgtype, bits de l'événement : 8 = DELETE, 16 = UPDATE, 32 = TRUNCATE.
+    bits = {"DELETE": 8, "UPDATE": 16, "TRUNCATE": 32}
+    poses = dict(connexion.execute(text(
+        "SELECT c.relname, t.tgtype FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND t.tgname = :nom "
+        "AND t.tgenabled <> 'D' AND NOT t.tgisinternal"), {"nom": AJOUT_SEUL}).all())
+    return [table for table, operations in sorted(JOURNAUX.items())
+            if any(not (poses.get(table, 0) & bits[o]) for o in operations)]

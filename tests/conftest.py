@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import os
 import time
@@ -184,6 +185,33 @@ def session_de_test(fabrique):
     """Session ouverte par un test pour semer ou relire des données : elle s'annonce en portée système, comme une
     commande en ligne (keryx/portee.py). Les sessions des requêtes, elles, portent la portée du compte."""
     return portee.session_systeme(fabrique, "jeu de données et relectures des tests")
+
+
+@contextlib.contextmanager
+def journal_modifiable(settings, db):
+    """Session qui peut modifier ou supprimer des entrées du journal d'audit, pour simuler une falsification.
+
+    Sous PostgreSQL, le rôle applicatif n'en a pas le droit et un déclencheur le refuse à tous (revue de la 0.19.0,
+    constat M3) : la falsification est faite par le rôle propriétaire, déclencheur désactivé le temps de la
+    transaction, comme le ferait qui détient ce rôle. Sous SQLite : la session du test."""
+    if not settings.database_url.startswith("postgresql"):
+        yield db
+        db.commit()
+        return
+    from sqlalchemy import text
+    db.rollback()
+    engine = make_engine(settings.database_url_migrations or settings.database_url, immediate=False)
+    s = session_de_test(make_session_factory(engine))
+    try:
+        s.execute(text("ALTER TABLE audit_log DISABLE TRIGGER USER"))
+        yield s
+        s.flush()
+        s.execute(text("ALTER TABLE audit_log ENABLE TRIGGER USER"))
+        s.commit()
+    finally:
+        s.close()
+        engine.dispose()
+        db.expire_all()
 
 
 @pytest.fixture

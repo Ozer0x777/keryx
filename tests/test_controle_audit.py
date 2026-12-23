@@ -22,7 +22,7 @@ from keryx.ids import rfc3339, utcnow
 from keryx.models import AuditControle, AuditEntry, Portail, SystemSetting, Tenant, Timestamp
 
 from . import tsa
-from .conftest import SECRET_KEY
+from .conftest import SECRET_KEY, journal_modifiable
 from .fake_syslog import RecepteurUdp
 from .test_audit_export import BLOC, _admin, ecrire
 
@@ -124,9 +124,8 @@ def test_verification_incrementale(db, fabrique, actif, monkeypatch):
     assert etat["portee"] == "incrémentale" and etat["entrees"] == 5 and etat["verifie_jusqua"] == 56     # le point et les 4 suivantes
 
     # Une entrée antérieure au dernier point vérifié n'est pas relue par la vérification incrémentale…
-    e = db.get(AuditEntry, 10)
-    e.actor = "quelqu'un d'autre"
-    db.commit()
+    with journal_modifiable(actif, db) as j:
+        j.get(AuditEntry, 10).actor = "quelqu'un d'autre"
     ecrire(db, 1)
     assert controle_audit.passe(fabrique, actif)["etat"] == "intègre"
     # … mais la vérification complète, à son échéance (sept jours par défaut), la trouve.
@@ -173,8 +172,8 @@ def test_rupture_detectee(app, db, fabrique, actif, alteration, caplog):
     ecrire(db, 5)
     controle_audit.passe(fabrique, actif)           # point de contrôle : entrée 6
     ecrire(db, 5)                                   # entrées 7 à 11
-    seq, motif = alteration(db)
-    db.commit()
+    with journal_modifiable(actif, db) as j:
+        seq, motif = alteration(j)
     with caplog.at_level(logging.ERROR, logger="keryx.audit"):
         etat = controle_audit.passe(fabrique, actif)
     assert (etat["etat"], etat["seq_defaut"], etat["motif"]) == ("rompu", seq, motif)
@@ -226,9 +225,9 @@ def test_fichier_externe(db, fabrique, actif, tmp_path):
     assert all(x.fichier_at is not None for x in points(db))
 
     # Qui a la base supprime la fin du journal ET les points conservés en base : le fichier, hors de la base, le dit.
-    db.execute(delete(AuditEntry).where(AuditEntry.seq >= 6))
-    db.execute(delete(AuditControle).where(AuditControle.seq >= 6))
-    db.commit()
+    with journal_modifiable(reglages, db) as j:
+        j.execute(delete(AuditEntry).where(AuditEntry.seq >= 6))
+        j.execute(delete(AuditControle).where(AuditControle.seq >= 6))
     etat = controle_audit.passe(fabrique, reglages)
     assert (etat["etat"], etat["seq_defaut"]) == ("rompu", 7)
     assert etat["motif"] == "point de contrôle du fichier externe absent du journal ou différent"
@@ -358,8 +357,8 @@ def test_reprise_par_la_ligne_de_commande(db, fabrique, actif, settings, monkeyp
     assert "intègre" in capsys.readouterr().out and [p.seq for p in points(db)] == [6]
     ecrire(db, 3)
     controle_audit.passe(fabrique, reglages)                    # point à l'entrée 10
-    db.execute(delete(AuditEntry).where(AuditEntry.seq >= 8))   # fin du journal supprimée
-    db.commit()
+    with journal_modifiable(reglages, db) as j:
+        j.execute(delete(AuditEntry).where(AuditEntry.seq >= 8))   # fin du journal supprimée
     assert cli.main(["controle-journal"]) == 1
     assert "ROMPUE à l'entrée 10" in capsys.readouterr().out
     # Sans rupture à l'entrée citée : rien n'est changé.
