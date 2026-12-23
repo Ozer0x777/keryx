@@ -18,7 +18,8 @@ timestamping.controler_reglage). Il n'importe rien du reste de Keryx.
 Trois niveaux, du plus simple au plus bas :
 
 1. requete() et ClientSortie : une requête, une réponse bornée. La connexion est coupée à l'échéance, même si le
-   serveur répond au goutte à goutte (en-têtes compris). Modèle de langage, horodatage, OIDC, S3.
+   serveur répond au goutte à goutte (en-têtes compris). Modèle de langage, horodatage, OIDC, S3. Avec adresses=,
+   la connexion ne part que vers des adresses déjà résolues et contrôlées par l'appelant (modèle de langage).
 2. connecter(), echanger() et lire_borne() : la connexion reste entre les mains de l'appelant, qui a résolu et
    contrôlé lui-même chaque adresse (pas de seconde résolution de nom). Indexeur et API Wazuh, astreinte.
 3. client_httpx() et lire_borne_httpx() : pour les connecteurs qui gardent httpx (mandataire explicite de VirusTotal,
@@ -148,8 +149,22 @@ class _ConnexionBornee:
     totale est tenue par requete(), qui reçoit la connexion ouverte dans « sockets » et la coupe à l'échéance."""
     sockets: list
     delai_connexion: float = DELAI_CONNEXION_S
+    adresses: tuple[str, ...] | None = None      # adresses déjà résolues et contrôlées par l'appelant, ou None
+
+    def _vers_adresses(self, cible, delai=None, source=None):
+        """Remplace la connexion par nom de http.client : première adresse imposée qui répond, sans résoudre le nom.
+        Le nom reste celui de l'en-tête Host et de la vérification du certificat."""
+        dernier: OSError | None = None
+        for adresse in self.adresses or ():
+            try:
+                return socket.create_connection((adresse.split("%", 1)[0], cible[1]), delai, source)
+            except OSError as exc:
+                dernier = exc
+        raise dernier if dernier is not None else OSError("aucune adresse à joindre")
 
     def connect(self):
+        if self.adresses is not None:
+            self._create_connection = self._vers_adresses
         total = self.timeout
         self.timeout = min(self.delai_connexion, total) if total else self.delai_connexion
         try:
@@ -169,13 +184,13 @@ class _ConnexionHttps(_ConnexionBornee, http.client.HTTPSConnection):
 
 
 class _GestionnaireHttp(urllib.request.HTTPHandler):
-    def __init__(self, sockets: list, delai_connexion: float = DELAI_CONNEXION_S):
+    def __init__(self, sockets: list, delai_connexion: float = DELAI_CONNEXION_S, adresses: tuple[str, ...] | None = None):
         super().__init__()
-        self._sockets, self._delai_connexion = sockets, delai_connexion
+        self._sockets, self._delai_connexion, self._adresses = sockets, delai_connexion, adresses
 
     def _connexion(self, hote, **kw):
         c = _ConnexionHttp(hote, **kw)
-        c.sockets, c.delai_connexion = self._sockets, self._delai_connexion
+        c.sockets, c.delai_connexion, c.adresses = self._sockets, self._delai_connexion, self._adresses
         return c
 
     def http_open(self, req):
@@ -183,28 +198,32 @@ class _GestionnaireHttp(urllib.request.HTTPHandler):
 
 
 class _GestionnaireHttps(urllib.request.HTTPSHandler):
-    def __init__(self, sockets: list, contexte: ssl.SSLContext, delai_connexion: float = DELAI_CONNEXION_S):
+    def __init__(self, sockets: list, contexte: ssl.SSLContext, delai_connexion: float = DELAI_CONNEXION_S,
+                 adresses: tuple[str, ...] | None = None):
         super().__init__(context=contexte)
-        self._sockets, self._tls, self._delai_connexion = sockets, contexte, delai_connexion
+        self._sockets, self._tls, self._delai_connexion, self._adresses = sockets, contexte, delai_connexion, adresses
 
     def _connexion(self, hote, **kw):
         c = _ConnexionHttps(hote, **kw)
-        c.sockets, c.delai_connexion = self._sockets, self._delai_connexion
+        c.sockets, c.delai_connexion, c.adresses = self._sockets, self._delai_connexion, self._adresses
         return c
 
     def https_open(self, req):
         return self.do_open(self._connexion, req, context=self._tls)
 
 
-def ouvreur(sockets: list, contexte: ssl.SSLContext | None = None,
-            delai_connexion_s: float = DELAI_CONNEXION_S) -> urllib.request.OpenerDirector:
+def ouvreur(sockets: list, contexte: ssl.SSLContext | None = None, delai_connexion_s: float = DELAI_CONNEXION_S,
+            adresses: Iterable[str] | None = None) -> urllib.request.OpenerDirector:
     """Ouvreur construit à la main, sans aucun gestionnaire par défaut : http et https seulement. Ni redirection (un
     statut 3xx devient une erreur HTTP), ni mandataire (HTTP(S)_PROXY jamais lues), ni ftp, ni file. Sans
-    UnknownHandler, un schéma inconnu renverrait None sans erreur. [RFC 9110, section 15.4 : une redirection suivie ne
-    doit pas emporter Authorization ; Keryx n'en suit aucune]"""
+    UnknownHandler, un schéma inconnu renverrait None sans erreur. adresses : si elles sont données, la connexion ne
+    part que vers elles (adresses déjà résolues et contrôlées par l'appelant), le nom de l'adresse n'est pas résolu.
+    [RFC 9110, section 15.4 : une redirection suivie ne doit pas emporter Authorization ; Keryx n'en suit aucune]"""
     contexte = contexte or contexte_tls()
+    imposees = None if adresses is None else tuple(adresses)
     o = urllib.request.OpenerDirector()
-    for g in (_GestionnaireHttp(sockets, delai_connexion_s), _GestionnaireHttps(sockets, contexte, delai_connexion_s),
+    for g in (_GestionnaireHttp(sockets, delai_connexion_s, imposees),
+              _GestionnaireHttps(sockets, contexte, delai_connexion_s, imposees),
               urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor(),
               urllib.request.UnknownHandler()):
         o.add_handler(g)
@@ -213,11 +232,13 @@ def ouvreur(sockets: list, contexte: ssl.SSLContext | None = None,
 
 def requete(methode: str, url: str, *, delai_s: float, max_octets: int, en_tetes: Mapping[str, str] | None = None,
             corps: bytes | None = None, contexte: ssl.SSLContext | None = None,
-            delai_connexion_s: float = DELAI_CONNEXION_S,
+            delai_connexion_s: float = DELAI_CONNEXION_S, adresses: Iterable[str] | None = None,
             fabrique_ouvreur: Callable[[list], urllib.request.OpenerDirector] | None = None) -> Reponse:
     """Une requête vers l'adresse donnée, et vers elle seule. Renvoie la réponse (tout statut hors 3xx), corps borné à
     max_octets. delai_s borne l'échange ENTIER : à l'échéance la connexion est coupée, une lecture en attente rend la
-    main. Lève DestinationRefusee, RedirectionRefusee, DelaiDepasse, ReponseTropGrande ou Injoignable."""
+    main. adresses : adresses IP que l'appelant a déjà résolues et contrôlées ; la connexion ne part alors que vers
+    elles, sans seconde résolution du nom (une fabrique d'ouvreur fournie par l'appelant les reçoit de lui).
+    Lève DestinationRefusee, RedirectionRefusee, DelaiDepasse, ReponseTropGrande ou Injoignable."""
     controler_adresse(url)
     methode = methode.upper()
     req = urllib.request.Request(url, data=corps, method=methode)
@@ -244,7 +265,7 @@ def requete(methode: str, url: str, *, delai_s: float, max_octets: int, en_tetes
     garde.daemon = True
     garde.start()
     try:
-        o = fabrique_ouvreur(sockets) if fabrique_ouvreur else ouvreur(sockets, contexte, delai_connexion_s)
+        o = fabrique_ouvreur(sockets) if fabrique_ouvreur else ouvreur(sockets, contexte, delai_connexion_s, adresses)
         try:
             r = o.open(req, timeout=delai)
         except urllib.error.HTTPError as exc:       # statut d'erreur : une réponse comme une autre, mêmes bornes
