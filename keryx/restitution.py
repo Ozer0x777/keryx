@@ -44,6 +44,7 @@ from .models import (
     ApiKey,
     Attachment,
     AuditEntry,
+    AuditExport,
     AuditPortail,
     Comment,
     CrisisEntry,
@@ -289,6 +290,9 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
                     pass
     for _, model, cond in plan:
         db.execute(delete(model).where(cond).execution_options(synchronize_session=False))
+    # Curseurs d'export du journal du portail (keryx/export_audit.py) : sans objet une fois ce journal détruit.
+    db.execute(delete(AuditExport).where(AuditExport.cible.like(f"portail:{tenant.id}:%"))
+               .execution_options(synchronize_session=False))
     for u in clients:
         u.active = False
     db.execute(delete(UserTenant).where(UserTenant.tenant_id == tenant.id))
