@@ -373,6 +373,21 @@ def test_f7_titre_inchange_pour_le_webhook_json_et_le_courriel(settings):
     assert json.loads(astreinte.body_for("webhook_mattermost", sans, utcnow()))["text"] == sans["text"]
 
 
+# ------------------------------------------------------------------------------------------------ F10 : analyse par le modèle
+@pytest.mark.parametrize("data", [1, True, "texte", ["src_port"], None])
+def test_f10_analyse_d_une_alerte_dont_data_n_est_pas_un_objet(app, db, world, settings, data):
+    a = copy.deepcopy(ALERT_SSH_BRUTEFORCE)
+    a["data"] = data
+    a["decoder"] = {"name": "suricata"}
+    r = TestClient(app).post("/api/v1/ingest/wazuh", content=json.dumps(a),
+                             headers={"Authorization": f"Bearer {world['keys']['ACME']}"})
+    assert r.status_code == 201, r.text
+    t = db.scalars(select(Ticket)).one()
+    an = AnalyseLlm(ticket_id=t.id, tenant_id=t.tenant_id, version=1, statut="en_cours", demandee_par="x")
+    assert analyse_llm.construire_messages(db, settings, t, an)
+    assert isinstance(analyse_llm.lecture_keryx([json.dumps(a)], t), str)
+
+
 # ------------------------------------------------------------------------------------------------ F13 : webhook non ASCII
 def test_f13_webhook_non_ascii_refuse_a_l_enregistrement():
     for url in ("https://chat.exemple.fr/hooks/€abc", "https://chat.exemple.fr/hooks/abc?jeton=é"):
