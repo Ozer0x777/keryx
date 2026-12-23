@@ -12,6 +12,10 @@ import hashlib
 import hmac
 import json
 import os
+import socket
+import struct
+import threading
+import time
 
 import pytest
 from sqlalchemy import select, text
@@ -24,6 +28,7 @@ from keryx.models import AuditControle, AuditEntry, AuditPortail, Portail, Syste
 
 from .conftest import _pg_database, journal_modifiable
 from .fake_syslog import RecepteurFlux
+from .test_audit_export import curseur, ecrire, numeros
 from .test_rls import _alembic
 
 postgresql = pytest.mark.skipif(not os.environ.get("KERYX_TEST_PG_URL"), reason="PostgreSQL requis (KERYX_TEST_PG_URL)")
@@ -347,3 +352,116 @@ def test_f9_reprise_pendant_un_passage_du_controle_non_annulee(app, settings, db
     # Le passage suivant part du nouveau socle et ne retrouve pas l'ancienne rupture.
     _ecrire(S, 1)
     assert controle_audit.passe(S, settings)["etat"] == controle_audit.INTEGRE
+
+
+# ---------------------------------------------------------------------------------------------- M4
+def _exportateur(settings, app, port, **reglages):
+    return export_audit.Exportateur(dataclasses.replace(
+        settings, syslog_poll_s=0, syslog_host="127.0.0.1", syslog_port=port, syslog_transport="tcp", **reglages),
+        app.state.SessionLocal)
+
+
+def _jusqua(ex, db, seq, delai=20):
+    fin = time.monotonic() + delai
+    while time.monotonic() < fin:
+        if ex.cycle() and curseur(db).seq_exporte >= seq:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"curseur {curseur(db).seq_exporte}, attendu {seq}")
+
+
+def test_m4_recepteur_fige_puis_relance_aucune_entree_perdue(settings, app, db):
+    """Le récepteur accepte la connexion mais ne lit plus (processus figé), puis il est tué et relancé : les 450
+    entrées restées dans les tampons sont perdues pour lui. Elles n'étaient pas confirmées : elles repartent toutes,
+    et non plus seulement les 200 dernières."""
+    ecoute = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    ecoute.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    ecoute.bind(("127.0.0.1", 0))
+    ecoute.listen(8)
+    port = ecoute.getsockname()[1]
+    ex = _exportateur(settings, app, port)
+    try:
+        ecrire(db, 450)
+        acceptees = []
+        threading.Thread(target=lambda: acceptees.append(ecoute.accept()[0]), daemon=True).start()
+        assert ex.cycle() is True
+        c = curseur(db)
+        assert c.seq_exporte == 450 and c.seq_confirme == 0          # remis au réseau, pas tenu pour reçu
+        time.sleep(0.3)
+        acceptees[0].setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        acceptees[0].close()
+        ecoute.close()
+        with RecepteurFlux(port=port) as r:
+            ecrire(db, 1)
+            _jusqua(ex, db, 451)
+            recus = numeros(r.attendre(lambda ligne: 'seq="451"' in ligne))
+            assert sorted(set(recus)) == list(range(1, 452))
+            assert recus == sorted(recus)                             # dans l'ordre
+    finally:
+        ex.arreter()
+
+
+def test_m4_curseur_confirme_avance_avec_le_delai_et_garde_son_retard(settings, app, db):
+    """Une entrée est confirmée quand elle a été remise depuis plus de KERYX_SYSLOG_REJEU_S sans coupure et que plus
+    de KERYX_SYSLOG_REJEU entrées la suivent. Après une coupure, seul ce qui n'est pas confirmé repart."""
+    with RecepteurFlux() as r:
+        ex = _exportateur(settings, app, r.port, syslog_rejeu=2, syslog_rejeu_s=1)
+        try:
+            ecrire(db, 10)
+            assert ex.cycle() is True
+            r.attendre(lambda ligne: 'seq="10"' in ligne)
+            assert ex.cycle() is True and curseur(db).seq_confirme == 0       # délai pas encore écoulé
+            time.sleep(1.2)
+            assert ex.cycle() is True and curseur(db).seq_confirme == 8       # 10 remises, les 2 dernières gardées
+            r.couper()
+            ecrire(db, 1)
+            _jusqua(ex, db, 11)
+            recus = numeros(r.attendre(lambda ligne: 'seq="11"' in ligne))
+            assert recus == [*range(1, 11), 9, 10, 11]
+            assert curseur(db).seq_confirme == 8                              # la coupure a remis le délai à zéro
+        finally:
+            ex.arreter()
+
+
+def test_m4_un_autre_processus_repart_du_curseur_confirme(settings, app, db):
+    """Le curseur confirmé est en base : le processus qui reprend l'export (bail repris, redémarrage) renvoie ce que
+    le précédent n'avait pas confirmé, puis seulement la suite."""
+    with RecepteurFlux() as r:
+        a = _exportateur(settings, app, r.port, syslog_rejeu=0, syslog_rejeu_s=1)
+        try:
+            ecrire(db, 4)
+            assert a.cycle() is True
+            r.attendre(lambda ligne: 'seq="4"' in ligne)
+            time.sleep(1.2)
+            assert a.cycle() is True and curseur(db).seq_confirme == 4
+            ecrire(db, 3)
+            assert a.cycle() is True and curseur(db).seq_exporte == 7
+            r.attendre(lambda ligne: 'seq="7"' in ligne)
+        finally:
+            a.arreter()
+        b = _exportateur(settings, app, r.port, syslog_rejeu=0, syslog_rejeu_s=1)
+        try:
+            assert b.cycle() is True
+            fin = time.monotonic() + 5
+            while len(r.messages) < 10 and time.monotonic() < fin:
+                time.sleep(0.05)
+            recus = numeros(m.decode() for m in list(r.messages))
+            assert sorted(recus) == [1, 2, 3, 4, 5, 5, 6, 6, 7, 7] and recus[-3:] == [5, 6, 7]
+            assert b.cycle() is True and len(r.messages) == 10                 # rien n'est renvoyé deux fois
+        finally:
+            b.arreter()
+
+
+def test_m4_migration_tient_les_curseurs_existants_pour_confirmes(tmp_path, monkeypatch):
+    import sqlalchemy as sa
+    url = f"sqlite:///{tmp_path}/m.db"
+    _alembic(monkeypatch, url, cible="0044")
+    engine = make_engine(url)
+    with engine.begin() as c:
+        c.execute(sa.text("INSERT INTO audit_export (cible, seq_exporte, echecs) VALUES ('console', 1234, 0)"))
+    engine.dispose()
+    _alembic(monkeypatch, url)
+    engine = make_engine(url)
+    with engine.connect() as c:
+        assert c.execute(sa.text("SELECT seq_exporte, seq_confirme FROM audit_export")).all() == [(1234, 1234)]
+    engine.dispose()

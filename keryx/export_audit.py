@@ -10,9 +10,15 @@ base, table `audit_export`), envoie les entrées dans l'ordre et n'avance le cur
   retour du service. Le retard, le dernier succès et la dernière erreur se lisent dans « État du système ».
 - Ordre : `audit.record` garde le verrou du journal jusqu'à la fin de sa transaction ; l'entrée n+1 ne peut donc
   pas être validée avant l'entrée n, et lire `seq > curseur` ne saute jamais une entrée en cours d'écriture.
-- Sémantique : au moins une fois. Syslog n'accuse pas réception au niveau applicatif (RFC 5424 §8.5), même sur
-  TCP ou TLS : après une coupure, les entrées remises au réseau dans la minute précédente sont renvoyées
-  (`REJEU` au plus). Le récepteur écarte les doublons sur le couple (numéro, sceau).
+- Sémantique : au moins une fois, dans la limite de ce que syslog permet. Syslog n'accuse pas réception au niveau
+  applicatif (RFC 5424 §8.5), même sur TCP ou TLS : une entrée remise au réseau a pu rester dans un tampon et se
+  perdre si le récepteur s'arrête. Un second curseur, « confirmé », est donc gardé en base à côté du curseur d'envoi
+  (`audit_export.seq_confirme`) : une entrée n'est tenue pour reçue que si elle a été remise depuis plus de
+  `KERYX_SYSLOG_REJEU_S` secondes sans coupure ET si plus de `KERYX_SYSLOG_REJEU` entrées l'ont suivie. Après
+  toute coupure, et au démarrage du processus qui exporte, l'envoi repart du curseur confirmé : tout ce qui n'était
+  pas confirmé est renvoyé, sans plafond. Le récepteur écarte les doublons sur le couple (numéro, sceau). Limite :
+  un récepteur qui garde plus de `KERYX_SYSLOG_REJEU` entrées non lues pendant plus de `KERYX_SYSLOG_REJEU_S`
+  secondes, puis les perd, n'est pas rattrapé ; seul un protocole à accusé de réception (RELP) l'éviterait.
 
 Transports : `udp` (RFC 5426, livraison non garantie, valeur par défaut pour la compatibilité), `tcp` (RFC 6587,
 en clair) et `tls` (RFC 5425 : TLS 1.2 au minimum, certificat du récepteur vérifié, nom d'hôte compris).
@@ -260,8 +266,6 @@ class Exportateur:
     l'envoi : deux processus exportateurs donneraient des doublons, jamais de trou."""
 
     LOT = 200            # entrées lues et envoyées par transaction
-    REJEU = 200          # au plus autant d'entrées renvoyées après une coupure
-    REJEU_S = 60.0       # sont renvoyées les entrées remises au réseau dans ce délai avant la coupure
     RETARD_S = 300       # « en retard » : une entrée attend son export depuis plus longtemps
     JOURNAL_S = 60.0     # au plus un message d'échec par minute au journal applicatif
     RECUL_MIN_S = 1.0    # attente après un échec, doublée à chaque échec de suite
@@ -288,7 +292,13 @@ class Exportateur:
         self._recul, self._releve = 0.0, 0.0       # attente après un échec ; dernière relève du journal des portails
         self._arret = threading.Event()
         self._fil: threading.Thread | None = None
-        self._envoyes: deque = deque(maxlen=self.REJEU)     # (instant, cible, numéro) des derniers envois
+        # Curseur confirmé : retard gardé sur le curseur d'envoi, en entrées et en secondes.
+        self.rejeu = max(0, int(settings.syslog_rejeu))
+        self.rejeu_s = max(0.0, float(settings.syslog_rejeu_s))
+        self._envoyes: deque = deque()                      # (instant, cible, dernier numéro) de chaque lot récent
+        self._murs: dict[str, int] = {}                     # cible : dernier numéro remis depuis plus de rejeu_s
+        self._connues: set[str] = set()                     # cibles relues depuis le démarrage ou la dernière coupure
+        self._coupure = True                                # les journaux des portails sont à relire (démarrage, coupure)
         self._reprise: dict[str, int] = {}                  # cible : premier numéro à renvoyer après une coupure
         self._envois = self._tronquees = self._echecs = self._echecs_non_journalises = 0
         self._en_echec = False
@@ -353,10 +363,11 @@ class Exportateur:
                     self._noter_coupure()
                 try:
                     self._exporter(db, CIBLE_CONSOLE, None, None, None)
-                    if portails or any(c != CIBLE_CONSOLE for c in self._reprise):
+                    if portails or self._coupure or any(c != CIBLE_CONSOLE for c in self._reprise):
                         for tenant_id, generation, cle in self._portails(db):
                             self._exporter(db, f"portail:{tenant_id}:{generation}", tenant_id, generation,
                                            f"portail:{cle}:{generation}")
+                        self._coupure = False
                 except OSError as exc:
                     db.rollback()
                     self._noter_coupure()
@@ -368,21 +379,28 @@ class Exportateur:
                 db.close()
 
     def _portails(self, db) -> list[tuple[str, int, str]]:
-        """Journaux de portails ayant des lignes après leur curseur : (client, installation, clé du client)."""
+        """Journaux de portails ayant des lignes après leur curseur, ou à reprendre à leur curseur confirmé :
+        (client, installation, clé du client)."""
         tetes = db.execute(select(AuditPortail.tenant_id, AuditPortail.generation, func.max(AuditPortail.seq), Tenant.key)
                            .join(Tenant, Tenant.id == AuditPortail.tenant_id)
                            .group_by(AuditPortail.tenant_id, AuditPortail.generation, Tenant.key)
                            .order_by(Tenant.key, AuditPortail.generation)).all()
-        curseurs = dict(db.execute(select(AuditExport.cible, AuditExport.seq_exporte)).all()) if tetes else {}
+        curseurs = {c: (e, k) for c, e, k in db.execute(
+            select(AuditExport.cible, AuditExport.seq_exporte, AuditExport.seq_confirme))} if tetes else {}
         db.rollback()
-        return [(t, g, cle) for t, g, tete, cle in tetes
-                if tete > curseurs.get(f"portail:{t}:{g}", 0) or f"portail:{t}:{g}" in self._reprise]
+
+        def attend(cible: str, tete: int) -> bool:
+            exporte, confirme = curseurs.get(cible, (0, 0))
+            return (tete > exporte or cible in self._reprise
+                    or min(self._murs.get(cible, 0), exporte - self.rejeu) > confirme      # confirmation à inscrire
+                    or (cible not in self._connues and confirme < exporte))
+        return [(t, g, cle) for t, g, tete, cle in tetes if attend(f"portail:{t}:{g}", tete)]
 
     def _exporter(self, db, cible: str, tenant_id: str | None, generation: int | None, origine: str | None) -> None:
         postgresql = db.get_bind().dialect.name == "postgresql"
         while True:
-            ligne = db.execute(select(AuditExport.seq_exporte).where(AuditExport.cible == cible)
-                               .with_for_update(skip_locked=True)).first()
+            ligne = db.execute(select(AuditExport.seq_exporte, AuditExport.seq_confirme)
+                               .where(AuditExport.cible == cible).with_for_update(skip_locked=True)).first()
             if ligne is None:
                 if db.scalar(select(func.count()).select_from(AuditExport).where(AuditExport.cible == cible)):
                     db.rollback()       # un autre processus exporte cette cible : il la finira
@@ -394,7 +412,16 @@ class Exportateur:
                     db.rollback()
                     return
                 continue
-            curseur = ligne[0]
+            curseur, confirme = ligne
+            if cible not in self._connues:
+                # Première relève depuis le démarrage ou depuis une coupure : ce qui n'est pas confirmé repart.
+                self._connues.add(cible)
+                if confirme < curseur:
+                    self._reprise[cible] = min(confirme + 1, self._reprise.get(cible, confirme + 1))
+            elif (nouveau := self._confirmable(cible, curseur)) > confirme:
+                db.execute(update(AuditExport).where(AuditExport.cible == cible).values(seq_confirme=nouveau))
+                db.commit()
+                continue
             depart = min(curseur, self._reprise.get(cible, curseur + 1) - 1)
             if origine is None:
                 requete = select(AuditEntry).where(AuditEntry.seq > depart).order_by(AuditEntry.seq)
@@ -419,9 +446,9 @@ class Exportateur:
                 except OSError as exc:
                     erreur = exc
                     break
-                self._envoyes.append((time.monotonic(), cible, seq))
                 dernier, envoyees, tronquees = max(dernier, seq), envoyees + 1, tronquees + (1 if tronquee else 0)
             if envoyees:
+                self._envoyes.append((time.monotonic(), cible, lot[envoyees - 1][0]))
                 # Curseur avancé seulement après remise au transport, et seulement s'il n'a pas bougé entre-temps.
                 db.execute(update(AuditExport).where(AuditExport.cible == cible, AuditExport.seq_exporte == curseur)
                            .values(seq_exporte=dernier, exporte_at=utcnow()))
@@ -439,13 +466,22 @@ class Exportateur:
             return
 
     def _noter_coupure(self) -> None:
-        """Après une coupure, ce qui a été remis au réseau juste avant a pu se perdre sans erreur (tampon du noyau,
-        datagramme refusé) : le premier numéro de chaque cible envoyé dans la dernière minute sera renvoyé."""
-        limite = time.monotonic() - self.REJEU_S
-        for instant, cible, seq in self._envoyes:
-            if instant >= limite:
-                self._reprise[cible] = min(seq, self._reprise.get(cible, seq))
+        """Après une coupure, ce qui a été remis au réseau a pu se perdre sans erreur (tampon du noyau, récepteur
+        arrêté sans avoir lu, datagramme refusé) : plus rien de ce qui a été remis sur cette connexion ne sera
+        confirmé, et chaque cible repartira de son curseur confirmé à sa prochaine relève."""
         self._envoyes.clear()
+        self._murs.clear()
+        self._connues.clear()
+        self._coupure = True
+
+    def _confirmable(self, cible: str, curseur: int) -> int:
+        """Dernier numéro de la cible qui peut être tenu pour reçu : remis depuis plus de `rejeu_s` secondes sans
+        coupure, et suivi de plus de `rejeu` entrées déjà remises."""
+        limite = time.monotonic() - self.rejeu_s
+        while self._envoyes and self._envoyes[0][0] <= limite:
+            _, c, seq = self._envoyes.popleft()
+            self._murs[c] = max(seq, self._murs.get(c, 0))
+        return min(self._murs.get(cible, 0), curseur - self.rejeu)
 
     # -- état
     def _retabli(self) -> None:
