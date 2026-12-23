@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, inbox, notify, projection, security
+from . import analyse_llm, audit, boite_envoi, inbox, notify, projection, security
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .ids import as_utc, rfc3339, utcnow
@@ -787,6 +787,8 @@ def register(app, ctx) -> None:
             "disk_free_mb": usage.free // (1024 * 1024) if usage else None,
             "disk_total_mb": usage.total // (1024 * 1024) if usage else None,
             "notifications_failed_24h": failed,
+            # Boîte d'envoi (ADR-0041) : notifications ni envoyées ni reprises depuis plus de dix minutes.
+            "notifications_en_souffrance": boite_envoi.en_souffrance(db),
             "silent_sources": len(silent),
             # PDIS IV.2.3.b : moyen secondaire de notification absent, ou pas essayé depuis six mois.
             "sans_moyen_secondaire": sorted(t.key for t in db.scalars(select(Tenant)) if not t.notif_secours_canal_id),

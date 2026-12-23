@@ -398,6 +398,8 @@ export default {
   "Mot de passe initial (12 caractères minimum)": "Initial password (12 characters minimum)",
   "Méthode de collecte (obligatoire)": "Collection method (mandatory)",
   "Notifications en échec (24 h)": "Failed notifications (24 h)",
+  "Notifications en attente d'envoi depuis plus de 10 min": "Notifications waiting to be sent for more than 10 min",
+  "{n} notification(s) en attente d'envoi depuis plus de 10 minutes : la tâche de relance ou la synchronisation des portails est peut-être arrêtée.": "{n} notification(s) waiting to be sent for more than 10 minutes: the retry task or the portal synchronisation may be stopped.",
   "Pour détecter une suppression des dernières entrées, comparer avec un point de contrôle archivé hors de Keryx (": "To detect deletion of the latest entries, compare with a checkpoint archived outside Keryx (",
   "Rechercher une technique (nom ou identifiant)": "Search a technique (name or ID)",
   "Taille (octets)": "Size (bytes)",

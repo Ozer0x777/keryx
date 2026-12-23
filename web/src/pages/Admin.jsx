@@ -29,6 +29,7 @@ export default function Admin() {
   const alerts = sys ? [
     sys.clamav === 'injoignable' || sys.clamav === 'réponse inattendue' ? tr("L'antivirus ClamAV est indisponible : les pièces déposées ne sont pas analysées.") : null,
     sys.notifications_failed_24h > 0 ? tr('{n} notification(s) par courriel en échec ces 24 dernières heures.', { n: sys.notifications_failed_24h }) : null,
+    sys.notifications_en_souffrance > 0 ? tr("{n} notification(s) en attente d'envoi depuis plus de 10 minutes : la tâche de relance ou la synchronisation des portails est peut-être arrêtée.", { n: sys.notifications_en_souffrance }) : null,
     sys.silent_sources > 0 ? tr('{n} source(s) Wazuh muette(s) depuis plus de 24 h.', { n: sys.silent_sources }) : null,
     sys.secours_a_essayer?.length > 0 ? tr('Moyen secondaire de notification à essayer (six mois au plus, PDIS IV.2.3.b) : {c}.', { c: sys.secours_a_essayer.join(', ') }) : null,
     sys.battements_manquants?.length > 0 ? tr('Battement de cœur manquant : la chaîne Wazuh vers Keryx est peut-être coupée pour {c}.', { c: sys.battements_manquants.join(', ') }) : null,

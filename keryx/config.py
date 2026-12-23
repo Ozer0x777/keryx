@@ -95,6 +95,11 @@ class Settings:
     astreinte_ca_file: str | None = field(default_factory=lambda: os.environ.get("KERYX_ASTREINTE_CA_FILE") or None)
     astreinte_allow_loopback: bool = field(default_factory=lambda: _bool("KERYX_ASTREINTE_ALLOW_LOOPBACK", False))
     notify_max_attempts: int = 5
+    # Boîte d'envoi (ADR-0041) : une notification « en_attente » ou « en_cours » depuis plus longtemps que ces délais
+    # (arrêt du processus avant ou pendant l'envoi) est reprise par la tâche de relance. Le second doit dépasser la
+    # durée la plus longue d'un envoi (délais du relais SMTP et des webhooks).
+    notify_reprise_attente_s: int = 120
+    notify_reprise_en_cours_s: int = 300
 
     # Pièces jointes (PRIS VI.5.3.c, VI.2.4, IV.3.q)
     attachments_dir: str = field(default_factory=lambda: os.environ.get("KERYX_ATTACHMENTS_DIR", "./data/attachments"))
