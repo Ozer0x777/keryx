@@ -48,7 +48,8 @@ def source(app, db, world, settings, monkeypatch):
     login(app, db, "analyst_acme")
     db.add_all([SyncFile(kind="ticket", objet_id=None) for _ in range(3)])
     db.commit()
-    _alembic(monkeypatch, settings.database_url, "stamp")      # schéma créé par les modèles : marqué au dernier niveau
+    # Schéma créé par les modèles : marqué au dernier niveau, par le rôle propriétaire (rôles séparés sous PostgreSQL).
+    _alembic(monkeypatch, settings.database_url_migrations or settings.database_url, "stamp")
     return settings.database_url
 
 

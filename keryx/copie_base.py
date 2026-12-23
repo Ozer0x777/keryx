@@ -14,7 +14,7 @@ from sqlalchemy import Integer, func, inspect, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import audit, portee
-from .db import Base, make_engine, make_session_factory
+from .db import Base, annoncer_systeme, make_engine, make_session_factory
 
 LOT = 500
 ALEMBIC = "alembic_version"
@@ -39,11 +39,12 @@ def copier(source_url: str, cible_url: str) -> dict:
     lignes copiées par table. Une base injoignable ou une URL invalide donne une CopieError, sans l'URL (elle peut
     contenir un mot de passe)."""
     try:
-        src = make_engine(source_url, immediate=False)
+        # Portée système annoncée à PostgreSQL : la copie lit et écrit toutes les lignes (Row-Level Security).
+        src = annoncer_systeme(make_engine(source_url, immediate=False))
     except SQLAlchemyError as exc:
         raise CopieError(f"URL de la base source invalide ({type(exc).__name__}).") from None
     try:
-        dst = make_engine(cible_url, immediate=False)
+        dst = annoncer_systeme(make_engine(cible_url, immediate=False))
     except SQLAlchemyError as exc:
         src.dispose()
         raise CopieError(f"URL de la base cible invalide ({type(exc).__name__}).") from None
@@ -69,6 +70,12 @@ def _copier(src, dst) -> dict:
         inconnues = set(inspect(s).get_table_names()) - noms - {ALEMBIC}
         if inconnues:
             raise CopieError("Tables inconnues de cette version dans la source : " + ", ".join(sorted(inconnues)))
+        if d.dialect.name == "postgresql" and not d.execute(text(
+                "SELECT pg_get_userbyid(c.relowner) = current_user OR (SELECT rolsuper FROM pg_roles "
+                "WHERE rolname = current_user) FROM pg_class c WHERE c.oid = 'tickets'::regclass")).scalar():
+            # Rôles séparés (ADR-0045) : la copie remet les séquences à niveau, ce que le rôle applicatif ne peut pas.
+            raise CopieError("La copie demande le rôle propriétaire des tables de la base cible : régler "
+                             "KERYX_DATABASE_URL_MIGRATIONS (docs/exploitation.md, « Rôles PostgreSQL »).")
         pleines = [t.name for t in tables if _compte(d, t)]
         if pleines:
             raise CopieError("La base cible n'est pas vide (" + ", ".join(pleines[:5]) + ") : partir d'une base neuve.")

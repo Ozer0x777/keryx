@@ -23,7 +23,7 @@ import sys
 from sqlalchemy import select
 
 from . import audit, portee, security
-from .config import Settings, sans_taches_de_fond
+from .config import Settings, sans_taches_de_fond, url_migrations
 from .db import Base, make_engine, make_session_factory
 from .mitre import valid_technique
 from .models import ROLES, ApiKey, MitreMapping, Tenant, User
@@ -138,6 +138,10 @@ def _main(argv: list[str] | None = None) -> int:
     cb = sub.add_parser("copier-base", help="Copie une base Keryx (ex. SQLite d'un portail 0.14.0) dans la base "
                                             "KERYX_DATABASE_URL, vide et migrée au même niveau (ADR-0038)")
     cb.add_argument("source", help="URL de la base à copier, ex. sqlite:////data/keryx.db")
+    rb = sub.add_parser("roles-base", help="PostgreSQL, rôles séparés (ADR-0045) : crée ou met à jour le rôle "
+                        "applicatif de KERYX_DATABASE_URL avec le rôle propriétaire de KERYX_DATABASE_URL_MIGRATIONS, "
+                        "et lui accorde ses droits ; à lancer avant « alembic upgrade head »")
+    rb.add_argument("--etat", action="store_true", help="Contrôle seulement : rôles, droits et Row-Level Security")
     sub.add_parser("migrate-attachments", help="Copie les pièces du disque vers le stockage objet (KERYX_STORAGE=s3 à configurer), avec vérification").add_argument(
         "--dry-run", action="store_true")
     sub.add_parser("tsa-check", help="Essaie l'autorité d'horodatage configurée (demande, vérification, politique, certificat)")
@@ -229,12 +233,17 @@ def _main(argv: list[str] | None = None) -> int:
         print(base64.b64encode(audit.cle_scellement(st.secret_key)).decode())
         return 0
 
+    if args.cmd == "roles-base":
+        return _roles_base(Settings(), args.etat)
+
     if args.cmd == "copier-base":
         from . import copie_base
         st = Settings()
         audit.configure(st.secret_key)          # même clé que la source : le journal copié est vérifié
         try:
-            copies = copie_base.copier(args.source, st.database_url)
+            # Rôles séparés (ADR-0045) : la copie remet aussi les séquences à niveau, ce que seul le rôle
+            # propriétaire peut faire.
+            copies = copie_base.copier(args.source, url_migrations(st))
         except copie_base.CopieError as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -879,6 +888,51 @@ def _worker(settings: Settings, seulement: list[str] | None = None, une_fois: bo
     finally:
         for sig, ancien in anciens.items():
             signal.signal(sig, ancien)
+
+
+def _roles_base(settings: Settings, etat_seul: bool) -> int:
+    """Rôles PostgreSQL séparés (ADR-0045). Sans KERYX_DATABASE_URL_MIGRATIONS, ou sous SQLite : rien à faire, un seul
+    rôle sert les migrations et l'application (code 0, pour que le démarrage du conteneur continue)."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from . import rls, roles_pg
+    if not settings.database_url.startswith("postgresql"):
+        print("Rôles séparés : sans objet, la base n'est pas PostgreSQL.")
+        return 0
+    if not settings.database_url_migrations:
+        print("Rôles séparés : KERYX_DATABASE_URL_MIGRATIONS absent, un seul rôle sert les migrations et "
+              "l'application (docs/exploitation.md, « Rôles PostgreSQL »).")
+        return 0
+    try:
+        if etat_seul:
+            role, cree = roles_pg.nom_du_role(settings.database_url), False
+            defauts = roles_pg.etat(settings.database_url_migrations, settings.database_url)
+        else:
+            bilan = roles_pg.preparer(settings.database_url_migrations, settings.database_url)
+            role, cree, defauts = bilan["role"], bilan["cree"], bilan["defauts"]
+        engine = make_engine(settings.database_url_migrations)
+        try:
+            with engine.connect() as c:
+                migree = c.dialect.has_table(c, "tickets")
+                sans_rls = rls.defauts(c) if migree else []
+        finally:
+            engine.dispose()
+    except (roles_pg.RolesError, SQLAlchemyError) as exc:
+        print(str(exc) if isinstance(exc, roles_pg.RolesError) else f"Base injoignable ({type(exc).__name__}).",
+              file=sys.stderr)
+        return 2
+    if not etat_seul:
+        print(f"Rôle applicatif {role} : {'créé' if cree else 'mis à jour'}, droits accordés.")
+    for d in defauts:
+        print(f"DÉFAUT : {d}.", file=sys.stderr)
+    if sans_rls:
+        print("DÉFAUT : Row-Level Security absente ou incomplète sur " + ", ".join(sans_rls)
+              + " (lancer « alembic upgrade head »).", file=sys.stderr)
+    if not defauts and not sans_rls:
+        print(f"Rôle applicatif {role} : sans droit sur le schéma, sans BYPASSRLS"
+              + (" ; Row-Level Security active et forcée sur les tables à client." if migree
+                 else " ; schéma pas encore migré."))
+    return 1 if (defauts or (etat_seul and sans_rls)) else 0
 
 
 def _portail_serve() -> int:  # pragma: no cover - lancement des serveurs

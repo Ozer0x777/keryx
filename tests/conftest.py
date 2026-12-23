@@ -76,31 +76,93 @@ def alert():
 SECRET_KEY = security.new_secret_key()
 
 
-def _pg_database():
-    """Base PostgreSQL jetable pour un test (si KERYX_TEST_PG_URL est défini, ex. postgresql+psycopg://u:p@h/postgres)."""
-    import uuid
+# Rôles PostgreSQL de la suite (ADR-0045), créés une fois dans le serveur de test par le rôle de KERYX_TEST_PG_URL
+# (superutilisateur). Aucun des deux n'est superutilisateur : la Row-Level Security s'applique donc à toute la suite.
+# - propriétaire : possède les bases et les tables, mène les migrations ; il crée le rôle applicatif (CREATEROLE) ;
+# - applicatif : celui de l'API dans les tests, créé par `keryx.roles_pg.preparer` comme dans le kit Docker.
+PG_PROPRIETAIRE, PG_APPLICATION, PG_MOT_DE_PASSE = "keryx_test_proprio", "keryx_test_app", "keryx-test"
+_PG_MODELE: dict = {}
 
-    import psycopg
+
+def _pg_admin():
     from sqlalchemy.engine import make_url
     admin = make_url(os.environ["KERYX_TEST_PG_URL"])
-    name = "keryx_t_" + uuid.uuid4().hex[:12]
-    dsn = admin.set(drivername="postgresql").render_as_string(hide_password=False)
+    return admin, admin.set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+def _pg_url(base: str, role: str) -> str:
+    admin, _ = _pg_admin()
+    return admin.set(database=base, username=role, password=PG_MOT_DE_PASSE).render_as_string(hide_password=False)
+
+
+def _pg_creer(name: str, modele: str | None = None):
+    import psycopg
+    _, dsn = _pg_admin()
     with psycopg.connect(dsn, autocommit=True) as c:
-        c.execute(f'CREATE DATABASE "{name}"')
+        if not c.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (PG_PROPRIETAIRE,)).fetchone():
+            c.execute(f"CREATE ROLE {PG_PROPRIETAIRE} LOGIN NOSUPERUSER NOBYPASSRLS CREATEROLE "
+                      f"PASSWORD '{PG_MOT_DE_PASSE}'")
+        c.execute(f'CREATE DATABASE "{name}" OWNER {PG_PROPRIETAIRE}' + (f' TEMPLATE "{modele}"' if modele else ""))
 
     def drop():
         with psycopg.connect(dsn, autocommit=True) as c:
             c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
-    return admin.set(database=name).render_as_string(hide_password=False), drop
+    return drop
+
+
+def _pg_database():
+    """Base PostgreSQL jetable et vide pour un test (si KERYX_TEST_PG_URL est défini, ex.
+    postgresql+psycopg://u:p@h/postgres). L'URL rendue est celle du rôle propriétaire, sans droit de
+    superutilisateur : installation à un seul rôle, où les politiques forcées s'appliquent au propriétaire."""
+    import uuid
+    name = "keryx_t_" + uuid.uuid4().hex[:12]
+    drop = _pg_creer(name)
+    return _pg_url(name, PG_PROPRIETAIRE), drop
+
+
+def _pg_modele() -> str:
+    """Base modèle de la suite, construite une fois : schéma créé d'après les modèles par le rôle propriétaire,
+    Row-Level Security posée (keryx/rls.py), rôle applicatif préparé et doté de ses droits (keryx/roles_pg.py)."""
+    if "nom" not in _PG_MODELE:
+        from keryx import models, rls, roles_pg  # noqa: F401
+        from keryx.db import Base
+        name = f"keryx_modele_{os.getpid()}"
+        drop = _pg_creer(name)
+        engine = make_engine(_pg_url(name, PG_PROPRIETAIRE))
+        with engine.begin() as c:
+            Base.metadata.create_all(c)
+            rls.appliquer(c)
+        engine.dispose()
+        bilan = roles_pg.preparer(_pg_url(name, PG_PROPRIETAIRE), _pg_url(name, PG_APPLICATION))
+        assert bilan["defauts"] == [], bilan
+        _PG_MODELE.update(nom=name, drop=drop)
+    return _PG_MODELE["nom"]
+
+
+def _pg_base_a_roles():
+    """Base PostgreSQL jetable à rôles séparés, copie de la base modèle : rend l'URL du rôle applicatif (celle de
+    l'application), l'URL du rôle propriétaire (migrations) et la fonction qui supprime la base."""
+    import uuid
+    name = "keryx_t_" + uuid.uuid4().hex[:12]
+    drop = _pg_creer(name, _pg_modele())
+    return _pg_url(name, PG_APPLICATION), _pg_url(name, PG_PROPRIETAIRE), drop
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if "drop" in _PG_MODELE:
+        import gc
+        gc.collect()
+        _PG_MODELE.pop("drop")()
 
 
 @pytest.fixture
 def settings(tmp_path):
-    drop = None
+    drop, proprietaire = None, None
     url = f"sqlite:///{tmp_path}/test.db"
     if os.environ.get("KERYX_TEST_PG_URL"):
-        url, drop = _pg_database()
-    yield Settings(database_url=url, cookie_secure=False, auto_create_schema=True, public_url="https://keryx.local",
+        # Rôles séparés : l'application des tests se connecte avec le rôle applicatif, soumis à la Row-Level Security.
+        url, proprietaire, drop = _pg_base_a_roles()
+    yield Settings(database_url=url, database_url_migrations=proprietaire, cookie_secure=False, auto_create_schema=True, public_url="https://keryx.local",
                    secret_key=SECRET_KEY, attachments_dir=str(tmp_path / "pj"), smtp_host=None,
                    clamav_host=None, web_dist=str(tmp_path / "no_web"), wazuh_agents_poll_s=0, astreinte_tick_s=0,
                    notify_retry_interval_s=0,

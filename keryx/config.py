@@ -34,6 +34,11 @@ def _float(name: str, default: float) -> float:
 class Settings:
     # SQLite pour les tests, PostgreSQL en production (ADR-0002).
     database_url: str = field(default_factory=lambda: os.environ.get("KERYX_DATABASE_URL", "sqlite:///./keryx.db"))
+    # PostgreSQL, rôles séparés (ADR-0045) : URL du rôle propriétaire du schéma, lue par les migrations (Alembic) et par
+    # `keryx roles-base` seulement. KERYX_DATABASE_URL désigne alors le rôle applicatif, sans droit sur le schéma, qui
+    # sert l'API, le worker et les commandes en ligne. Absente : un seul rôle fait tout, comme avant la 0.19.0.
+    database_url_migrations: str | None = field(
+        default_factory=lambda: os.environ.get("KERYX_DATABASE_URL_MIGRATIONS") or None, repr=False)
     # Création directe du schéma : réservée aux tests. En déploiement, `alembic upgrade head` (ADR-0005).
     auto_create_schema: bool = field(default_factory=lambda: _bool("KERYX_AUTO_CREATE_SCHEMA", False))
     # Clé de chiffrement des secrets au repos (secrets TOTP) : 32 octets en base64 (ADR-0006).
@@ -261,6 +266,12 @@ INTERVALLES_TACHES = ("sync_interval_s", "notify_retry_interval_s", "astreinte_t
                       "audit_controle_s")
 
 MODES_TACHES = ("api", "worker", "aucune")
+
+
+def url_migrations(settings: Settings) -> str:
+    """URL de la base pour ce qui modifie le schéma : celle du rôle propriétaire si elle est réglée
+    (KERYX_DATABASE_URL_MIGRATIONS), sinon celle de l'application (un seul rôle, comportement d'avant la 0.19.0)."""
+    return settings.database_url_migrations or settings.database_url
 
 
 def mode_taches(settings: Settings) -> str:
