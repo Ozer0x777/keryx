@@ -64,6 +64,7 @@ from .models import (
     ReglageEvent,
     ReglagePreuve,
     RegleClient,
+    SaisieRejouee,
     SyncVersion,
     Template,
     Tenant,
@@ -268,6 +269,7 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
         ("cles_api", ApiKey, ApiKey.tenant_id == tenant.id),
         # Portail séparé (ADR-0037) : suivi dans la console. La machine du portail est à détruire à part.
         ("portail_versions", SyncVersion, SyncVersion.tenant_id == tenant.id),
+        ("portail_saisies_rejouees", SaisieRejouee, SaisieRejouee.tenant_id == tenant.id),
         ("portail_journal", AuditPortail, AuditPortail.tenant_id == tenant.id),
         ("portail_disponibilite", PortailMesure, PortailMesure.tenant_id == tenant.id),
         ("portail", Portail, Portail.tenant_id == tenant.id),

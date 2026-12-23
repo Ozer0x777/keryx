@@ -29,9 +29,10 @@ import httpx
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, pki, projection
+from . import audit, boite_envoi, pki, projection
 from .ids import as_utc, rfc3339, utcnow
 from .models import (
     Attachment,
@@ -39,6 +40,7 @@ from .models import (
     Notification,
     Portail,
     PortailMesure,
+    SaisieRejouee,
     SyncFile,
     SyncVersion,
     Tenant,
@@ -175,8 +177,40 @@ def _ouvrir_archive(data: bytes, mot_de_passe: str) -> bytes:
         return z.read("echantillon.bin")
 
 
+def _accuse(marque: SaisieRejouee) -> dict:
+    """Accusé d'une saisie déjà rejouée : la réponse rendue la première fois."""
+    return {"id": marque.saisie_id, "etat": marque.etat, **({"motif": marque.motif} if marque.motif else {})}
+
+
+def _deja_rejouee(db: DbSession, tenant_id: str, saisie_id: str) -> SaisieRejouee | None:
+    """Marque d'une saisie déjà rejouée, relue hors de toute transaction ouverte (rien n'est gardé verrouillé pendant
+    l'échange suivant avec le portail)."""
+    marque = db.get(SaisieRejouee, (tenant_id, saisie_id))
+    db.rollback()
+    return marque
+
+
+def _marquer(db: DbSession, tenant_id: str, saisie_id: str, etat: str, motif: str | None = None) -> SaisieRejouee | None:
+    """Inscrit la saisie comme rejouée, dans la transaction du rejeu : validée avec lui ou pas du tout. None : la
+    contrainte d'unicité l'a refusée, une autre synchronisation a rejoué cette saisie entre-temps."""
+    marque = SaisieRejouee(tenant_id=tenant_id, saisie_id=saisie_id, etat=etat, motif=motif)
+    db.add(marque)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        return None
+    return marque
+
+
 def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: str) -> list[dict]:
-    """Rejoue les saisies en attente sur le portail, dans leur ordre ; renvoie l'accusé de chacune."""
+    """Rejoue les saisies en attente sur le portail, dans leur ordre ; renvoie l'accusé de chacune.
+
+    Rejeu idempotent (ADR-0041) : le portail présente une saisie tant qu'il n'a pas reçu son accusé. Si l'accusé s'est
+    perdu (délai dépassé, coupure, console arrêtée entre le rejeu et la poussée) ou si deux synchronisations du même
+    portail se croisent, la saisie revient alors qu'elle est déjà rejouée. Chaque rejeu inscrit l'identifiant de la
+    saisie dans `saisies_rejouees` (clé unique par client), dans la transaction qui applique la saisie ; une saisie
+    déjà inscrite n'est pas rejouée, son accusé d'origine est rendu : ni commentaire, ni pièce, ni action en double."""
     db = SessionLocal()
     try:
         r = http.get("/sync/v1/saisies", params={"limite": SAISIES_PAR_CYCLE}, extensions=sni)
@@ -185,7 +219,18 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
         # Pièce provisoire du portail -> pièce de la console : une image insérée dans un commentaire est déposée avant
         # lui ; son adresse est remplacée dans le commentaire rejoué.
         remplacees: dict[str, str] = {}
+
+        def deja(marque: SaisieRejouee, s: dict) -> None:
+            if s["op"] == "piece" and s.get("piece_id") and marque.objet_id:
+                remplacees[s["piece_id"]] = marque.objet_id
+            accuses.append(_accuse(marque))
+            log.info("Saisie %s du portail déjà rejouée : accusé d'origine rendu, sans nouveau rejeu.", s["id"])
+
         for s in r.json()["items"]:
+            marque = _deja_rejouee(db, tenant_id, s["id"])
+            if marque is not None:
+                deja(marque, s)
+                continue
             if s["op"] == "commentaire":
                 html = s["params"].get("body_html", "")
                 for ancien, nouveau in remplacees.items():
@@ -200,12 +245,21 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
                     contenu = _ouvrir_archive(contenu, settings.quarantine_password)
             t = db.get(Ticket, s.get("ticket_id") or "")
             if t is None or t.tenant_id != tenant_id:
+                db.rollback()
                 accuses.append({"id": s["id"], "etat": "refusee", "motif": "Ticket hors du client de ce portail."})
+                continue
+            # La marque est écrite avant le rejeu : la route rejouée valide elle-même sa transaction, marque comprise.
+            marque = _marquer(db, tenant_id, s["id"], "appliquee")
+            if marque is None:
+                autre = _deja_rejouee(db, tenant_id, s["id"])
+                if autre is not None:
+                    deja(autre, s)
                 continue
             try:
                 res = rejouer(app, db, s, contenu)
                 if s["op"] == "piece" and s.get("piece_id") and isinstance(res, dict) and res.get("id"):
                     remplacees[s["piece_id"]] = res["id"]
+                    marque.objet_id = res["id"]
                 audit.record(db, "keryx", "portail.saisie", "ticket", t.ref, tenant_id,
                              {"op": s["op"], "compte": s.get("username"), "saisie": s["id"], "saisie_le": s["created_at"]})
                 db.commit()
@@ -213,6 +267,12 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
             except HTTPException as exc:
                 db.rollback()
                 motif = str(exc.detail)[:300]
+                marque = _marquer(db, tenant_id, s["id"], "refusee", motif)
+                if marque is None:
+                    autre = _deja_rejouee(db, tenant_id, s["id"])
+                    if autre is not None:
+                        deja(autre, s)
+                    continue
                 audit.record(db, "keryx", "portail.saisie_refusee", "ticket", t.ref, tenant_id,
                              {"op": s["op"], "compte": s.get("username"), "saisie": s["id"], "motif": motif})
                 db.add(_evenement_refus(t, s, motif))
@@ -384,21 +444,27 @@ def portail_actif(db: DbSession, tenant_id: str) -> bool:
 
 def liberer_notifications(SessionLocal, settings, tickets_recus: set[str] | None) -> list[str]:
     """Notifications au client retenues jusqu'à l'accusé du portail (décision 1) : libérées pour les tickets reçus,
-    et pour toutes celles qui attendent depuis plus de deux minutes (mention « portail en retard »)."""
+    et pour toutes celles qui attendent depuis plus de deux minutes (mention « portail en retard »). La libération
+    est une mise à jour conditionnelle : deux synchronisations qui se croisent ne libèrent pas deux fois la même."""
     db = SessionLocal()
     try:
         limite = utcnow() - ATTENTE_ACCUSE
-        q = select(Notification).where(Notification.status == "attente_portail")
         prets = []
-        for n in db.scalars(q):
+        for n in db.scalars(select(Notification).where(Notification.status == "attente_portail")).all():
             if tickets_recus and n.ticket_id in tickets_recus:
-                n.status, n.portail = "en_attente", "recu"
+                etat = "recu"
             elif as_utc(n.ts) <= limite:
-                n.status, n.portail = "en_attente", "retard"
-                audit.record(db, "keryx", "notification.portail_retard", "notification", n.id, n.tenant_id,
-                             {"attente_s": int((utcnow() - as_utc(n.ts)).total_seconds())})
+                etat = "retard"
             else:
                 continue
+            if not db.execute(update(Notification).where(Notification.id == n.id, Notification.status == "attente_portail")
+                              .values(status="en_attente", portail=etat)
+                              .execution_options(synchronize_session=False)).rowcount:
+                continue
+            boite_envoi.signaler(db, n.id)
+            if etat == "retard":
+                audit.record(db, "keryx", "notification.portail_retard", "notification", n.id, n.tenant_id,
+                             {"attente_s": int((utcnow() - as_utc(n.ts)).total_seconds())})
             prets.append(n.id)
         db.commit()
     finally:
