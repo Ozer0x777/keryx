@@ -245,3 +245,25 @@ def test_m8_mise_en_page_impossible_erreur_claire_et_rien_au_journal(app, db, wo
     db.rollback()
     assert db.scalars(select(AuditEntry).where(AuditEntry.action == "report.pdf")).all() == []
 
+
+# ------------------------------------------------------------------------------------------------ F5 : fiche du ticket
+def test_f5_fiche_lisible_apres_une_alerte_au_nom_de_collecteur_invalide(app, db, world):
+    """manager.name = demi-codet UTF-16 isolé : écarté à l'ingestion, il était relu tel quel dans l'alerte brute."""
+    a = copy.deepcopy(ALERT_SSH_BRUTEFORCE)
+    a["manager"] = {"name": chr(0xD800)}
+    r = TestClient(app).post("/api/v1/ingest/wazuh", content=json.dumps(a),
+                             headers={"Authorization": f"Bearer {world['keys']['ACME']}"})
+    assert r.status_code == 201, r.text
+    c = login(app, db, "analyst_acme")
+    rep = _doux(app, c).get("/api/v1/tickets/ACME-1")
+    assert rep.status_code == 200 and rep.json()["collecteur"] is None
+    assert _doux(app, c).get("/api/v1/tickets/ACME-1/rapport.pdf").status_code == 200
+
+
+def test_f5_collecteur_d_un_ticket_ancien_relu_dans_l_alerte(app, db, world, alert):
+    ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    t = db.scalars(select(Ticket)).one()
+    t.collecteur = None                      # ticket créé avant la colonne
+    db.commit()
+    assert login(app, db, "analyst_acme").get("/api/v1/tickets/ACME-1").json()["collecteur"] == "wazuh-manager-01"
+
