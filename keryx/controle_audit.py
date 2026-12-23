@@ -186,7 +186,7 @@ def _ecrire_fichier(db: DbSession, settings: Settings, maintenant: datetime) -> 
                 {"seq": point.seq, "sceau": point.sceau, "valeur": f"{point.seq}:{point.sceau}", "tete_seq": point.seq - 1,
                  "tete": point.tete, "date": rfc3339(point.created_at), "origine": point.origine,
                  "hote": settings.hostname, "horodatage": horodatage}, ensure_ascii=False, sort_keys=True))
-        descripteur = os.open(chemin_fichier(settings), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+        descripteur = os.open(chemin_fichier(settings), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             os.write(descripteur, ("\n".join(lignes) + "\n").encode("utf-8"))
             os.fsync(descripteur)
