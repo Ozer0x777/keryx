@@ -796,6 +796,24 @@ class TacheDemande(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class AuditControle(Base):
+    """Point de contrôle automatique du journal d'audit (keryx/controle_audit.py). Le point est lui-même une entrée
+    du journal (`audit.point_controle`) : `seq` et `sceau` sont le numéro et le sceau de cette entrée, `tete` le
+    sceau de l'entrée qui la précède (tête du journal au moment du point). `seq:sceau` est la valeur qu'accepte
+    `keryx verify-audit --checkpoint`. `verifie_at` : la chaîne a été vérifiée jusqu'à ce point ; la vérification
+    suivante repart de là. `fichier_at` : point écrit dans le fichier du répertoire monté.
+    [PDIS IV.3.9.c ; ADR-0007, complément du 23/12/2026 sur les points de contrôle automatiques]"""
+    __tablename__ = "audit_controles"
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    sceau: Mapped[str] = mapped_column(String(64))
+    tete: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    origine: Mapped[str] = mapped_column(String(16), default="auto", server_default="auto")   # auto | reprise
+    verifie_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fichier_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    timestamp_id: Mapped[str | None] = mapped_column(ForeignKey("timestamps.id"), nullable=True)   # jeton RFC 3161
+
+
 LINK_KINDS = ("parent", "lie", "doublon")
 INBOX_KINDS_EQUIPE = ("assignation", "mention", "echeance", "reponse_client")
 # Portail client (C13) : décision attendue de lui, réponse du SOC, incident résolu ; chacun désactivable dans son profil.

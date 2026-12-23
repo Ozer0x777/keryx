@@ -5,7 +5,8 @@
 - chaque entrée est scellée par un HMAC qui inclut le sceau de la précédente ; la clé est
   dérivée de KERYX_SECRET_KEY et n'est pas dans la base : réécrire la chaîne exige la clé ;
 - la troncature (suppression des dernières entrées) se détecte en comparant à un point de
-  contrôle conservé hors de Keryx (`keryx checkpoint` archivé).
+  contrôle conservé hors de Keryx (`keryx checkpoint` archivé, ou point de contrôle automatique de
+  `keryx/controle_audit.py` : complément du 23/12/2026 de l'ADR-0007 sur les points de contrôle automatiques).
 
 Export syslog : ce module ne fait que formater une entrée en ligne RFC 5424 (`to_syslog`). L'envoi est fait par
 l'exportateur à curseur de `keryx/export_audit.py`, qui relit la table : toute entrée validée, quel que soit son
@@ -18,7 +19,7 @@ import hashlib
 import hmac
 import json
 import logging
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
@@ -111,21 +112,88 @@ def record(
     return entry
 
 
+class Verification(NamedTuple):
+    """Résultat d'une vérification de la chaîne. `seq_defaut` : numéro de la première entrée en défaut (entrée
+    modifiée, numéro manquant, point de contrôle introuvable). `tete_seq`, `tete_sceau` : dernière entrée vérifiée."""
+    ok: bool
+    seq_defaut: int | None
+    motif: str | None
+    tete_seq: int
+    tete_sceau: str
+    entrees: int
+
+
+MOTIF_SCEAU = "sceau faux"
+MOTIF_CHAINAGE = "chaînage rompu"
+MOTIF_MANQUANTE = "entrée manquante"
+MOTIF_POINT = "point de contrôle absent ou différent"
+LOT_VERIFICATION = 2000
+
+
+def _lots(db: DbSession, apres: int, relacher: bool):
+    """Entrées de numéro supérieur à `apres`, dans l'ordre, lues par lots (colonnes seules : rien ne reste dans la
+    session, la mémoire est bornée quel que soit le volume). `relacher` : la transaction est rendue après chaque lot,
+    pour ne pas tenir la base pendant une longue vérification ; le journal étant en ajout seul, la lecture reste
+    cohérente d'un lot à l'autre."""
+    colonnes = select(AuditEntry.seq, AuditEntry.ts, AuditEntry.actor, AuditEntry.action, AuditEntry.object_type,
+                      AuditEntry.object_id, AuditEntry.tenant_id, AuditEntry.details, AuditEntry.prev_hash,
+                      AuditEntry.hash).order_by(AuditEntry.seq).limit(LOT_VERIFICATION)
+    while True:
+        lot = db.execute(colonnes.where(AuditEntry.seq > apres)).all()
+        if relacher:
+            db.rollback()
+        if not lot:
+            return
+        yield from lot
+        apres = lot[-1].seq
+
+
+def verifier(db: DbSession, depuis: tuple[int, str] | None = None, checkpoint: tuple[int, str] | None = None,
+             relacher: bool = False) -> Verification:
+    """Recalcule la chaîne et les sceaux, en flux.
+
+    `depuis` (numéro, sceau) : vérification incrémentale à partir d'un point de contrôle déjà vérifié. L'entrée du
+    point est relue et rescellée (elle doit porter ce sceau), puis tout ce qui la suit ; ce qui la précède n'est pas
+    relu. Sans `depuis` : toute la chaîne depuis la première entrée.
+    `checkpoint` (numéro, sceau) : point de contrôle conservé à l'extérieur ; l'entrée de ce numéro doit exister et
+    porter ce sceau, ce qui détecte la suppression des dernières entrées. Le couple (0, GENESIS) est celui d'un journal
+    vide : toujours cohérent."""
+    prev, attendu, n = GENESIS, 1, 0
+    premiere = depuis is not None and depuis[0] > 0
+    if premiere:
+        attendu = depuis[0]
+    vu = checkpoint is None or checkpoint[0] <= 0 and checkpoint[1] == GENESIS
+    for e in _lots(db, attendu - 1, relacher):
+        if e.seq != attendu:
+            return Verification(False, attendu, MOTIF_POINT if premiere else MOTIF_MANQUANTE, attendu - 1, prev, n)
+        if premiere:
+            # Entrée du point de contrôle : son chaînage vers l'arrière n'est pas relu, son sceau l'est.
+            if not hmac.compare_digest(e.hash, depuis[1]):
+                return Verification(False, e.seq, MOTIF_POINT, attendu - 1, prev, n)
+            prev = e.prev_hash
+        elif e.prev_hash != prev:
+            return Verification(False, e.seq, MOTIF_CHAINAGE, attendu - 1, prev, n)
+        payload = _payload(e.seq, e.ts, e.actor, e.action, e.object_type, e.object_id, e.tenant_id, e.details)
+        if not hmac.compare_digest(e.hash, _seal(prev, payload)):
+            return Verification(False, e.seq, MOTIF_SCEAU, attendu - 1, prev, n)
+        if checkpoint is not None and e.seq == checkpoint[0]:
+            if not hmac.compare_digest(e.hash, checkpoint[1]):
+                return Verification(False, e.seq, MOTIF_POINT, attendu - 1, prev, n)
+            vu = True
+        premiere = False
+        prev, attendu, n = e.hash, e.seq + 1, n + 1
+    if premiere:      # l'entrée du point de contrôle n'existe plus
+        return Verification(False, attendu, MOTIF_POINT, attendu - 1, prev, n)
+    if not vu:
+        return Verification(False, checkpoint[0], MOTIF_POINT, attendu - 1, prev, n)
+    return Verification(True, None, None, attendu - 1, prev, n)
+
+
 def verify_chain(db: DbSession, checkpoint: tuple[int, str] | None = None) -> tuple[bool, int | None]:
     """Recalcule toute la chaîne. Avec un point de contrôle (seq, sceau) conservé à l'extérieur,
     détecte aussi la suppression des dernières entrées. Renvoie (ok, première entrée en défaut)."""
-    prev, expected_seq, seen = GENESIS, 1, {}
-    for e in db.scalars(select(AuditEntry).order_by(AuditEntry.seq)):
-        payload = _payload(e.seq, e.ts, e.actor, e.action, e.object_type, e.object_id, e.tenant_id, e.details)
-        if e.seq != expected_seq or e.prev_hash != prev or not hmac.compare_digest(e.hash, _seal(prev, payload)):
-            return False, e.seq
-        seen[e.seq] = e.hash
-        prev, expected_seq = e.hash, e.seq + 1
-    if checkpoint is not None:
-        seq, seal = checkpoint
-        if seen.get(seq) != seal:
-            return False, seq
-    return True, None
+    r = verifier(db, checkpoint=checkpoint)
+    return r.ok, r.seq_defaut
 
 
 def head(db: DbSession) -> tuple[int, str]:

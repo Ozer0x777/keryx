@@ -32,7 +32,7 @@ def test_synchroniser_ne_demarre_aucune_tache(app, settings, monkeypatch, capsys
     monkeypatch.setenv("KERYX_SYSLOG_HOST", "127.0.0.1")
     monkeypatch.setenv("KERYX_SYSLOG_POLL_S", "3600")
     for nom in ("KERYX_LLM_POLL_S", "KERYX_SYNC_INTERVAL_S", "KERYX_NOTIFY_RETRY_S", "KERYX_ASTREINTE_TICK_S",
-                "KERYX_REGLAGES_SEUIL_S", "KERYX_WAZUH_AGENTS_POLL_S"):
+                "KERYX_REGLAGES_SEUIL_S", "KERYX_WAZUH_AGENTS_POLL_S", "KERYX_AUDIT_CONTROLE_S"):
         monkeypatch.setenv(nom, "3600")
     assert cli.main(["synchroniser"]) == 0          # aucun portail déclaré : rien à synchroniser
     capsys.readouterr()
