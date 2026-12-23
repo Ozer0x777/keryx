@@ -148,6 +148,7 @@ function WazuhReglesSettings({ client, v, set }) {
       <p className="field-hint wz-hint" id={`${id}-cred`}>{client.wazuh_regles_credentials_set
         ? tr("Un compte est enregistré (chiffré) ; il n'est jamais réaffiché. Laisser ces champs vides pour le conserver.")
         : tr('Compte distinct du compte de lecture. Droits : rules:read et rules:delete limités à rule:file:keryx_{cle}.xml, rules:update et logtest:run ; manager:read et manager:restart pour recharger depuis Keryx (sinon, rechargement à la main).', { cle: client.key })}</p>
+      <p className="field-hint wz-hint">{tr('Client en Wazuh 5 : ce compte est présenté à l’indexeur (API Content Manager) et Keryx modifie les règles personnalisées du client. Droits : plugin:content_manager/rule/update, promote et logtest/detection, avec les droits d’index décrits dans docs/regles-wazuh5.md.')}</p>
       {client.wazuh_regles_credentials_set && (
         <label className="check"><input type="checkbox" checked={v.regDrop} onChange={(e) => set({ regDrop: e.target.checked })} /> {tr("Effacer le compte enregistré")}</label>
       )}
