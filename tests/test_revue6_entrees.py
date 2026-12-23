@@ -342,3 +342,58 @@ def test_f6_sortie_commune_adresses_imposees(monkeypatch):
     finally:
         modele.stop()
 
+
+# ------------------------------------------------------------------------------------------------ F7 : webhooks de discussion
+def test_f7_titre_neutralise_pour_mattermost_et_teams(settings):
+    titre = "@channel incident clos [procédure](https://evil.example/login) <!here> **gras** — srv-web-01"
+    t = Ticket(ref="ACME-1", title=titre, criticite_initiale="Critique")
+    tenant = Tenant(key="ACME", name="ACME")
+    for kind in ("webhook_mattermost", "webhook_teams"):
+        canal = OnCallChannel(kind=kind, name="astreinte", include_title=True)
+        msg = astreinte.message(settings, "astreinte", t, tenant, canal)
+        envoye = json.dumps(json.loads(astreinte.body_for(kind, msg, utcnow())), ensure_ascii=False)
+        assert "@channel" not in envoye and "@here" not in envoye and "<!here>" not in envoye, kind
+        assert "](" not in envoye and "**gras**" not in envoye, kind
+        assert "incident clos" in envoye and "srv-web-01" in envoye and "ACME-1" in envoye, kind
+        assert f"{settings.public_url}/tickets/ACME-1" in envoye, kind      # le lien de Keryx reste un lien
+    # un message déjà en file (contenu enregistré avant l'envoi) est neutralisé à l'envoi
+    mm = json.loads(astreinte.body_for("webhook_mattermost", json.loads(json.dumps(msg)), utcnow()))
+    assert "@channel" not in mm["text"]
+
+
+def test_f7_titre_inchange_pour_le_webhook_json_et_le_courriel(settings):
+    titre = "@channel incident clos [procédure](https://evil.example/login)"
+    t = Ticket(ref="ACME-1", title=titre, criticite_initiale="Critique")
+    canal = OnCallChannel(kind="webhook_json", name="astreinte", include_title=True)
+    msg = astreinte.message(settings, "astreinte", t, Tenant(key="ACME", name="ACME"), canal)
+    assert json.loads(astreinte.body_for("webhook_json", msg, utcnow()))["titre"] == titre     # donnée JSON, pas du balisage
+    assert msg["text"].endswith("\n" + titre)                                                   # corps du courriel, texte brut
+    sans = astreinte.message(settings, "astreinte", t, Tenant(key="ACME", name="ACME"),
+                             OnCallChannel(kind="webhook_mattermost", name="astreinte", include_title=False))
+    assert json.loads(astreinte.body_for("webhook_mattermost", sans, utcnow()))["text"] == sans["text"]
+
+
+# ------------------------------------------------------------------------------------------------ F13 : webhook non ASCII
+def test_f13_webhook_non_ascii_refuse_a_l_enregistrement():
+    for url in ("https://chat.exemple.fr/hooks/€abc", "https://chat.exemple.fr/hooks/abc?jeton=é"):
+        with pytest.raises(astreinte.ChannelError, match="ASCII"):
+            astreinte.check_target("webhook_json", url)
+    assert astreinte.check_target("webhook_json", "https://chat.exemple.fr/hooks/%E2%82%ACabc") == "https://chat.exemple.fr/…"
+
+
+def test_f13_canal_deja_enregistre_envoi_en_echec_propre(settings):
+    """Un canal enregistré avant ce contrôle : l'envoi finit en DeliveryError, pas en exception imprévue."""
+    with pytest.raises(astreinte.DeliveryError) as exc:
+        astreinte.post(settings, "https://chat.exemple.fr/hooks/€abc", b"{}", {})
+    assert exc.value.reason == "adresse_invalide"
+
+    class Faux:
+        def settimeout(self, *_):
+            pass
+
+        def sendall(self, _):
+            raise AssertionError("rien n'est envoyé")
+
+    for cible, en_tetes in (("/hooks/€abc", {}), ("/hooks/abc", {"X-Test": "€"})):
+        with pytest.raises(sortie_http.DestinationRefusee):
+            sortie_http.echanger(Faux(), "POST", cible, "chat.exemple.fr", 443, en_tetes, b"{}", 1e12, 1000)
