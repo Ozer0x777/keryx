@@ -2044,7 +2044,6 @@ export default {
   "dans le processus worker (keryx worker)": "in the worker process (keryx worker)",
   "aucune (KERYX_TACHES=aucune)": "nowhere (KERYX_TACHES=aucune)",
   "coupée": "off",
-  "en attente": "waiting",
   "Envoi des notifications (boîte d'envoi)": "Sending notifications (outbox)",
   "Relance et reprise des notifications": "Notification retry and recovery",
   "Astreinte : escalade et relance": "On-call: escalation and retry",
