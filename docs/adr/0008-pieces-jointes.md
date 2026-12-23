@@ -20,3 +20,9 @@
   - Chaque entrée n'est décompressée qu'une fois (intégrité et, pour une archive imbriquée, ouverture).
   - Débit : 30 dépôts par minute et par utilisateur (`KERYX_DEPOT_PIECE_USER_LIMIT`), réponse 429 (RFC 6585). Le rejeu des saisies d'un portail par la console n'est pas compté : le dépôt l'a déjà été sur le portail, et un rattrapage après une coupure ne doit pas échouer.
   - Tests : `tests/test_revue5_archives.py`, `tests/test_revue4_correctifs.py`.
+- **Complément (23/12/2026, revue de la 0.19.0, constat M1) : une archive se reconnaît à sa fin.**
+  - Le contrôle « non analysable » n'ouvrait que ce qui commençait par `PK\x03\x04`, alors qu'un ZIP se lit par son répertoire central, en fin de fichier. Une archive chiffrée précédée de 22 octets (un faux enregistrement de fin, accepté comme signature ZIP au dépôt), ou une archive imbriquée précédée d'un seul octet, n'était jamais ouverte : ni isolée, ni lisible par l'antivirus, et servie telle quelle au compte Client.
+  - Désormais la pièce et chacune de ses entrées sont ouvertes dès que `zipfile` y trouve un répertoire central (`zipfile.is_zipfile`), quels que soient leurs premiers octets. Une pièce qui porte une signature ZIP sans être lisible est « archive illisible ».
+  - Une archive qui a des entrées mais ne commence pas par une entrée (octets placés devant, exécutable auto-extractible) est classée « non analysable » (« archive précédée de données ») et isolée, même non chiffrée : les outils ne lisent pas tous ces fichiers de la même façon. Une archive vide reste acceptée.
+  - Conséquence : une archive de preuves qui contient un exécutable auto-extractible est désormais isolée (téléchargement par l'équipe dans l'archive chiffrée, jamais remise au client). Chaque entrée d'au plus 50 Mo est gardée en mémoire le temps de son contrôle, dans le budget de décompression du dépôt.
+  - Tests : `tests/test_revue6_entrees.py`.
