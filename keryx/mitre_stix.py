@@ -22,12 +22,16 @@ def parse(bundle: dict) -> dict[str, dict]:
             continue
         if o.get("revoked") or o.get("x_mitre_deprecated"):
             continue
-        ref = next((r for r in o.get("external_references", []) if isinstance(r, dict)
+        refs, phases = o.get("external_references") or [], o.get("kill_chain_phases") or []
+        if not isinstance(refs, list) or not isinstance(phases, list) or not isinstance(o.get("name", ""), str):
+            raise ValueError("Fichier STIX mal formé : dans un objet « attack-pattern », external_references et "
+                             "kill_chain_phases sont des listes, name est un texte.")
+        ref = next((r for r in refs if isinstance(r, dict)
                     and r.get("source_name") == "mitre-attack" and valid_technique(str(r.get("external_id", "")))), None)
         if ref is None:
             continue
-        tactics = [p["phase_name"] for p in o.get("kill_chain_phases", [])
-                   if isinstance(p, dict) and p.get("kill_chain_name") == "mitre-attack" and p.get("phase_name")]
+        tactics = [p["phase_name"] for p in phases if isinstance(p, dict) and p.get("kill_chain_name") == "mitre-attack"
+                   and isinstance(p.get("phase_name"), str) and p["phase_name"]]
         out[ref["external_id"]] = {"name": str(o.get("name", ""))[:200], "tactics": [str(t)[:60] for t in tactics]}
     return out
 
