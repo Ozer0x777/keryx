@@ -7,6 +7,7 @@ certificats d'autorité configurés, empreinte et nonce de la demande) avant d'�
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import logging
 import os
@@ -15,18 +16,18 @@ import shutil
 import ssl
 import subprocess
 import tempfile
-import time
 from urllib.parse import urlsplit
 
-import httpx
 from cryptography import x509
 from rfc3161_client import (HashAlgorithm, PKIStatus, TimestampRequestBuilder, VerifierBuilder, decode_timestamp_response)
 from rfc3161_client.errors import VerificationError
 
+from . import sortie_http
+
 log = logging.getLogger("keryx.horodatage")
 
-HTTP_TIMEOUT = 10.0
-DELAI_TOTAL_S = 30.0                 # échéance de la lecture de la réponse, en plus du délai par opération
+HTTP_TIMEOUT = 10.0                  # connexion (TCP puis TLS)
+DELAI_TOTAL_S = 30.0                 # échange entier : la connexion est coupée à cette échéance
 REPONSE_MAX_OCTETS = 64 * 1024       # un jeton d'horodatage, certificats compris, tient en quelques kilo-octets
 
 
@@ -159,67 +160,54 @@ def controler_reglage(settings) -> None:
 
 
 def _contexte_tls(settings=None) -> ssl.SSLContext:
-    """Contexte TLS explicite : autorités du système d'exploitation, ou le fichier désigné par SSL_CERT_FILE (dans le
-    kit Docker : KERYX_CA_BUNDLE), nom d'hôte vérifié, TLS 1.2 au minimum. Il remplace la lecture de l'environnement par
-    httpx (trust_env), coupée pour ne plus lire HTTP(S)_PROXY."""
-    ctx = ssl.create_default_context()
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    if settings is not None and settings.tsa_client_cert:
-        try:
-            ctx.load_cert_chain(settings.tsa_client_cert, settings.tsa_client_key or None)
-        except (OSError, ssl.SSLError) as exc:
-            raise TimestampError("Certificat client de l'horodatage illisible (KERYX_TSA_CLIENT_CERT, "
-                                 "KERYX_TSA_CLIENT_KEY).") from exc
-    return ctx
+    """Contexte TLS de la sortie commune (autorités du système ou SSL_CERT_FILE, nom d'hôte vérifié, TLS 1.2 au
+    minimum), avec le certificat client de l'horodatage s'il est réglé."""
+    try:
+        return sortie_http.contexte_tls(
+            certificat_client=settings.tsa_client_cert if settings is not None else None,
+            cle_client=settings.tsa_client_key if settings is not None else None)
+    except (OSError, ssl.SSLError) as exc:
+        raise TimestampError("Certificat client de l'horodatage illisible (KERYX_TSA_CLIENT_CERT, "
+                             "KERYX_TSA_CLIENT_KEY).") from exc
 
 
-def _client(settings=None, **kwargs) -> httpx.Client:
-    """Ni mandataire d'environnement, ni fichier .netrc, ni redirection suivie."""
-    return httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=False, trust_env=False, verify=_contexte_tls(settings),
-                        **kwargs)
+def _client(settings=None, en_tetes: dict | None = None) -> sortie_http.ClientSortie:
+    """Client de la sortie commune : ni mandataire d'environnement, ni redirection suivie ; échange entier borné à
+    DELAI_TOTAL_S, réponse bornée à REPONSE_MAX_OCTETS."""
+    return sortie_http.ClientSortie(delai_s=DELAI_TOTAL_S, delai_connexion_s=HTTP_TIMEOUT, max_octets=REPONSE_MAX_OCTETS,
+                                    contexte=_contexte_tls(settings), en_tetes=en_tetes)
 
 
-def make_client(settings) -> httpx.Client:
+def make_client(settings) -> sortie_http.ClientSortie:
     """Client HTTP vers l'autorité, avec l'authentification configurée (Basic, Bearer ou certificat client)."""
     if settings.tsa_url:
         controler_reglage(settings)
-    kwargs: dict = {}
+    en_tetes: dict = {}
     if settings.tsa_user and settings.tsa_password:
-        kwargs["auth"] = httpx.BasicAuth(settings.tsa_user, settings.tsa_password)
+        jeton = base64.b64encode(f"{settings.tsa_user}:{settings.tsa_password}".encode("utf-8")).decode("ascii")
+        en_tetes["Authorization"] = f"Basic {jeton}"
     elif settings.tsa_bearer:
-        kwargs["headers"] = {"Authorization": f"Bearer {settings.tsa_bearer}"}
-    return _client(settings, **kwargs)
+        en_tetes["Authorization"] = f"Bearer {settings.tsa_bearer}"
+    return _client(settings, en_tetes)
 
 
-def _lire_borne(r: httpx.Response, echeance: float) -> bytes:
-    """Lit la réponse sans dépasser REPONSE_MAX_OCTETS ni l'échéance : une autorité usurpée ne sature pas la mémoire."""
-    trop = TimestampError("La réponse de l'autorité d'horodatage dépasse la taille admise.")
-    annonce = r.headers.get("content-length")
-    if annonce and annonce.isdigit() and int(annonce) > REPONSE_MAX_OCTETS:
-        raise trop
-    recu = bytearray()
-    for morceau in r.iter_raw(16384):
-        recu += morceau
-        if len(recu) > REPONSE_MAX_OCTETS:
-            raise trop
-        if time.monotonic() > echeance:
-            raise TimestampError("L'autorité d'horodatage n'a pas répondu dans le délai imparti.")
-    return bytes(recu)
-
-
-def stamp(tsa_url: str, message: bytes, ca_file: str | None, http: httpx.Client | None = None,
+def stamp(tsa_url: str, message: bytes, ca_file: str | None, http: sortie_http.ClientSortie | None = None,
           policy_oid: str | None = None) -> dict:
     roots, inter = load_authorities(ca_file)
     request = (TimestampRequestBuilder().data(message).hash_algorithm(HashAlgorithm.SHA256)
                .nonce(nonce=True).cert_request(cert_request=True).build())
     client = http or _client()
-    echeance = time.monotonic() + DELAI_TOTAL_S
     try:
-        with client.stream("POST", tsa_url, content=request.as_bytes(),
-                           headers={"Content-Type": "application/timestamp-query", "Accept-Encoding": "identity"}) as r:
-            statut = r.status_code
-            corps = _lire_borne(r, echeance) if statut == 200 else b""
-    except httpx.HTTPError as exc:
+        r = client.requete("POST", tsa_url, corps=request.as_bytes(),
+                           en_tetes={"Content-Type": "application/timestamp-query", "Accept-Encoding": "identity"})
+        statut, corps = r.statut, r.corps
+    except sortie_http.RedirectionRefusee as exc:     # jamais suivie : les identifiants ne vont qu'à l'adresse réglée
+        statut, corps = exc.statut, b""
+    except sortie_http.ReponseTropGrande:
+        raise TimestampError("La réponse de l'autorité d'horodatage dépasse la taille admise.") from None
+    except sortie_http.DelaiDepasse:
+        raise TimestampError("L'autorité d'horodatage n'a pas répondu dans le délai imparti.") from None
+    except sortie_http.ErreurSortie as exc:
         raise TimestampError("L'autorité d'horodatage est injoignable.") from exc
     finally:
         if http is None:  # client créé ici : fermé ici ; un client fourni est fermé par l'appelant

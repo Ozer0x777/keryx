@@ -35,7 +35,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, boite_envoi
+from . import audit, boite_envoi, sortie_http
 from .config import Settings
 from .ids import as_utc, rfc3339, utcnow
 from .models import OnCallChannel, Notification, Tenant, Ticket, TicketEvent
@@ -170,10 +170,7 @@ def signature(secret: str, timestamp: str, body: bytes) -> str:
 
 # ---------------------------------------------------------------- envoi
 def _tls_context(settings: Settings) -> ssl.SSLContext:
-    ctx = ssl.create_default_context(cafile=settings.astreinte_ca_file) if settings.astreinte_ca_file \
-        else ssl.create_default_context()
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    return ctx
+    return sortie_http.contexte_tls(fichier_autorites=settings.astreinte_ca_file or None)
 
 
 def _resolve(hook: Webhook, allow_loopback: bool) -> list[str]:
@@ -195,47 +192,29 @@ def post(settings: Settings, url: str, body: bytes, headers: dict) -> int:
     hook = parse_webhook(url)
     deadline = time.monotonic() + TIMEOUT_S
     ctx = _tls_context(settings)
-    last: Exception | None = None
-    for address in _resolve(hook, settings.astreinte_allow_loopback):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        sock = None
-        try:
-            sock = socket.create_connection((address.split("%", 1)[0], hook.port), timeout=remaining)
-            tls = ctx.wrap_socket(sock, server_hostname=hook.host)
-        except ssl.SSLError as exc:
-            if sock is not None:
-                sock.close()
-            raise DeliveryError("tls") from exc
-        except OSError as exc:
-            if sock is not None:
-                sock.close()
-            last = exc
-            continue
-        try:
-            conn = http.client.HTTPConnection(hook.host, hook.port, timeout=max(0.1, deadline - time.monotonic()))
-            conn.sock = tls
-            host_header = f"[{hook.host}]" if ":" in hook.host else hook.host
-            conn.request("POST", hook.target, body=body, headers={
-                "Host": host_header if hook.port == 443 else f"{host_header}:{hook.port}",
-                "Content-Type": "application/json; charset=utf-8", "User-Agent": "Keryx-astreinte",
-                "Accept-Encoding": "identity", "Connection": "close", **headers})
-            resp = conn.getresponse()
-            read = 0
-            while read <= MAX_RESPONSE_BYTES:
-                if time.monotonic() > deadline:
-                    break
-                chunk = resp.read1(8192)
-                if not chunk:
-                    break
-                read += len(chunk)
-            return resp.status
-        except (OSError, http.client.HTTPException) as exc:
-            raise DeliveryError("delai" if isinstance(exc, TimeoutError) else "connexion") from exc
-        finally:
-            tls.close()
-    raise DeliveryError("delai" if isinstance(last, TimeoutError) else "injoignable") from last
+    adresses = _resolve(hook, settings.astreinte_allow_loopback)
+    # Sortie commune (ADR-0042) : connexion vers une adresse déjà contrôlée, requête écrite sans bibliothèque qui
+    # résoudrait le nom une seconde fois, suivrait une redirection ou lirait un mandataire dans l'environnement.
+    try:
+        tls = sortie_http.connecter(hook.host, hook.port, adresses, deadline, ctx)
+    except ssl.SSLError as exc:
+        raise DeliveryError("tls") from exc
+    except OSError as exc:
+        raise DeliveryError("delai" if isinstance(exc, TimeoutError) else "injoignable") from exc
+    try:
+        statut, _, _ = sortie_http.echanger(
+            tls, "POST", hook.target, hook.host, hook.port,
+            {"Content-Type": "application/json; charset=utf-8", "User-Agent": "Keryx-astreinte", "Connection": "close",
+             **headers}, body, deadline, MAX_RESPONSE_BYTES, lire_corps=False)
+        return statut
+    except sortie_http.RedirectionRefusee as exc:      # jamais suivie : le code 3xx est rendu tel quel, c'est un échec
+        return exc.statut
+    except sortie_http.ErreurSortie as exc:
+        raise DeliveryError("connexion") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise DeliveryError("delai" if isinstance(exc, TimeoutError) else "connexion") from exc
+    finally:
+        tls.close()
 
 
 def _send_mail(settings: Settings, to: str, subject: str, body: str) -> None:

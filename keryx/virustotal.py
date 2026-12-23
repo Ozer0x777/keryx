@@ -38,6 +38,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import sortie_http
 from .ids import rfc3339
 from .wazuh_context import clean_text
 
@@ -259,9 +260,7 @@ def extract_alert_hashes(payload) -> list[dict]:
 def _tls_context() -> ssl.SSLContext:
     """Autorités du système d'exploitation, nom d'hôte vérifié. Aucun réglage ne retire ce contrôle ni n'ajoute une
     autorité : la clé d'un utilisateur ne part jamais vers un serveur dont le certificat n'est pas reconnu."""
-    ctx = ssl.create_default_context()
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    return ctx
+    return sortie_http.contexte_tls()
 
 
 @dataclass(frozen=True)
@@ -278,8 +277,9 @@ class Client:
         self.base_url, self.proxy = base_url, proxy
 
     def _http(self) -> httpx.Client:
-        return httpx.Client(trust_env=False, follow_redirects=False, proxy=self.proxy, verify=_tls_context(),
-                            timeout=httpx.Timeout(READ_TIMEOUT_S, connect=CONNECT_TIMEOUT_S))
+        # Sortie commune (ADR-0042) : ni mandataire d'environnement, ni redirection ; seul le mandataire réglé sert.
+        return sortie_http.client_httpx(delai_s=READ_TIMEOUT_S, delai_connexion_s=CONNECT_TIMEOUT_S,
+                                        contexte=_tls_context(), mandataire=self.proxy)
 
     def file_report(self, digest: str, api_key: str) -> Report:
         """`GET /api/v3/files/{empreinte}`. Renvoie le résumé du rapport, ou « inconnu » si VirusTotal ne connaît pas
@@ -341,17 +341,12 @@ class Client:
 
 
 def _read_bounded(r: httpx.Response, deadline: float) -> bytes:
-    declared = r.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
-        raise VirusTotalError(502, "La réponse de VirusTotal dépasse la taille admise.", "reponse_trop_grande")
-    buf = bytearray()
-    for chunk in r.iter_raw(65536):
-        buf += chunk
-        if len(buf) > MAX_RESPONSE_BYTES:
-            raise VirusTotalError(502, "La réponse de VirusTotal dépasse la taille admise.", "reponse_trop_grande")
-        if time.monotonic() > deadline:
-            raise VirusTotalError(503, "VirusTotal n'a pas répondu dans le délai imparti.", "delai")
-    return bytes(buf)
+    try:
+        return sortie_http.lire_borne_httpx(r, MAX_RESPONSE_BYTES, deadline)
+    except sortie_http.ReponseTropGrande:
+        raise VirusTotalError(502, "La réponse de VirusTotal dépasse la taille admise.", "reponse_trop_grande") from None
+    except sortie_http.DelaiDepasse:
+        raise VirusTotalError(503, "VirusTotal n'a pas répondu dans le délai imparti.", "delai") from None
 
 
 def _decode(raw: bytes, encoding: str | None) -> bytes:
