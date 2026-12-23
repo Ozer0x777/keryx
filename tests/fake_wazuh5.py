@@ -202,6 +202,7 @@ class FakeWazuh5:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2        # comme un indexeur réel ; pas de TLS 1.0 ni 1.1 (RFC 9325)
         ctx.load_cert_chain(f"{self.dir}/server.pem", f"{self.dir}/server.key")
         self.server.socket = ctx.wrap_socket(self.server.socket, server_side=True)
         self.url = f"https://127.0.0.1:{self.server.server_address[1]}"
