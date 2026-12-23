@@ -925,9 +925,13 @@ def _roles_base(settings: Settings, etat_seul: bool) -> int:
         print(f"Rôle applicatif {role} : {'créé' if cree else 'mis à jour'}, droits accordés.")
     for d in defauts:
         print(f"DÉFAUT : {d}.", file=sys.stderr)
-    if sans_rls:
+    if sans_rls and etat_seul:
         print("DÉFAUT : Row-Level Security absente ou incomplète sur " + ", ".join(sans_rls)
               + " (lancer « alembic upgrade head »).", file=sys.stderr)
+    elif sans_rls:
+        # Mise à jour : la commande passe avant les migrations (service « migrations » du kit), qui posent la
+        # Row-Level Security juste après. Une information, pas un défaut ; « --etat » contrôle l'état final.
+        print(f"Row-Level Security : posée par les migrations qui suivent ({len(sans_rls)} tables).")
     if not defauts and not sans_rls:
         print(f"Rôle applicatif {role} : sans droit sur le schéma, sans BYPASSRLS"
               + (" ; Row-Level Security active et forcée sur les tables à client." if migree
