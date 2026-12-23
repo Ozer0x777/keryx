@@ -148,6 +148,12 @@
   (une redirection suivie ne doit pas emporter `Authorization`) ; OWASP ASVS 5.0.0, 1.3.6 (requêtes forgées côté
   serveur) et 12.3.1 (protocole chiffré pour les connexions sortantes) ; PDIS IV.3.8.e, d'après
   `docs/deploiement-docker.md`. Tests : `tests/test_llm_sortie.py` contre `tests/fake_llm.py`.
+- **Complément du 23/12/2026 (0.17.0) : injection de prompt.** La décision 9 (« donnée délimitée, jamais consigne »)
+  est précisée par l'ADR-0042, décisions 7 à 11 : blocs encadrés par un jeton aléatoire tiré pour chaque requête,
+  marqueurs de dialogue rendus inertes, détecteur de consignes, texte injecté jamais compté parmi les faits
+  retrouvés, réponse du modèle lue comme une donnée non fiable. Le prompt passe en version 4.0 ; la décision 8 ter se
+  lit avec le nouveau libellé du commentaire (« valeurs retrouvées dans l'alerte »). L'appel du serveur du modèle passe
+  par la sortie HTTP commune (`keryx/sortie_http.py`), sans changement de comportement.
 - **Exigences** : à vérifier. Aucune exigence précise de PDIS, PRIS ou ISO/IEC 27035 n'est citée avant lecture du
   texte (règle 1 du projet) ; elles seront ajoutées ici et dans `docs/matrice-tracabilite.md` avant fusion. Respect de
   la règle 5 : le modèle ne déduit ni technique MITRE ATT&CK, ni gravité, ni verdict qui s'appliquerait sans validation
