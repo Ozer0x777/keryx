@@ -256,7 +256,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # IV.3.12), jamais du portail ; aucune lecture de Wazuh, aucun service externe, aucun SSO (comptes du client
         # dans l'annuaire du portail, IV.3.13.c) ; aucune tâche de fond hors synchronisation.
         settings = dataclasses.replace(settings, smtp_host=None, astreinte_tick_s=0, wazuh_agents_poll_s=0, reglages_seuil_s=0,
-                                       virustotal_enabled=False, oidc_providers=None, oidc_enforce=False)
+                                       audit_controle_s=0, virustotal_enabled=False, oidc_providers=None, oidc_enforce=False)
     # Adresses de sortie réglées par l'exploitant : refus au démarrage plutôt qu'au premier appel.
     try:
         export_audit.verifier_reglage(settings)

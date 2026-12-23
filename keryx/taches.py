@@ -47,6 +47,7 @@ log = logging.getLogger("keryx.taches")
 ENVOI, RELANCE, ASTREINTE, SEUILS, PARC = ("notifications-envoi", "notifications-relance", "astreinte",
                                            "reglages-seuils", "parc-wazuh")
 ANALYSE, SYNCHRO, EXPORT, DEMANDES = "analyse-llm", "synchro-portails", "export-audit", "demandes-api"
+CONTROLE = "controle-journal"
 
 # Relève des demandes de l'API par le worker, en secondes.
 DEMANDES_S = 1
@@ -534,7 +535,7 @@ def registre(settings: Settings, app=None, SessionLocal=None, box=None, exportat
     """Toutes les tâches de fond de Keryx, déclarées une fois. Les réglages sont ceux de l'application construite
     (un portail a déjà coupé l'astreinte, le parc et les seuils). Sans `app` : noms et intervalles seulement, pour
     lire l'état (`keryx worker --etat`)."""
-    from . import analyse_llm, astreinte, notify, reglages, routes_parc, synchro
+    from . import analyse_llm, astreinte, controle_audit, notify, reglages, routes_parc, synchro
 
     worker = mode_taches(settings) == "worker"
     portail, console = settings.mode == "portail", settings.mode == "console"
@@ -574,6 +575,11 @@ def registre(settings: Settings, app=None, SessionLocal=None, box=None, exportat
               sonde=(lambda: synchro.tete_file(SessionLocal)) if SessionLocal is not None else None),
         Tache(EXPORT, exporter, settings.syslog_poll_s, "KERYX_SYSLOG_POLL_S", possible=bool(settings.syslog_host),
               reveil=getattr(exportateur, "reveil", None)),
+        # Contrôle du journal d'audit (ADR-0007, complément du 23/12/2026) : la tâche lit elle-même son échéance en
+        # base ; le registre la réveille toutes les cinq minutes au plus, pour qu'un redémarrage ne repousse rien.
+        Tache(CONTROLE, lambda p: controle_audit.tache_controle_journal(SessionLocal, settings),
+              min(settings.audit_controle_s, 300) if settings.audit_controle_s > 0 else 0, "KERYX_AUDIT_CONTROLE_S",
+              possible=not portail),
         # Mode worker : actions que l'API confie au worker (synchronisation immédiate, messages d'essai).
         Tache(DEMANDES, lambda p: traiter_demandes(SessionLocal, sorties or {}, p.arret), DEMANDES_S,
               possible=worker and not portail),

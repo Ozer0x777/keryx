@@ -104,7 +104,7 @@ def settings(tmp_path):
                    secret_key=SECRET_KEY, attachments_dir=str(tmp_path / "pj"), smtp_host=None,
                    clamav_host=None, web_dist=str(tmp_path / "no_web"), wazuh_agents_poll_s=0, astreinte_tick_s=0,
                    notify_retry_interval_s=0,
-                   reglages_seuil_s=0,
+                   reglages_seuil_s=0, audit_controle_s=0,
                    # Tâches de fond dans l'API, quel que soit le mode : les essais du mode worker le demandent eux-mêmes.
                    taches="api")
     if drop:

@@ -152,6 +152,14 @@ class Settings:
     # Taille maximale d'une ligne exportée, en octets (RFC 5424 §6.1, RFC 5426 §3.2) ; plancher 480.
     syslog_max_octets: int = field(default_factory=lambda: _int("KERYX_SYSLOG_MAX_OCTETS", 1024))
     hostname: str = field(default_factory=lambda: os.environ.get("KERYX_HOSTNAME", "keryx"))
+    # Points de contrôle et vérification automatiques du journal d'audit (keryx/controle_audit.py ; ADR-0007, complément
+    # du 23/12/2026) : intervalle en secondes entre deux passages (24 h par défaut, 60 s au moins ; 0 : coupé).
+    audit_controle_s: int = field(default_factory=lambda: _borne(_int("KERYX_AUDIT_CONTROLE_S", 86400), 60, 30 * 86400, zero=True))
+    # Répertoire (volume monté, hors de la base) où chaque point de contrôle est ajouté à un fichier. Vide : aucun fichier.
+    audit_controle_dir: str | None = field(default_factory=lambda: os.environ.get("KERYX_AUDIT_CONTROLE_DIR") or None)
+    # Vérification complète (toute la chaîne, et non depuis le dernier point vérifié) au plus tard après ce délai, en
+    # secondes (7 jours par défaut ; 0 : jamais, la vérification reste incrémentale après la première).
+    audit_verif_complete_s: int = field(default_factory=lambda: max(0, _int("KERYX_AUDIT_VERIF_COMPLETE_S", 7 * 86400)))
 
     # Limites de débit : « memory » (par processus) ou « db » (partagées entre processus, base commune).
     # Par défaut : partagées dès que la base est PostgreSQL.
@@ -249,7 +257,8 @@ class Settings:
 # Intervalles des tâches de fond du registre (keryx/taches.py). Toute nouvelle tâche de fond y ajoute le sien :
 # tests/test_cli_sans_tache.py échoue si une application « sans tâche » garde une tâche active.
 INTERVALLES_TACHES = ("sync_interval_s", "notify_retry_interval_s", "astreinte_tick_s", "reglages_seuil_s",
-                      "wazuh_agents_poll_s", "llm_poll_s", "syslog_poll_s", "notify_envoi_s")
+                      "wazuh_agents_poll_s", "llm_poll_s", "syslog_poll_s", "notify_envoi_s",
+                      "audit_controle_s")
 
 MODES_TACHES = ("api", "worker", "aucune")
 

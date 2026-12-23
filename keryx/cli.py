@@ -9,6 +9,7 @@ Exemples :
   python -m keryx.cli add-mitre --group authentication_failures T1110 "Brute Force" "Credential Access"
   python -m keryx.cli verify-audit [--checkpoint SEQ:SCEAU]
   python -m keryx.cli checkpoint             # sceau de tête à archiver hors de Keryx
+  python -m keryx.cli controle-journal       # vérification automatique et point de contrôle, tout de suite
   python -m keryx.cli set-contacts ACME rssi@acme.example soc@acme.example
   python -m keryx.cli gen-key                # nouvelle KERYX_SECRET_KEY
 """
@@ -157,6 +158,10 @@ def _main(argv: list[str] | None = None) -> int:
     m.add_argument("technique"); m.add_argument("name", nargs="?", default=""); m.add_argument("tactic", nargs="?", default="")
     va = sub.add_parser("verify-audit"); va.add_argument("--checkpoint")
     sub.add_parser("checkpoint")
+    cj = sub.add_parser("controle-journal", help="Journal d'audit : un passage de la vérification automatique, avec "
+                                                 "point de contrôle si la chaîne est intègre (ADR-0007)")
+    cj.add_argument("--reprendre", metavar="SEQ", type=int,
+                    help="après examen d'une rupture : repartir d'un nouveau socle ; répéter le numéro de l'entrée en défaut")
     sc = sub.add_parser("set-contacts"); sc.add_argument("client_key"); sc.add_argument("emails", nargs="*")
     sub.add_parser("gen-key")
     wk = sub.add_parser("worker", help="Exécute les tâches de fond hors du processus de l'API (ADR-0043 ; "
@@ -711,6 +716,35 @@ def _main(argv: list[str] | None = None) -> int:
     if args.cmd == "checkpoint":
         seq, seal = audit.head(db)
         print(f"{seq}:{seal}")
+        return 0
+
+    if args.cmd == "controle-journal":
+        from . import controle_audit
+        if args.reprendre is not None:
+            constate = controle_audit.etat(db, settings)
+            if constate["etat"] != controle_audit.ROMPU or constate["seq_defaut"] != args.reprendre:
+                db.rollback()
+                print("Aucune rupture constatée à cette entrée : rien n'est changé. État actuel : "
+                      f"{constate['etat']}" + (f", entrée {constate['seq_defaut']}." if constate["seq_defaut"] else "."),
+                      file=sys.stderr)
+                return 2
+            repris = controle_audit.reprendre(db, actor)
+            db.commit()
+            print(f"Reprise inscrite au journal (entrée {repris['socle']['seq']}) : la vérification automatique repart "
+                  "de ce point. Ce qui le précède n'est plus relu par la tâche.")
+            return 0
+        db.rollback()
+        r = controle_audit.passe(make_session_factory(db.get_bind()), settings)
+        if r["etat"] == controle_audit.ROMPU:
+            print(f"Chaîne d'audit ROMPUE à l'entrée {r['seq_defaut']} ({r['motif']}).")
+            return 1
+        constate = controle_audit.etat(db, settings)
+        point = constate["point"]
+        print(f"Chaîne d'audit intègre (vérification {r['portee']}, jusqu'à l'entrée {r['verifie_jusqua']})."
+              + (f" Dernier point de contrôle : {point['valeur']}" if point else " Journal vide : aucun point de contrôle."))
+        for cle, quoi in (("erreur_fichier", "Fichier externe"), ("erreur_horodatage", "Horodatage RFC 3161")):
+            if r.get(cle):
+                print(f"{quoi} : {r[cle]}", file=sys.stderr)
         return 0
 
     if args.cmd == "verify-audit":
