@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, reglages, wazuh_regles5 as w5, wazuh_sigma, wazuh_xml
+from . import alerte_wazuh, audit, reglages, wazuh_regles5 as w5, wazuh_sigma, wazuh_xml
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .ids import utcnow
@@ -33,7 +33,7 @@ def creer(ctx, o) -> SimpleNamespace:
     message = wazuh_xml.message
 
     def est(t: Tenant) -> bool:
-        return (wazuh_xml.version_majeure(t.wazuh_manager_version) or 4) >= 5
+        return wz.version_wazuh(t) == "5"       # choix de la Politique, version du manager, puis format des alertes
 
     def partage(db: DbSession, t: Tenant) -> str | None:
         """Raison de tenir l'indexeur du client pour partagé, ou None. Partagé par défaut, comme en 4.x."""
@@ -202,7 +202,8 @@ def creer(ctx, o) -> SimpleNamespace:
                         ev = json.loads(p)
                     except ValueError:
                         continue
-                    if not isinstance(ev, dict) or not isinstance(ev.get("wazuh"), dict):
+                    ev = alerte_wazuh.corps(ev)        # finding conservé avec son enveloppe de recherche (ADR-0047)
+                    if not isinstance(ev.get("wazuh"), dict):
                         continue                       # alerte Wazuh 4.x : elle ne se rejoue pas dans Wazuh 5
                     vise = r.type != "exception" or wazuh_sigma.vise(r.definition, ev)
                     agent = ev["wazuh"].get("agent") if isinstance(ev["wazuh"].get("agent"), dict) else {}

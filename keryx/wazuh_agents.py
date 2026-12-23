@@ -40,6 +40,9 @@ DOWN_ALERT = timedelta(hours=24)       # « hors ligne depuis plus de 24 h »
 SILENT_AFTER = timedelta(hours=24)     # actif, mais aucun événement indexé depuis 24 h
 EVENT_WINDOW = "now-30d"               # fenêtre de recherche du dernier événement dans l'indexeur
 SELECT = "id,name,ip,status,version,os.name,os.version,group,node_name,lastKeepAlive,dateAdd"
+# Wazuh 5 (ADR-0047) : `node_name` n'est plus un champ d'agent. Essayé le 23/12/2026 sur un manager 5.0.0 : le
+# demander vaut un refus (400, erreur 1724, « Not a valid select field »).
+SELECT_5 = "id,name,ip,status,version,os.name,os.version,group,lastKeepAlive,dateAdd"
 _GROUP = re.compile(r"^[A-Za-z0-9._-]{1,128}$")      # noms de groupes Wazuh
 _AGENT_ID = re.compile(r"^[0-9]{3,8}$")
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -208,8 +211,12 @@ def fetch(cfg: ApiConfig) -> Snapshot:
         manager = version_of((_json(data, "version").get("data") or {}).get("api_version")) if status == 200 else None
         conn["manager"] = manager
         agents, offset, truncated = {}, 0, False
+        # Champs demandés selon la version lue juste avant ; version illisible : la liste 4.x d'abord, puis, si le
+        # manager refuse un champ (400), la liste de Wazuh 5.
+        majeure = (version_tuple(manager) or (0,))[0]
+        select_ = SELECT_5 if majeure >= 5 else SELECT
         while True:
-            query = {"limit": PAGE, "offset": offset, "select": SELECT, "sort": "+id"}
+            query = {"limit": PAGE, "offset": offset, "select": select_, "sort": "+id"}
             if cfg.group:
                 query["group"] = cfg.group
             # « + » encodé (%2B) : non encodé, il vaut un espace dans une chaîne de requête, et le vrai manager refuse
@@ -217,6 +224,9 @@ def fetch(cfg: ApiConfig) -> Snapshot:
             status, data = call("GET", "/agents?" + urlencode(query, safe=","), bearer)
             if status in (401, 403):
                 raise ApiError("Le compte de lecture n'a pas le droit de lister les agents (permission agent:read).", "droits")
+            if status == 400 and select_ == SELECT and not majeure and offset == 0:
+                select_ = SELECT_5
+                continue
             if status != 200:
                 raise ApiError(f"L'API du manager Wazuh a répondu par une erreur à la liste des agents ({status}).", f"statut_{status}")
             payload = _json(data, "agents").get("data") or {}
@@ -272,11 +282,12 @@ def _last_events_batch(cfg: wz.IndexerConfig, agent_ids: list[str]) -> dict[str,
     if not agent_ids:
         return {}
     deadline = time.monotonic() + wz.TOTAL_TIMEOUT_S
+    champ = "wazuh.agent.id" if cfg.version == "5" else "agent.id"      # Wazuh 5 : index wazuh-events-v5-* (ADR-0047)
     body = {"size": 0, "track_total_hits": False,
-            "query": {"bool": {"filter": [{"terms": {"agent.id": agent_ids}},
+            "query": {"bool": {"filter": [{"terms": {champ: agent_ids}},
                                           {"range": {cfg.time_field: {"gte": EVENT_WINDOW}}},
                                           *wz.source_filter(cfg)]}},
-            "aggs": {"agents": {"terms": {"field": "agent.id", "size": len(agent_ids)},
+            "aggs": {"agents": {"terms": {"field": champ, "size": len(agent_ids)},
                                 "aggs": {"last": {"max": {"field": cfg.time_field}}}}}}
     sock = wz._connect(cfg, deadline)
     try:

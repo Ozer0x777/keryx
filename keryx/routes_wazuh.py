@@ -60,7 +60,7 @@ def register(app, ctx) -> None:
             raise HTTPException(403, "Le rôle Admin n'a pas accès au contenu des tickets.")
         ctx.require_role(user, "analyst", "manager")
 
-    def indexer_config(tenant: Tenant) -> wz.IndexerConfig:
+    def indexer_config(tenant: Tenant, version: str = "4") -> wz.IndexerConfig:
         if not wz.context_configured(tenant):
             raise HTTPException(409, "Le contexte Wazuh n'est pas configuré pour ce client.")
         session = object_session(tenant)
@@ -78,11 +78,16 @@ def register(app, ctx) -> None:
         except Exception:  # noqa: BLE001 - clé maîtresse changée : le compte n'est plus déchiffrable
             log.error("Contexte Wazuh : compte de lecture indéchiffrable pour le client %s", tenant.key)
             raise HTTPException(409, "Le compte de lecture de l'indexeur Wazuh n'est plus lisible : un Admin doit le ressaisir.") from None
-        return wz.IndexerConfig(endpoint=endpoint, username=username, password=password,
-                                tls_verify=tenant.wazuh_tls_verify, ca_pem=tenant.wazuh_ca_pem,
-                                index_pattern=tenant.wazuh_index_pattern or wz.DEFAULT_INDEX_PATTERN,
-                                time_field=time_field, allow_loopback=settings.wazuh_allow_loopback,
-                                source=tenant.wazuh_indexer_source)
+        cfg = wz.IndexerConfig(endpoint=endpoint, username=username, password=password,
+                               tls_verify=tenant.wazuh_tls_verify, ca_pem=tenant.wazuh_ca_pem,
+                               index_pattern=tenant.wazuh_index_pattern or wz.DEFAULT_INDEX_PATTERN,
+                               time_field=time_field, allow_loopback=settings.wazuh_allow_loopback,
+                               source=tenant.wazuh_indexer_source)
+        try:
+            # Ticket né d'un finding Wazuh 5 : événements de wazuh-events-v5-* ; sinon les alertes 4.x (ADR-0047).
+            return wz.pour_version(cfg, version, wz.EVENTS_PATTERN, wz.groupes_des_autres(session, tenant))
+        except wz.ConfigError as exc:
+            raise HTTPException(409, f"{exc} Un Admin doit corriger la source Wazuh de ce client.") from None
 
     @app.post("/api/v1/tickets/{ref}/wazuh-context", dependencies=[Depends(team_guard)])
     def wazuh_context(ref: str, body: ContextIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
@@ -90,7 +95,7 @@ def register(app, ctx) -> None:
         après. Affichage seul : la réponse porte un sceau qui permettra, sur demande, de conserver exactement ce jeu."""
         t = ctx.load_ticket(db, user, ref)
         tenant = db.get(Tenant, t.tenant_id)
-        cfg = indexer_config(tenant)
+        cfg = indexer_config(tenant, "5" if t.format_alerte == "5" else "4")
         if not t.agent_id:
             raise HTTPException(409, "Ce ticket ne porte pas d'agent Wazuh : le contexte ne peut pas être borné à un agent.")
         if not user_limiter.allow(user.id, db) or not client_limiter.allow(tenant.id, db):
@@ -98,7 +103,7 @@ def register(app, ctx) -> None:
         alert_id, alert_at, payload = wz.origin_alert(db, t)
         origin = "alerte brute conservée" if payload is not None else "ticket (alerte brute non conservée)"
         pivot = alert_at or as_utc(t.detected_at)
-        alert_entry = wz.entry_from_source(payload, "timestamp") if payload is not None else wz.entry_from_source({
+        alert_entry = wz.alert_entry(payload) if payload is not None else wz.entry_from_source({
             "timestamp": pivot.isoformat(), "rule": {"id": t.rule_id, "level": t.rule_level, "description": t.rule_description},
             "agent": {"id": t.agent_id, "name": t.agent_name}}, "timestamp")
         ticket_ref, tenant_id, tenant_key, agent_id = t.ref, t.tenant_id, tenant.key, t.agent_id
@@ -106,7 +111,8 @@ def register(app, ctx) -> None:
         # Aucune transaction ouverte pendant l'appel sortant (SQLite : la session tiendrait le verrou d'écriture).
         db.commit()
         try:
-            found = wz.fetch(cfg, agent_id, pivot, alert_id, body.before, body.after)
+            # Wazuh 5 : l'événement d'origine du finding est écarté du voisinage (il est affiché à part).
+            found = wz.fetch(cfg, agent_id, pivot, wz.origin_event_id(payload) or alert_id, body.before, body.after)
         except wz.IndexerError as exc:
             log.warning("Contexte Wazuh : lecture de l'indexeur du client %s en échec (%s)", tenant_key, exc.reason)
             audit.record(db, user.username, "ticket.wazuh_context_failed", "ticket", ticket_ref, tenant_id,

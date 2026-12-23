@@ -85,6 +85,8 @@ def wazuh_time(when: dt.datetime) -> str:
 def parse_time(value: str) -> dt.datetime:
     if value.startswith("now-") and value.endswith("d"):       # date relative émise par le parc d'agents (ADR-0030)
         return dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=int(value[4:-1]))
+    if value.startswith("now-") and value.endswith("m"):       # battement de cœur de Wazuh 5 (ADR-0047)
+        return dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=int(value[4:-1]))
     v = value[:-1] + "+00:00" if value.endswith("Z") else value
     if len(v) > 5 and v[-5] in "+-" and v[-4:].isdigit():
         v = v[:-2] + ":" + v[-2:]
@@ -117,6 +119,75 @@ def sample_docs(alert_id: str = ALERT_ID, alert_at: dt.datetime = ALERT_AT) -> l
     return docs
 
 
+# ---------------------------------------------------------------- Wazuh 5 : findings et événements (ADR-0047)
+# Forme relevée le 23/12/2026 sur wazuh/wazuh-indexer:5.0.0 : flux de données wazuh-findings-v5-<catégorie> et
+# wazuh-events-v5-<catégorie>, date @timestamp (celle de l'événement), identifiant = _id du document.
+FINDINGS_INDEX = ".ds-wazuh-findings-v5-system-activity-000001"
+EVENTS_INDEX = ".ds-wazuh-events-v5-system-activity-000001"
+RULE5_SSH = "6c47af5a-cb11-52de-b1e4-55daec23d704"
+SOURCE_FIELDS_LEAK = ("agent.id", "wazuh.agent.id", "wazuh.cluster.name", "wazuh.agent.groups")
+
+
+def iso5(when: dt.datetime) -> str:
+    return when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond // 1000:03d}Z"
+
+
+def event5(when: dt.datetime, doc_id: str, agent: str = "001", name: str = "srv-essai-01", groups=("default", "acme"),
+           cluster: str = "essaiw5", ip: str = "198.51.100.23", user: str = "root",
+           log: str | None = None) -> dict:
+    """Un événement Wazuh 5 (Wazuh Common Schema), tel qu'il est écrit dans wazuh-events-v5-*."""
+    log = log or f"Accepted password for {user} from {ip} port 51234 ssh2"
+    return {"_index": EVENTS_INDEX, "_id": doc_id, "_source": {
+        "@timestamp": iso5(when), "message": log,
+        "process": {"name": "sshd", "pid": 999}, "source": {"address": ip, "port": 51234, "ip": ip},
+        "user": {"name": user},
+        "event": {"original": f"Dec 23 22:15:01 {name} sshd[999]: {log}", "category": ["authentication"],
+                  "kind": "event", "outcome": "success"},
+        "wazuh": {"schema": {"version": "1.0.0"}, "cluster": {"node": "node01", "name": cluster},
+                  "agent": {"id": agent, "name": name, "groups": list(groups), "version": "v5.0.0",
+                            "host": {"hostname": name, "ip": ["10.20.0.11"],
+                                     "os": {"name": "Ubuntu", "type": "linux", "platform": "ubuntu"}}},
+                  "protocol": {"location": "/var/log/auth.log", "queue": 49},
+                  "integration": {"name": "linux", "category": "system-activity"}, "space": {"name": "standard"}}}}
+
+
+def finding5(when: dt.datetime, fid: str, level: str = "medium", rule_id: str = RULE5_SSH, event_id: str | None = None,
+             title: str | None = None, espace: str = "standard", **kw) -> dict:
+    """Un finding Wazuh 5 : l'événement, plus la règle qui l'a relevé (wazuh.rule) et le renvoi vers l'événement."""
+    doc = event5(when, fid, **kw)
+    src = doc["_source"]
+    src["event"].update({"index": EVENTS_INDEX, "doc_id": event_id or f"ev-{fid}"})
+    src["wazuh"]["space"] = {"name": espace}
+    src["wazuh"]["rule"] = {
+        "id": rule_id, "level": level, "status": "stable",
+        "title": title or f"SSH root login via password authentication - {src['source']['ip']}",
+        "tags": [level, "linux", "attack.initial-access", "attack.t1078", "attack.t1021.004"],
+        "mitre": {"technique": {"name": ["Remote Services", "Valid Accounts"], "id": ["T1021", "T1078"]},
+                  "subtechnique": {"name": ["SSH"], "id": ["T1021.004"]},
+                  "tactic": {"name": ["Initial Access", "Lateral Movement"], "id": ["TA0001", "TA0008"]}},
+        "compliance": {"pci_dss": ["8.2.7"], "nist_800_53": ["AC-17(1)", "MA-4(1)"]}}
+    return {**doc, "_index": FINDINGS_INDEX}
+
+
+def _stream(index: str) -> str:
+    """Nom sous lequel un index se cherche : celui de son flux de données pour un index `.ds-<flux>-000001`."""
+    if index.startswith(".ds-"):
+        return index[4:].rsplit("-", 1)[0]
+    return index
+
+
+def _nanos(value: str) -> int:
+    """Date d'un document en nanosecondes, comme la valeur de tri d'un champ date_nanos."""
+    head, _, frac = value.rstrip("Z").partition(".")
+    base = dt.datetime.fromisoformat(head).replace(tzinfo=dt.timezone.utc)
+    return int(base.timestamp()) * 1_000_000_000 + int((frac + "000000000")[:9])
+
+
+def _has(value, wanted) -> bool:
+    """Égalité d'un filtre term : sur un champ à plusieurs valeurs, l'une d'elles suffit (comme OpenSearch)."""
+    return wanted in value if isinstance(value, list) else value == wanted
+
+
 def _get(source: dict, path: str):
     cur = source
     for part in path.split("."):
@@ -145,17 +216,25 @@ def _project(source: dict, includes: list[str] | None) -> dict:
 def search(docs: list[dict], index_pattern: str, body: dict, ignore_agent: bool = False) -> dict:
     """Évalue le sous-ensemble de requête que Keryx émet. Une requête hors de ce sous-ensemble lève ValueError (400)."""
     filters = body["query"]["bool"]["filter"]
-    hits = [d for d in docs if fnmatch.fnmatchcase(d["_index"], index_pattern)]
+    hits = [d for d in docs if fnmatch.fnmatchcase(_stream(d["_index"]), index_pattern)]
     field = None
     for f in filters:
         if "term" in f:
             (path, wanted), = f["term"].items()
-            if not (ignore_agent and path == "agent.id"):
-                hits = [d for d in hits if _get(d["_source"], path) == wanted]
+            if not (ignore_agent and path in SOURCE_FIELDS_LEAK):
+                hits = [d for d in hits if _has(_get(d["_source"], path), wanted)]
         elif "terms" in f:
             (path, wanted), = f["terms"].items()
-            if not (ignore_agent and path == "agent.id"):
-                hits = [d for d in hits if _get(d["_source"], path) in wanted]
+            if not (ignore_agent and path in SOURCE_FIELDS_LEAK):
+                hits = [d for d in hits if any(_has(_get(d["_source"], path), w) for w in wanted)]
+        elif "match_none" in f:
+            hits = []
+        elif "bool" in f and "must_not" in f["bool"]:
+            # Wazuh 5, source de type groupe : jamais un agent qui porte aussi le groupe d'un autre client.
+            for clause in f["bool"]["must_not"]:
+                (path, wanted), = clause["terms"].items()
+                if not ignore_agent:
+                    hits = [d for d in hits if not any(_has(_get(d["_source"], path), w) for w in wanted)]
         elif "bool" in f:
             # Filtre de source (ADR-0031) : manager.name OU cluster.name. Le mode « fuite » l'ignore aussi.
             should = f["bool"]["should"]
@@ -186,6 +265,21 @@ def search(docs: list[dict], index_pattern: str, body: dict, ignore_agent: bool 
         return {"took": 1, "timed_out": False, "hits": {"hits": []},
                 "aggregations": {"agents": {"buckets": buckets[: int(spec["terms"].get("size", 10))]}}}
     (sort_field, sort_spec), = body["sort"][0].items()
+    if len(body["sort"]) == 2:
+        # Lecture des findings de Wazuh 5 : tri par date puis par identifiant, reprise par search_after. Comme le vrai
+        # indexeur, un format dans le tri est refusé et la valeur de tri de la date est en nanosecondes.
+        if "format" in sort_spec or list(body["sort"][1]) != ["_id"] or sort_spec["order"] != "asc":
+            raise ValueError("tri non pris en charge par le faux indexeur")
+        cle = lambda d: (_nanos(_get(d["_source"], sort_field)), d["_id"])      # noqa: E731
+        hits.sort(key=cle)
+        if "search_after" in body:
+            apres = (int(body["search_after"][0]), str(body["search_after"][1]))
+            hits = [d for d in hits if cle(d) > apres]
+        hits = hits[: int(body.get("size", 10))]
+        return {"took": 1, "timed_out": False, "_shards": {"total": 8, "successful": 8, "skipped": 0, "failed": 0},
+                "hits": {"max_score": None, "hits": [
+                    {"_index": d["_index"], "_id": d["_id"], "_score": None,
+                     "_source": _project(d["_source"], body.get("_source")), "sort": list(cle(d))} for d in hits]}}
     hits.sort(key=lambda d: parse_time(_get(d["_source"], sort_field)), reverse=sort_spec["order"] == "desc")
     hits = hits[: int(body.get("size", 10))]
     return {"took": 1, "timed_out": False, "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
@@ -195,7 +289,8 @@ def search(docs: list[dict], index_pattern: str, body: dict, ignore_agent: bool 
 
 
 class FakeIndexer:
-    """Modes : ok | 500 | junk | huge | slow | redirect | leak (ignore le filtre d'agent) | bad_shape (JSON sans résultats de recherche).
+    """Modes : ok | 500 | junk | huge | slow | redirect | leak (ignore le filtre d'agent et de source) | bad_shape (JSON
+    sans résultats de recherche) | 403 (compte sans droit de lecture sur l'index).
     `requests` garde chaque requête reçue (chemin, en-têtes, corps) pour les assertions."""
 
     def __init__(self, directory: str, port: int = 0, docs: list[dict] | None = None):
@@ -237,6 +332,9 @@ class FakeIndexer:
                 expected = "Basic " + base64.b64encode(f"{outer.user}:{outer.password}".encode()).decode()
                 if self.headers.get("Authorization") != expected:
                     return self._send(401, b'{"error":"Unauthorized"}', headers={"WWW-Authenticate": 'Basic realm="OpenSearch Security"'})
+                if outer.mode == "403":
+                    return self._send(403, json.dumps({"error": {"type": "security_exception", "reason": "no permissions"},
+                                                       "status": 403}).encode())
                 if outer.mode == "500":
                     return self._send(500, json.dumps({"error": {"type": "exception", "reason": "panne interne DETAIL-INTERNE"}}).encode())
                 if outer.mode == "junk":

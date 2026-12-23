@@ -329,9 +329,9 @@ def test_reglage_abandonne_apres_deploiement_retire_de_la_regle(papp, db, world,
     assert a.get("/api/v1/fichier-regles/ACME/telecharger").status_code == 409
 
 
-def test_version_du_manager_relevee_malgre_l_echec_du_parc(papp, db, world, tmp_path):
-    """Un manager Wazuh 5 refuse encore la liste des agents telle que Keryx la demande : la version lue avant l'échec
-    est gardée, puisque c'est elle qui choisit le générateur de règles."""
+def test_parc_releve_sur_un_manager_wazuh5(papp, db, world, tmp_path):
+    """Un manager Wazuh 5 n'a plus le champ node_name ni d'agent 000 : Keryx ne demande ce champ qu'à un manager 4.x
+    (ADR-0047). La version lue choisit aussi le générateur de règles."""
     d = tmp_path / "api"
     d.mkdir()
     api = FakeWazuhApi(d).start()
@@ -342,10 +342,36 @@ def test_version_du_manager_relevee_malgre_l_echec_du_parc(papp, db, world, tmp_
             "wazuh_api_url": api.url, "wazuh_api_user": "keryx-lecture", "wazuh_api_password": "S3cret-api-de-test!",
             "wazuh_ca_pem": api.ca_pem}).status_code == 200
         api.comptes["keryx-lecture"] = "S3cret-api-de-test!"
-        login(papp, db, "analyst_acme").post("/api/v1/parc/ACME/refresh")
+        assert login(papp, db, "analyst_acme").post("/api/v1/parc/ACME/refresh").status_code == 200
         db.rollback()
         t = db.get(Tenant, world["tenants"]["ACME"].id)
         db.refresh(t)
-        assert t.wazuh_agents_error and t.wazuh_manager_version == "5.0.0"
+        assert t.wazuh_agents_error is None and t.wazuh_manager_version == "5.0.0"
+        demandes = [r["path"] for r in api.requests if r["path"].startswith("/agents")]
+        assert demandes and all("node_name" not in p for p in demandes)
+    finally:
+        api.stop()
+
+
+def test_parc_manager_wazuh5_dont_la_version_n_est_pas_lue(papp, db, world, tmp_path):
+    """Version illisible : le champ node_name est demandé comme à un manager 4.x, le manager 5 le refuse (400, erreur
+    1724) et Keryx refait la demande sans lui au lieu d'échouer (ADR-0047)."""
+    d = tmp_path / "api"
+    d.mkdir()
+    api = FakeWazuhApi(d).start()
+    api.mode = "v5_sans_version"
+    try:
+        adm = login(papp, db, "admin")
+        assert adm.patch("/api/v1/admin/clients/ACME", json={
+            "wazuh_api_url": api.url, "wazuh_api_user": "keryx-lecture", "wazuh_api_password": "S3cret-api-de-test!",
+            "wazuh_ca_pem": api.ca_pem}).status_code == 200
+        api.comptes["keryx-lecture"] = "S3cret-api-de-test!"
+        assert login(papp, db, "analyst_acme").post("/api/v1/parc/ACME/refresh").status_code == 200
+        db.rollback()
+        t = db.get(Tenant, world["tenants"]["ACME"].id)
+        db.refresh(t)
+        assert t.wazuh_agents_error is None
+        demandes = [r["path"] for r in api.requests if r["path"].startswith("/agents")]
+        assert "node_name" in demandes[0] and any("node_name" not in p for p in demandes[1:])
     finally:
         api.stop()

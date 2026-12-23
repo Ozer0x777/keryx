@@ -27,7 +27,7 @@ import re
 import socket
 import ssl
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from urllib.parse import quote, urlsplit
 
@@ -37,7 +37,7 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from . import sortie_http
+from . import alerte_wazuh, sortie_http
 from .ids import as_utc, parse_timestamp_strict, rfc3339
 from .models import RawAlert, Tenant, Ticket
 
@@ -45,6 +45,11 @@ log = logging.getLogger("keryx.wazuh")
 
 ALLOWED_COUNTS = (5, 10, 15)
 DEFAULT_INDEX_PATTERN = "wazuh-alerts-*"
+# Wazuh 5 (ADR-0047) : les alertes (findings) et les événements ont chacun leurs index, de nom fixe. Le motif d'index
+# réglé par client reste celui des alertes 4.x : les anciens index se lisent toujours pour les tickets anciens.
+FINDINGS_PATTERN = "wazuh-findings-v5-*"
+EVENTS_PATTERN = "wazuh-events-v5-*"
+TIME_FIELD_5 = "@timestamp"
 DEFAULT_TIME_FIELD = "@timestamp"
 CONNECT_TIMEOUT_S = 3.0
 TOTAL_TIMEOUT_S = 8.0            # pour l'ensemble de la récupération (connexion + les deux recherches)
@@ -57,6 +62,12 @@ METHOD_LABEL = "Extraction indexeur Wazuh"
 # Champs demandés à l'indexeur (le reste du document n'est pas rapatrié).
 SOURCE_FIELDS = ["id", "rule.id", "rule.level", "rule.description", "agent.id", "agent.name", "manager.name", "cluster.name",
                  "location", "decoder.name", "full_log", "data"]
+# Wazuh 5 : événements au Wazuh Common Schema (wazuh-events-v5-*).
+SOURCE_FIELDS_5 = ["@timestamp", "message", "event", "wazuh.agent.id", "wazuh.agent.name", "wazuh.agent.groups",
+                   "wazuh.cluster", "wazuh.integration", "wazuh.protocol", "source", "destination", "user", "process",
+                   "file", "url", "network", "host.name"]
+# Blocs d'un événement Wazuh 5 montrés à plat dans le contexte (équivalent du bloc data d'une alerte 4.x).
+BLOCS_5 = ("event", "source", "destination", "user", "process", "file", "url", "network")
 
 
 class ConfigError(ValueError):
@@ -165,6 +176,15 @@ def origin_alert(db: DbSession, t: Ticket) -> tuple[str | None, datetime | None,
             payload = json.loads(r.payload)
         except ValueError:
             continue
+        if isinstance(payload, dict) and alerte_wazuh.format_de(payload) == alerte_wazuh.FORMAT_5:
+            # Finding Wazuh 5 (ADR-0047) : agent et date sont dans le document, sous wazuh.agent et @timestamp.
+            doc = alerte_wazuh.corps(payload)
+            agent_id = clean_text(alerte_wazuh.valeur(doc, "wazuh.agent.id"), 32)
+            if agent_id == (t.agent_id or ""):
+                raw_ts = doc.get("@timestamp")
+                when = parse_timestamp_strict(alerte_wazuh.horodatage_iso(raw_ts)) if isinstance(raw_ts, str) else None
+                return r.wazuh_id, when, payload
+            continue
         agent = payload.get("agent") if isinstance(payload, dict) else None
         if not isinstance(payload, dict) or "rule" not in payload:
             continue
@@ -183,7 +203,8 @@ def ticket_view(db: DbSession, t: Ticket, tenant: Tenant) -> dict | None:
     if tenant.wazuh_dashboard_url:
         alert_id, when, _ = origin_alert(db, t)
         link = alert_link(tenant.wazuh_dashboard_url, alert_id=alert_id, agent_id=t.agent_id, rule_id=t.rule_id,
-                          when=when or as_utc(t.detected_at), index_pattern=tenant.wazuh_index_pattern)
+                          when=when or as_utc(t.detected_at),
+                          index_pattern=FINDINGS_PATTERN if t.format_alerte == "5" else tenant.wazuh_index_pattern)
     context = context_configured(tenant) and bool(t.agent_id)
     if not link and not context:
         return None
@@ -297,18 +318,38 @@ def parse_indexer_url(value: str, allow_loopback: bool = False) -> Endpoint:
     return Endpoint(host, port or 443, path)
 
 
-_SOURCE = re.compile(r"^(manager|cluster):([A-Za-z0-9][A-Za-z0-9._-]{0,127})$")
-SOURCE_KINDS = ("manager", "cluster")
+_SOURCE = re.compile(r"^(manager|cluster|groupe):([A-Za-z0-9][A-Za-z0-9._-]{0,127})$")
+SOURCE_KINDS = ("manager", "cluster", "groupe")
+# Champ de l'indexeur qui porte la source, selon la version de Wazuh (ADR-0031, ADR-0047). Wazuh 4.x : le manager ou
+# le cluster ; une alerte 4.x ne porte pas les groupes de son agent. Wazuh 5 : le cluster de managers
+# (wazuh.cluster.name) ou un groupe d'agents (wazuh.agent.groups) ; le nœud (wazuh.cluster.node) n'est unique que dans
+# son cluster et ne borne donc rien.
+CHAMPS_SOURCE = {"4": {"manager": "manager.name", "cluster": "cluster.name"},
+                 "5": {"cluster": "wazuh.cluster.name", "groupe": "wazuh.agent.groups"}}
 
 
 def validate_source(value: str) -> str:
-    """Source Wazuh d'un client : « manager:<nom> » (champ manager.name) ou « cluster:<nom> » (champ cluster.name)."""
+    """Source Wazuh d'un client : « manager:<nom> » (champ manager.name, Wazuh 4.x), « cluster:<nom> » (cluster.name en
+    4.x, wazuh.cluster.name en 5) ou « groupe:<nom> » (groupe d'agents, wazuh.agent.groups, Wazuh 5)."""
     v = (value or "").strip()
     m = _SOURCE.match(v)
     if not m:
-        raise ConfigError("Source Wazuh invalide : « manager:<nom du manager> » ou « cluster:<nom du cluster> » "
-                          "(lettres, chiffres, « . », « - », « _ »).")
+        raise ConfigError("Source Wazuh invalide : « manager:<nom du manager> », « cluster:<nom du cluster> » ou "
+                          "« groupe:<groupe d'agents> » (lettres, chiffres, « . », « - », « _ »).")
+    if m.group(1) == "groupe" and m.group(2).lower() == "default":
+        raise ConfigError("Le groupe « default » contient tous les agents enregistrés sans groupe : il ne désigne pas un client.")
     return f"{m.group(1)}:{m.group(2)}"
+
+
+def source_inutilisable(source: str | None, version: str) -> str | None:
+    """Raison pour laquelle la source réglée ne peut pas borner une lecture dans cette version de Wazuh, ou None."""
+    parsed = parse_source(source)
+    if parsed is None or parsed[0] in CHAMPS_SOURCE[version]:
+        return None
+    if version == "5":
+        return ("La source Wazuh de ce client désigne un manager : en Wazuh 5 elle doit désigner le cluster "
+                "(« cluster:<nom> ») ou un groupe d'agents (« groupe:<nom> »).")
+    return "La source Wazuh de ce client désigne un groupe d'agents, que les alertes de Wazuh 4.x ne portent pas."
 
 
 def parse_source(value: str | None) -> tuple[str, str] | None:
@@ -321,16 +362,63 @@ def source_filter(cfg: IndexerConfig) -> list[dict]:
     """Filtre de l'indexeur sur la source du client : le champ de son type seulement (manager.name, ou cluster.name dans
     un cluster, où manager.name est le nœud qui a traité l'alerte). Vide si aucune source n'est réglée."""
     parsed = parse_source(cfg.source)
-    return [{"term": {f"{parsed[0]}.name": parsed[1]}}] if parsed else []
+    if not parsed:
+        return []
+    champ = CHAMPS_SOURCE[cfg.version].get(parsed[0])
+    if champ is None:
+        return [{"match_none": {}}]       # source sans champ dans cette version : rien n'est lu (voir source_inutilisable)
+    out: list[dict] = [{"term": {champ: parsed[1]}}]
+    if cfg.groupes_exclus and parsed[0] == "groupe":
+        out.append({"bool": {"must_not": [{"terms": {champ: sorted(cfg.groupes_exclus)}}]}})
+    return out
 
 
-def from_source(src: dict, source: str | None) -> bool:
-    """Vrai si l'événement vient de la source du client (toujours vrai sans source réglée)."""
+def from_source(src: dict, source: str | None, version: str = "4", groupes_exclus: tuple = ()) -> bool:
+    """Vrai si l'événement vient de la source du client (toujours vrai sans source réglée). Un événement qui porte
+    aussi le groupe d'un autre client est refusé : un agent Wazuh peut appartenir à plusieurs groupes."""
     parsed = parse_source(source)
     if not parsed:
         return not source
-    field = src.get(parsed[0])
-    return isinstance(field, dict) and field.get("name") == parsed[1]
+    champ = CHAMPS_SOURCE.get(version, {}).get(parsed[0])
+    if champ is None:
+        return False
+    vu = alerte_wazuh.valeur(src, champ)
+    if parsed[0] == "groupe":
+        groupes = [g for g in vu if isinstance(g, str)] if isinstance(vu, list) else [vu] if isinstance(vu, str) else []
+        return parsed[1] in groupes and not set(groupes) & set(groupes_exclus)
+    return vu == parsed[1]
+
+
+def version_wazuh(tenant: Tenant) -> str:
+    """Version de Wazuh du client, « 4 » ou « 5 » (ADR-0047) : le choix du manager d'équipe dans la Politique prime ;
+    sinon la version lue sur l'API du manager par le relevé du parc ; sinon le format de la dernière alerte reçue ;
+    sinon 4."""
+    if tenant.wazuh_version_forcee in ("4", "5"):
+        return tenant.wazuh_version_forcee
+    m = re.match(r"\s*v?(\d+)\.", tenant.wazuh_manager_version or "")
+    if m:
+        return "5" if int(m.group(1)) >= 5 else "4"
+    return "5" if tenant.wazuh_format_vu == "5" else "4"
+
+
+def motifs_lus(tenant: Tenant) -> list[str]:
+    """Motifs d'index que Keryx peut lire pour ce client : celui de ses alertes 4.x, et ceux de Wazuh 5 quand le client
+    y est passé ou que la lecture de ses findings est activée."""
+    out = [tenant.wazuh_index_pattern or DEFAULT_INDEX_PATTERN]
+    if tenant.wazuh5_ingestion or version_wazuh(tenant) == "5":
+        out += [FINDINGS_PATTERN, EVENTS_PATTERN]
+    return out
+
+
+def groupes_des_autres(db: DbSession, tenant: Tenant) -> tuple:
+    """Groupes d'agents qui sont la source d'un AUTRE client : un événement qui en porte un n'est pas rattaché à ce
+    client, même s'il porte aussi son groupe [PDIS IV.3.8.g]."""
+    out = set()
+    for other in db.scalars(select(Tenant).where(Tenant.id != tenant.id, Tenant.wazuh_indexer_source.is_not(None))):
+        parsed = parse_source(other.wazuh_indexer_source)
+        if parsed and parsed[0] == "groupe":
+            out.add(parsed[1])
+    return tuple(sorted(out))
 
 
 def _prefix(pattern: str) -> str:
@@ -363,11 +451,11 @@ def source_conflict(db: DbSession, tenant: Tenant, strict: bool = True) -> Tenan
     clients un par un ; la lecture (`strict=True`) reste refusée tant que tous ne sont pas réglés."""
     if not tenant.wazuh_indexer_url:
         return None
-    pattern = tenant.wazuh_index_pattern or DEFAULT_INDEX_PATTERN
+    patterns = motifs_lus(tenant)
     mine = parse_source(tenant.wazuh_indexer_source)
     for other in db.scalars(select(Tenant).where(Tenant.id != tenant.id, Tenant.wazuh_indexer_url.is_not(None))
                             .order_by(Tenant.key)):
-        if not patterns_overlap(pattern, other.wazuh_index_pattern or DEFAULT_INDEX_PATTERN):
+        if not any(patterns_overlap(a, b) for a in patterns for b in motifs_lus(other)):
             continue
         theirs = parse_source(other.wazuh_indexer_source)
         if mine is None:
@@ -432,6 +520,21 @@ class IndexerConfig:
     time_field: str = DEFAULT_TIME_FIELD
     allow_loopback: bool = False
     source: str | None = None      # manager.name ou cluster.name des événements du client (ADR-0031)
+    version: str = "4"             # « 4 » : alertes wazuh-alerts-* ; « 5 » : index et champs de Wazuh 5 (ADR-0047)
+    groupes_exclus: tuple = ()     # groupes d'agents des autres clients (source de type « groupe »)
+
+
+def pour_version(cfg: IndexerConfig, version: str, index: str | None = None, groupes_exclus: tuple = ()) -> IndexerConfig:
+    """Le même accès, réglé pour la version de Wazuh de ce qui est lu : en Wazuh 5, les index de nom fixe (`index` :
+    findings ou événements) et le champ de date `@timestamp`. Lève ConfigError si la source réglée ne peut pas borner
+    la lecture dans cette version (elle serait sinon lue sans borne, ou jamais)."""
+    raison = source_inutilisable(cfg.source, version)
+    if raison:
+        raise ConfigError(raison)
+    if version != "5":
+        return cfg
+    return replace(cfg, version="5", index_pattern=index or EVENTS_PATTERN, time_field=TIME_FIELD_5,
+                   groupes_exclus=tuple(groupes_exclus))
 
 
 def _tls_context(cfg: IndexerConfig) -> ssl.SSLContext:
@@ -508,9 +611,9 @@ def search_body(cfg: IndexerConfig, agent_id: str, pivot: str, direction: str, s
     return {
         "size": size,
         "track_total_hits": False,
-        "_source": [*SOURCE_FIELDS, cfg.time_field],
+        "_source": SOURCE_FIELDS_5 if cfg.version == "5" else [*SOURCE_FIELDS, cfg.time_field],
         "query": {"bool": {"filter": [
-            {"term": {"agent.id": agent_id}},
+            {"term": {"wazuh.agent.id" if cfg.version == "5" else "agent.id": agent_id}},
             {"range": {cfg.time_field: {"lt" if before else "gte": pivot, "format": "strict_date_optional_time"}}},
             *source_filter(cfg),
         ]}},
@@ -599,11 +702,12 @@ def fetch(cfg: IndexerConfig, agent_id: str, pivot: datetime, alert_id: str | No
         out = []
         for h in hits:
             src = h.get("_source")
-            agent = src.get("agent") if isinstance(src, dict) else None
-            if not isinstance(agent, dict) or str(agent.get("id")) != agent_id or not from_source(src, cfg.source):
+            vu = alerte_wazuh.valeur(src, "wazuh.agent.id" if cfg.version == "5" else "agent.id") if isinstance(src, dict) else None
+            if vu is None or isinstance(vu, (dict, list)) or str(vu) != agent_id \
+                    or not from_source(src, cfg.source, cfg.version, cfg.groupes_exclus):
                 dropped += 1          # jamais l'événement d'un autre agent ou d'un autre manager, même renvoyé par l'indexeur
                 continue
-            entry = entry_from_source(src, cfg.time_field)
+            entry = entry_from_event5(src, h.get("_id")) if cfg.version == "5" else entry_from_source(src, cfg.time_field)
             if alert_id and entry["id"] == alert_id:
                 continue              # l'alerte d'origine est affichée à part, depuis la copie conservée par Keryx
             when = parse_timestamp_strict(entry["timestamp"])
@@ -675,7 +779,7 @@ def entry_from_source(src: dict, time_field: str = DEFAULT_TIME_FIELD) -> dict:
         "timestamp": rfc3339(when),                       # UTC, ou None si la date de l'événement est illisible
         "timestamp_brut": clean_text(raw_ts, 40),
         "id": clean_text(src.get("id"), 64),
-        "rule_id": clean_text(rule.get("id"), 32),
+        "rule_id": clean_text(rule.get("id"), 64),
         "rule_level": clean_text(rule.get("level"), 4),
         "rule_description": clean_text(rule.get("description"), 500),
         "agent_id": clean_text(agent.get("id"), 32),
@@ -685,6 +789,49 @@ def entry_from_source(src: dict, time_field: str = DEFAULT_TIME_FIELD) -> dict:
         "full_log": clean_text(src.get("full_log"), 8000, multiline=True),
         "data": data,
     }
+
+
+def entry_from_event5(src: dict, doc_id=None) -> dict:
+    """Événement Wazuh 5 (wazuh-events-v5-*) ou finding, ramené aux mêmes champs de texte bornés qu'une alerte 4.x :
+    l'écran et le jeu conservé ont une seule forme. Un événement n'a pas de règle : la description est son message."""
+    def d(v):
+        return v if isinstance(v, dict) else {}
+    w = d(src.get("wazuh"))
+    rule, agent, evenement = d(w.get("rule")), d(w.get("agent")), d(src.get("event"))
+    raw_ts = src.get(TIME_FIELD_5)
+    when = parse_timestamp_strict(alerte_wazuh.horodatage_iso(raw_ts)) if isinstance(raw_ts, str) else None
+    data: dict[str, str] = {}
+    for bloc in BLOCS_5:
+        valeur = src.get(bloc)
+        if bloc == "event" and isinstance(valeur, dict):
+            valeur = {k: v for k, v in valeur.items() if k not in ("original", "index", "doc_id")}
+        _flatten(valeur, bloc, data)
+    return {
+        "timestamp": rfc3339(when), "timestamp_brut": clean_text(raw_ts, 40),
+        "id": clean_text(doc_id, 64),
+        "rule_id": clean_text(rule.get("id"), 64), "rule_level": clean_text(rule.get("level"), 16),
+        "rule_description": clean_text(rule.get("title") or src.get("message"), 500),
+        "agent_id": clean_text(agent.get("id"), 32), "agent_name": clean_text(agent.get("name"), 200),
+        "location": clean_text(d(w.get("protocol")).get("location"), 300),
+        "decoder": clean_text(d(w.get("integration")).get("name"), 100),
+        "full_log": clean_text(evenement.get("original") or src.get("message"), 8000, multiline=True),
+        "data": data,
+    }
+
+
+def alert_entry(payload: dict) -> dict:
+    """Entrée « alerte d'origine » du contexte, depuis l'alerte brute conservée, dans son format (4.x ou finding 5)."""
+    if alerte_wazuh.format_de(payload) == alerte_wazuh.FORMAT_5:
+        return entry_from_event5(alerte_wazuh.corps(payload), payload.get("_id"))
+    return entry_from_source(payload, "timestamp")
+
+
+def origin_event_id(payload: dict | None) -> str | None:
+    """Identifiant, dans les index d'événements de Wazuh 5, de l'événement qui a produit le finding (event.doc_id)."""
+    if not isinstance(payload, dict) or alerte_wazuh.format_de(payload) != alerte_wazuh.FORMAT_5:
+        return None
+    v = alerte_wazuh.valeur(alerte_wazuh.corps(payload), "event.doc_id")
+    return clean_text(v, 64) or None
 
 
 # ---------------------------------------------------------------- jeu récupéré : document, empreinte, sceau
