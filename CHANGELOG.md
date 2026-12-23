@@ -4,6 +4,45 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.19.1] : 2026-12-23
+
+Correctifs de la revue de code et de sécurité de la 0.19.0 : 34 constats (3 élevés, 10 moyens, 21 faibles, aucun critique), chacun couvert par un test de non-régression. Aucune fuite entre clients n'avait été obtenue par l'API.
+
+**À lire avant la mise à jour** : migration 0045 (colonne `audit_export.seq_confirme` ; sous PostgreSQL, déclencheur d'ajout seul sur `audit_log` et `audit_portails`), appliquée par le service `migrations` du kit. Relancer `./install.sh`.
+- **Journal d'audit en ajout seul dans la base** : le rôle applicatif n'a plus `UPDATE`, `DELETE` ni `TRUNCATE` sur `audit_log`. Un script d'exploitation maison qui modifiait le journal échouera : passer par le rôle propriétaire (`docs/exploitation.md`).
+- **Export syslog** : à chaque redémarrage du processus qui exporte, le récepteur reçoit de nouveau les dernières entrées (au moins 200, et tout ce qui a moins de 5 minutes). Écarter les doublons sur le couple numéro et sceau.
+- **Portails séparés, kit Docker** : le port de synchronisation 8443 passe du conteneur `keryx` au nouveau service `relais-synchro`, et `keryx` n'a plus aucune sortie réseau. Mettre à jour les portails d'abord, la console en dernier ; sur chaque portail, relancer `./install.sh` (procédure dans `docs/deploiement-portail.md`, section 4). Les deux sens restent compatibles pendant la mise à jour.
+- **Pièces jointes** : une archive ZIP précédée de données (octets placés devant, exécutable auto-extractible) est désormais isolée comme « non analysable ». Les pièces déjà déposées ne sont pas reclassées.
+- **Connexion** : la limite de débit dépend maintenant de l'adresse ; `FORWARDED_ALLOW_IPS` doit désigner le reverse proxy (déjà le cas dans le kit).
+- **Kit** : `KERYX_BACKUP_KEEP=0` ou une valeur non entière arrête désormais le service `sauvegarde` au démarrage. Profil `sso` : une adresse de Keycloak avec un « ; » dans le chemin répond 400.
+- Installation à un seul rôle superutilisateur (hors kit) : une ligne « CLOISONNEMENT AFFAIBLI » apparaît au démarrage, car la Row-Level Security ne s'applique pas à ce rôle.
+
+### Sécurité
+
+- Synchronisation : un objet que le portail ignore après une réponse perdue n'est plus tenu pour appliqué par la console ; la désactivation d'un compte client, un commentaire repassé en interne ou une pièce retirée arrivent toujours au portail (revue E1).
+- Une alerte ne peut plus faire grossir un ticket sans limite : techniques MITRE dédoublonnées et bornées (20 techniques, 20 tactiques, 200 caractères par nom) ; une alerte de 45 ko donnait un ticket de 47 Mo (revue E2).
+- Un portail défectueux ou compromis n'arrête plus la synchronisation des autres clients ni la libération de leurs notifications (revue E3).
+- Pièces jointes : une archive chiffrée précédée de quelques octets n'échappe plus à l'isolement ; la pièce et chaque entrée sont lues par leur répertoire central (revue M1).
+- Journal d'un portail : une entrée dont la date ou un sceau est mal formé est refusée au rapatriement et neutralisée à l'export ; un portail ne peut plus injecter de ligne dans le flux syslog de la console (revue M2).
+- Journal d'audit en ajout seul sous PostgreSQL (déclencheur, droits retirés au rôle applicatif) ; le contrôle automatique ne suit plus un point de reprise écrit directement en base (revue M3).
+- La console lit en flux et borne ce qu'un portail lui renvoie (pièce, archive d'un dépôt isolé) (revue M7).
+- Connexion : un inconnu ne peut plus bloquer le compte d'un autre. Échecs comptés par identifiant et par adresse, avec un plafond par identifiant ; décision prise avant toute vérification du mot de passe (revue M9 ; ADR-0010 ; OWASP ASVS 5.0.0 6.3.1, 6.1.1).
+- Kit du portail : le conteneur `keryx` n'est plus que sur des réseaux internes ; le port de synchronisation est publié par le service `relais-synchro` (même image, relais TCP sans secret ni volume, durci) (revue M10).
+- Second facteur : des essais simultanés ne dépassent plus le plafond d'échecs ; la limite de débit en base est exacte sous des requêtes simultanées (revue F1). Le mot de passe actuel demandé pour le changer ou régénérer les codes de secours est limité à 10 échecs par 5 minutes (revue F3). Délier un compte du SSO ferme ses sessions SSO (revue F20).
+- Un rôle PostgreSQL superutilisateur ou `BYPASSRLS` donné à l'application est signalé au démarrage et par `keryx roles-base --etat` (revue F4). Le filtre de l'ORM borne aussi les six tables filles, sous SQLite comme sous PostgreSQL (revue F21).
+- Modèle de langage : la connexion part vers l'adresse contrôlée, sans seconde résolution du nom (revue F6). Le titre d'un ticket est rendu inerte dans Mattermost, Slack et Teams (mentions, liens) (revue F7).
+- Kit, Keycloak : un chemin portant un « ; » est refusé avant le filtre de la console d'administration (revue F18). Rejeu des dépôts du portail : bornes du formulaire repassées (revue F19). Interface : les actions en attente d'un compte ne sont plus rejouées sous le compte suivant sur le même navigateur (revue F16).
+
+### Corrigé
+
+- Export syslog TCP ou TLS : ce qui avait été remis au réseau sans arriver est renvoyé après une coupure et à chaque démarrage (curseur confirmé en base ; `KERYX_SYSLOG_REJEU`, `KERYX_SYSLOG_REJEU_S`) (revue M4).
+- Synchronisation sous PostgreSQL : un changement validé en retard ne passe plus sous le curseur du portail (revue M5). Une panne passagère de la console pendant le rejeu ne détruit plus le dépôt du client : la saisie attend et est rejouée (revue M6).
+- Rapports PDF : plus d'erreur 500 sur un contenu long ou mal emboîté ; un rapport non produit n'est plus inscrit au journal (revue M8).
+- Erreurs 500 supprimées : fiche d'un ticket dont l'alerte porte un nom de collecteur invalide (revue F5), analyse d'une alerte dont `data` n'est pas un objet (revue F10), import ATT&CK mal formé (422) (revue F11), réponses mal formées de Wazuh 4 et 5 (revue F12), webhook avec un caractère non ASCII, refusé à l'enregistrement (revue F13).
+- Déconnexions annoncées par le fournisseur d'identité : seuls les jetons refusés comptent dans la limite (revue F2).
+- Tâches de fond : un passage dont le bail est perdu s'arrête et est inscrit en erreur (revue F8). Une reprise du contrôle du journal n'est plus écrasée par un passage en cours (revue F9).
+- Kit : `KERYX_VERIFIER_SIGNATURE=non` est pris en compte par `install.sh` (revue F14) ; `KERYX_BACKUP_KEEP=0` ne supprime plus toutes les sauvegardes (revue F15) ; le fichier des points de contrôle est monté aussi pour le worker (revue F17).
+
 ## [0.19.0] : 2026-12-23
 
 **À lire avant la mise à jour** : migration 0044 (Row-Level Security), sans effet sur les données, réversible (`alembic downgrade 0043`), sans effet sous SQLite. Fin de l'architecture issue de l'audit de la 0.16.0 (ADR-0041, ADR-0045).
