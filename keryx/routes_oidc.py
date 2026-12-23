@@ -144,6 +144,7 @@ def register(app, ctx) -> None:
     # Jetons de déconnexion déjà reçus (« jti ») : un rejeu ne ferme pas une session ouverte depuis. Mémoire du processus,
     # 10 minutes, ce qui couvre la tolérance d'horloge et la durée de vie courte de ces jetons.
     seen_jti: dict[str, float] = {}
+    backchannel_refus = ctx.limiter("oidc_backchannel_refus", settings.login_ip_limit, 300)
 
     @app.post("/api/v1/auth/oidc/{name}/backchannel-logout")
     def backchannel_logout(name: str, request: Request, logout_token: str = Form(default="", max_length=8192),
@@ -155,11 +156,14 @@ def register(app, ctx) -> None:
         if name not in providers:
             return JSONResponse({"error": "invalid_request"}, status_code=400, headers=no_store)
         ip = ctx.client_ip(request)
-        if not ctx.login_ip_limiter.allow(ip, db):
+        # Seuls les jetons refusés sont comptés (30 en 5 minutes par adresse) : un jeton valide est signé par le
+        # fournisseur, qui annonce toutes ses déconnexions depuis une seule adresse et ne réessaie pas.
+        if backchannel_refus.atteint(ip, db):
             return JSONResponse({"error": "invalid_request"}, status_code=429, headers=no_store)
         try:
             claims = discoveries[name].verify_logout(logout_token)
         except OidcError as exc:
+            backchannel_refus.noter(ip, db)
             audit.record(db, "anonyme", "auth.sso_backchannel_refused", None, None, None,
                          {"provider": name, "reason": audit._neutralize(str(exc))[:200], "ip": ip})
             commit(db)
@@ -198,6 +202,9 @@ def register(app, ctx) -> None:
         if u is None:
             raise HTTPException(404, "Utilisateur introuvable.")
         u.oidc_issuer = u.oidc_sub = None
-        audit.record(db, user.username, "user.sso_unlinked", "user", u.id)
+        # Les sessions ouvertes par ce lien sont fermées : délier une identité compromise coupe l'accès tout de suite.
+        fermees = db.execute(delete(Session).where(Session.user_id == u.id, Session.sso_provider.is_not(None))
+                             .execution_options(synchronize_session=False)).rowcount
+        audit.record(db, user.username, "user.sso_unlinked", "user", u.id, None, {"sessions_fermees": fermees})
         commit(db)
         return {"status": "ok"}
