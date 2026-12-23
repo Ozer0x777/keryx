@@ -65,6 +65,13 @@
     cloisonnement tient au chargement de leur ticket ou de leur réglage, lui filtré. Une requête qui les lirait par un
     identifiant de ticket reçu de l'extérieur, sans charger le ticket, ne serait pas arrêtée. Leur donner un
     `tenant_id` demande une migration, à faire avec la RLS, qui en a besoin aussi.
+    Complément du 23/12/2026 (revue de la 0.19.0) : les six tables filles protégées par la Row-Level Security
+    (`rls.FILLES` : commentaires, événements d'un ticket, chaîne de possession, évaluations des analyses,
+    événements et preuves d'un réglage) sont maintenant filtrées par l'ORM aussi, sous SQLite comme sous
+    PostgreSQL : une requête de l'ORM qui en lit ou en modifie une reçoit la condition « ligne parente dans la
+    portée » ; sans portée déclarée elle ne rend aucune ligne, comme sous la RLS. Restent hors du filtre : le SQL
+    brut (borné par la RLS sous PostgreSQL seulement, par rien sous SQLite), les objets ajoutés un à un à la session
+    (contrôlés par la route), la cloche et les saisies du portail.
   - **Relecture d'un objet déjà en session** (`refresh`, attribut expiré) : non filtrée, l'objet a passé le filtre à
     son chargement.
   - **Portée système** : une tâche de fond voit tous les clients, comme avant. Le filtre ne protège pas d'une erreur
