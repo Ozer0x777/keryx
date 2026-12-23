@@ -18,6 +18,7 @@
 | `keycloak-db` | `sso` | `postgres:16.16-bookworm`, épinglée | 999 | volume `keycloak_db_data`, tmpfs |
 | `garage` | `objets` | `deploy/docker/garage/Dockerfile` sur `dxflrs/garage:v1.3.1` épinglée | 10002 | volumes `garage_meta`, `garage_data` |
 | `sauvegarde` | `sauvegarde` | la même que `keryx` | 10001 | volume `sauvegardes` |
+| `worker` | `worker` (imposé pour une console) | la même que `keryx`, commande `keryx worker` | 10001 | volume `keryx_data` (`/data`), tmpfs `/tmp` |
 
 Trois images sont reconstruites, pour une raison précise chacune. Caddy : le pare-feu applicatif Coraza et l'OWASP CRS (ADR-0035) sont un module compilé dans le binaire, par xcaddy depuis l'image officielle de construction ; les modules Go sont vérifiés par la base de sommes publique de Go. Keycloak : sa phase de construction (`kc.sh build`) est faite dans l'image, sinon il réécrit `/opt/keycloak/lib/quarkus` à chaque démarrage et ne supporte pas une racine en lecture seule. Garage : l'image officielle ne contient que le binaire ; la nôtre ajoute les deux dossiers de données au nom d'un utilisateur sans privilège, pour que les volumes montés dessus lui appartiennent sans `chown` à l'exécution. Les images de base du `Dockerfile` de Keryx (`node:22-slim`, `python:3.12-slim`) ne sont pas épinglées par empreinte : à faire avant une mise en production (voir section 7).
 
@@ -81,13 +82,13 @@ La fiche rappelle aussi ses risques résiduels : le démon Docker tourne sous ro
 | `entree` | hôte ↔ `caddy` (ports publiés ; sortie de Caddy vers l'autorité ACME) | non |
 | `proxy-keryx` | `caddy` ↔ `keryx` (sous-réseau fixe) | oui |
 | `proxy-keycloak` | `caddy` ↔ `keycloak` (sous-réseau fixe) | oui |
-| `keryx-postgres` | `keryx` ↔ `postgres` | oui |
+| `keryx-postgres` | `keryx`, `worker` ↔ `postgres` | oui |
 | `sauvegarde-postgres` | `sauvegarde` ↔ `postgres` | oui |
-| `keryx-clamav` | `keryx` ↔ `clamav` | oui |
-| `keryx-garage` | `keryx` ↔ `garage` | oui |
+| `keryx-clamav` | `keryx`, `worker` ↔ `clamav` | oui |
+| `keryx-garage` | `keryx`, `worker` ↔ `garage` | oui |
 | `keycloak-postgres` | `keycloak` ↔ `keycloak-db` | oui |
 | `keycloak-keryx` | `keycloak` → `keryx` (déconnexion par le canal arrière, profil `sso`) | oui |
-| `keryx-sortie` | `keryx` → extérieur | **oui par défaut** ; `KERYX_SORTIE_FERMEE=false` l'ouvre |
+| `keryx-sortie` | `keryx`, `worker` → extérieur | **oui par défaut** ; `KERYX_SORTIE_FERMEE=false` l'ouvre |
 | `clamav-sortie` | `clamav` → extérieur (signatures) | non ; `KERYX_CLAMAV_SORTIE_FERMEE=true` le ferme |
 
 | N° | Source | Destination | Port | Protocole | Réseau | Quand |
@@ -116,6 +117,8 @@ La fiche rappelle aussi ses risques résiduels : le démon Docker tourne sous ro
 | 22 | Administrateur | démon Docker de l'hôte | SSH de l'hôte | hors kit | : | administration |
 | 23 | `keycloak` | `keryx` | 8000/tcp | HTTP, jeton de déconnexion signé (canal arrière) | `keycloak-keryx` | profil `sso` |
 | 24 | `keryx` | serveur du modèle de langage local | 18085/tcp ou celui réglé | HTTP ou HTTPS, vers la machine de l'équipe (adresse de la passerelle du réseau, pas `127.0.0.1`) ou une adresse privée ; adresse contrôlée au démarrage, aucune redirection suivie ; adresse publique refusée sauf `KERYX_LLM_AUTORISER_PUBLIC=true`, en HTTPS (ADR-0039, complément du 22/12/2026) | `keryx-sortie` | sortie ouverte, `KERYX_LLM_ACTIF=true` |
+
+**Avec le profil `worker`** (`KERYX_TACHES=worker`, ADR-0043), la source des flux périodiques change : les flux 15 (relais SMTP), 18 (syslog), 20 (webhooks d'astreinte) et 24 (modèle de langage) partent du conteneur `worker` et plus de `keryx`, de même que le relevé périodique du parc (API Wazuh, sur `keryx-sortie`). Le worker a aussi les flux 5 (PostgreSQL), 7 (ClamAV) et 13 (Garage). Il ne publie aucun port, n'est sur aucun réseau du reverse proxy ni de Keycloak, et rien ne se connecte à lui. `keryx` garde les sorties faites à la demande d'un utilisateur : 16 (horodatage), 17 (indexeur Wazuh), 19 (VirusTotal), et 11 (Keycloak). Les deux conteneurs partagent le réseau `keryx-sortie` : la séparation des sorties est faite par l'application, pas encore par le réseau (ADR-0043, points ouverts). Dans le kit d'une console, le flux vers les portails (`docs/deploiement-portail.md`, P1) part du worker seul, par le réseau `synchro-sortie` que `keryx` n'a pas.
 
 Quatre flux internes sont en clair (4, 10, 13, 23) : chacun reste sur un réseau `internal` à deux conteneurs, sur la même machine. Le flux 23 ne porte qu'un jeton de déconnexion signé par Keycloak, que Keryx vérifie. Pour le flux 13, Keryx chiffre chaque pièce avant l'envoi et signe chaque requête : ni le contenu ni le secret ne circulent (ADR-0019). Si ces services sont répartis sur plusieurs machines, ces flux doivent passer en TLS (PDIS IV.3.8.e).
 
@@ -152,6 +155,17 @@ Garage 1.3.1, un nœud. `install.sh` lance le script du dépôt `deploy/garage/i
 
 ### `sauvegarde`
 Un conteneur de l'image de Keryx lance `keryx backup` au démarrage puis toutes les `KERYX_BACKUP_INTERVAL_S` secondes (un jour par défaut) et garde les `KERYX_BACKUP_KEEP` dernières archives (14). L'archive est chiffrée par Keryx (ADR-0015). Constaté : archive écrite, déchiffrée et vérifiée par `keryx restore` (empreintes du manifeste). **Écarts** : le volume est sur la même machine que les données (PDIS IV.3.6.c veut un dispositif de sauvegarde « dédié et hébergé dans une zone d'administration ») ; seules la base et les pièces sur disque sont couvertes, pas la configuration (`.env`, `certs/`), ni les volumes de Garage et de Keycloak ; la restauration dans une base vide n'a pas été rejouée ici (elle l'est par `tests/test_backup.py`). PDIS IV.3.6.b : tester le plan de restauration au moins une fois par an.
+
+### `worker`
+Un conteneur de l'image de Keryx lance `keryx worker` : il exécute les tâches de fond à la place de l'API (ADR-0043 ; liste des tâches dans `docs/architecture.md`, exploitation dans `docs/exploitation.md`). Les deux services doivent lire `KERYX_TACHES=worker` : `install.sh` l'écrit dans `.env` quand le profil est ajouté à un tout-en-un, et refuse de continuer si le réglage et le profil ne vont pas ensemble (un réglage `worker` sans conteneur worker laisserait les notifications sans personne pour les envoyer). Pour une console, le profil est imposé et le réglage est la valeur par défaut du mode.
+
+- Démarrage : après `keryx`, qui fait les migrations (`depends_on`, état `healthy`). Le worker ne migre jamais.
+- Sonde : `keryx worker --etat`, toutes les minutes ; `unhealthy` quand une tâche active n'a commencé aucun passage depuis trois intervalles.
+- Arrêt : 40 s laissés aux conteneurs `keryx` et `worker` (`stop_grace_period`) ; les tâches finissent leur passage en 25 s au plus (`KERYX_TACHES_ARRET_S`) et rendent leur bail.
+- Même durcissement que `keryx` (lecture seule, aucune capability, utilisateur 10001, limites de mémoire, de processeur et de processus).
+- Revenir en arrière : retirer `worker` de `COMPOSE_PROFILES` et `KERYX_TACHES` de `.env`, puis `docker compose up -d --remove-orphans`. Hors console seulement.
+
+**Non essayé** : ce service n'a été démarré dans aucun conteneur pour cette version. Vérifié : `docker compose config` (tout-en-un avec le profil, console, portail), `sh -n` sur `install.sh`, et la commande `keryx worker` elle-même par la suite de tests (processus réel, arrêt sur SIGTERM).
 
 ## 6. Ce déploiement et PDIS
 

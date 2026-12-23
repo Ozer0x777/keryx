@@ -28,7 +28,9 @@ Keryx ne garantit pas, et ces points restent à la charge de l'exploitant :
 - la conservation de `KERYX_SECRET_KEY` à part : sans elle, secrets et sauvegardes sont perdus ; avec elle, un
   attaquant qui a aussi la base lit les secrets chiffrés ;
 - le chiffrement des pièces stockées sur disque (le stockage objet l'est, le disque non : chiffrer le volume) ;
-- la disponibilité : un seul processus, pas de haute disponibilité ;
+- la disponibilité : pas de haute disponibilité. Les tâches de fond tiennent un bail en base et peuvent tourner dans
+  un processus à part de l'API (ADR-0043), mais la redondance de la base, du reverse proxy et de l'hôte n'est pas
+  fournie ;
 - la qualification PDIS : le mode tout-en-un ne réalise pas l'architecture en zones (voir `ROADMAP.md`).
 
 Les risques résiduels connus sont listés dans `docs/homologation/dossier-homologation.md`, section 5.
