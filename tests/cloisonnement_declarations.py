@@ -230,6 +230,7 @@ objet("DELETE /api/v1/templates/{template_id}", fin=True)
 # ---------------------------------------------------------------- objets d'un client : parc Wazuh
 objet("GET /api/v1/parc/{client}/agents/{agent_id}")
 objet("POST /api/v1/parc/{client}/refresh", codes=NON_CONFIGURE)
+objet("PUT /api/v1/parc/{client}/agents/{agent_id}/importance", {"importance": "vital"})
 objet("GET /api/v1/parc/{client}/export.csv")
 objet("POST /api/v1/parc/{client}/agents/{agent_id}/ticket")
 

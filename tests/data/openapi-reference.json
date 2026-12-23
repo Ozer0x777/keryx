@@ -6422,6 +6422,79 @@
      }
     }
    },
+   "/api/v1/parc/{client}/agents/{agent_id}/importance": {
+    "put": {
+     "summary": "Agent Importance",
+     "description": "Règle l'importance d'un équipement pour le client (standard, sensible, vital), tenue dans Keryx sur la\nfiche de l'agent [PDIS IV.2.1.w ; ADR-0047]. Elle sert au calcul de la gravité des prochains tickets de cet\néquipement ; les tickets existants ne changent pas. Réservé au manager d'équipe, tracé.",
+     "operationId": "agent_importance_api_v1_parc__client__agents__agent_id__importance_put",
+     "parameters": [
+      {
+       "name": "client",
+       "in": "path",
+       "required": true,
+       "schema": {
+        "type": "string",
+        "title": "Client"
+       }
+      },
+      {
+       "name": "agent_id",
+       "in": "path",
+       "required": true,
+       "schema": {
+        "type": "string",
+        "title": "Agent Id"
+       }
+      },
+      {
+       "name": "x-csrf-token",
+       "in": "header",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "X-Csrf-Token"
+       }
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ImportanceIn"
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "Successful Response",
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       }
+      },
+      "422": {
+       "description": "Validation Error",
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
    "/api/v1/parc/{client}/refresh": {
     "post": {
      "summary": "Refresh",
@@ -11111,6 +11184,17 @@
         }
        ],
        "title": "Wazuh Regles Accord"
+      },
+      "wazuh5_ingestion": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Wazuh5 Ingestion"
       }
      },
      "type": "object",
@@ -11309,7 +11393,7 @@
      "properties": {
       "regle": {
        "type": "string",
-       "pattern": "^[A-Za-z0-9_.-]{1,32}$",
+       "pattern": "^[A-Za-z0-9_.-]{1,64}$",
        "title": "Regle"
       },
       "criticite": {
@@ -11611,6 +11695,25 @@
      },
      "type": "object",
      "title": "HTTPValidationError"
+    },
+    "ImportanceIn": {
+     "properties": {
+      "importance": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 16
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Importance"
+      }
+     },
+     "type": "object",
+     "title": "ImportanceIn",
+     "description": "Importance d'un équipement pour le client : standard, sensible ou vital ; null : la fiche ne dit plus rien."
     },
     "KeepIn": {
      "properties": {
@@ -12104,6 +12207,18 @@
         }
        ],
        "title": "Wazuh Manager Dedie"
+      },
+      "wazuh_version_forcee": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Wazuh Version Forcee"
       }
      },
      "type": "object",
@@ -13180,7 +13295,7 @@
        "anyOf": [
         {
          "type": "string",
-         "maxLength": 32
+         "maxLength": 64
         },
         {
          "type": "null"
@@ -16150,6 +16265,31 @@
   },
   {
    "type": "APIRoute",
+   "chemin": "/api/v1/parc/{client}/agents/{agent_id}/importance",
+   "nom": "agent_importance",
+   "methodes": [
+    "PUT"
+   ],
+   "fonction": "agent_importance",
+   "code": null,
+   "dans_openapi": true,
+   "reponse": "JSONResponse",
+   "dependances": [
+    {
+     "appel": "current_user",
+     "dependances": [
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
+     "appel": "get_db"
+    }
+   ]
+  },
+  {
+   "type": "APIRoute",
    "chemin": "/api/v1/parc/{client}/refresh",
    "nom": "refresh",
    "methodes": [
@@ -18046,7 +18186,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "260ec467288951c3c932524d56eab6de94c4a0f82ead97bcf9a4b2d7c9e11a0b",
+   "openapi_et_routes_sha256": "17133accf884eaa708e3204c7510e1d5e7b972da85e6fd2c3754805e328cc8db",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -18111,7 +18251,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "260ec467288951c3c932524d56eab6de94c4a0f82ead97bcf9a4b2d7c9e11a0b",
+   "openapi_et_routes_sha256": "17133accf884eaa708e3204c7510e1d5e7b972da85e6fd2c3754805e328cc8db",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
