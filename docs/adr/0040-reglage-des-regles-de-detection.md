@@ -3,7 +3,8 @@
 - **Statut** : lots 1 (catalogue et indicateurs), 2 (composant Kanban commun), 3 (réglages : API, Kanban, fiche), 4
   (entrée automatique et seuils), 5 (générateur XML 4.x), 6 (exception appliquée par Keryx), 7 (vérification,
   bulletin, registre) et 8 (envoi par Keryx à Wazuh 4.x) implémentés les 21 et 22/12/2026, publiés dans la
-  0.16.0 (22/12/2026). Deux points restent à trancher (voir la fin).
+  0.16.0 (22/12/2026). Lot 9 (règles Wazuh 5 : générateur Sigma et envoi par l'API Content Manager) implémenté le
+  23/12/2026. Deux points restent à trancher (voir la fin).
 - **Contexte** : les mêmes faux positifs reviennent d'une semaine à l'autre et rien dans Keryx ne montre quelle règle
   les produit. Keryx ne tient ni la liste des règles de détection par client ni le bulletin d'état des règles que
   demande PDIS : la couverture était notée « Wazuh » (`docs/conformite/couverture-pdis.md`). Le mainteneur demande un
@@ -164,10 +165,121 @@
     permettrait aussi de redémarrer le manager : Keryx n'appelle que le rechargement.
   - **Décision** : pas d'application « wazuh_api » par réglage, prévue à l'origine : c'est le fichier du client qui
     part, avec tous ses réglages « dans Wazuh » ; le choix entre dépôt à la main et envoi par Keryx est fait par client.
+- **Lot 9, tel qu'implémenté (complément du 23/12/2026)** : règles d'un client passé en Wazuh 5 (`keryx/wazuh_sigma.py`,
+  `keryx/wazuh_regles5.py`, `keryx/routes_regles5.py`). Les routes, le circuit de validation, le registre et le bulletin
+  sont ceux des lots 3 à 8 ; seuls changent le format de la règle et la façon de la déposer.
+  - **Sources** (dépôts `wazuh/wazuh`, commit `d474bba8`, et `wazuh/wazuh-indexer-plugins`, commit `80468da7`, au tag
+    `v5.0.0`, lus le 23/12/2026) : `wazuh/docs/guide/migration/rules-4x-to-5x.md` (règles Sigma, espaces, pas de règle
+    fille ni de corrélation, modificateurs, correspondance des champs vers le Wazuh Common Schema) ;
+    `wazuh-indexer-plugins/docs/ref/modules/ruleset-management/rules.md` (format d'une règle) et `index.md` du même
+    dossier (détecteurs) ; `docs/ref/modules/content-manager/api.md` (routes `rules`, `promote`,
+    `logtest/detection`) ; `docs/dev/plugins/content-manager.md` (ce qui se modifie dans l'espace Standard) ;
+    `docs/ref/security/permissions.md` (droits). Chaque point ci-dessous a ensuite été essayé sur un indexeur réel
+    (voir « Essais du lot 9 ») ; ce qui n'a pas pu l'être est dit.
+  - **Ce que Wazuh 5.0.0 permet**. Une règle est un document Sigma de l'index `wazuh-threatintel-rules`, rangé dans un
+    espace : Standard (fourni par Wazuh), Draft, Test, Custom (en service). Il n'y a plus de règle fille, de niveau 0,
+    de fichier de règles ni de rechargement. L'API Content Manager ne modifie une règle que dans l'espace Draft
+    (`PUT /_plugins/_content_manager/rules/{id}`), puis la promeut vers Test et vers Custom. **Une règle de l'espace
+    Standard ne se modifie pas et ne se désactive pas seule** : la documentation ne permet d'y changer que la
+    politique, les filtres et l'état d'une intégration entière, et l'essai le confirme (400 « is not in draft space »).
+    La phrase du guide de migration « Users can disable items but cannot modify them » vaut pour une intégration, pas
+    pour une règle. Une copie Custom d'une règle Standard ne la remplace pas : les deux produisent leur alerte pour le
+    même événement (essayé), donc une copie avec exception ne retire aucun bruit.
+  - **Traduction d'un réglage**, pour une règle de l'espace Custom seulement. Keryx lit la règle en service dans
+    l'indexeur du client et calcule la règle modifiée ; la règle part entière, puisque l'API remplace le document.
+    - Exception : une sélection `keryx_<CLE>_R<n>` ajoutée à `detection` et la condition
+      `(<condition d'origine>) and not keryx_<CLE>_R<n>`. Agents : `wazuh.agent.name` (liste, « ou ») ; adresses
+      source : `source.ip|cidr` (liste de réseaux, IPv4 et IPv6) ; champs : nom du Wazuh Common Schema et valeur
+      comparée exactement. Dans une valeur, `*` et `?` sont des jokers pour Wazuh : Keryx écrit `\*`, `\?` et `\\`.
+      La comparaison est sensible à la casse. `source.ip` et `destination.ip` passent par `|cidr`.
+    - Changement de niveau : champ `level` (les niveaux des réglages sont déjà ceux de Wazuh 5). Désactivation :
+      `enabled: false`.
+    - Chaque réglage laisse une marque dans `metadata.references` (« Keryx ACME-R3 : exception », « Keryx ACME-R4 :
+      niveau, origine medium ») : la règle d'origine se retrouve à partir de la règle en place, sans table de plus
+      dans Keryx. Un réglage abandonné après sa mise en service est retiré de la règle à la génération suivante ; les
+      marques d'un autre client restent en place.
+    - Rien n'est du texte libre : noms de champ et valeurs viennent de la définition typée du réglage (lot 3), les
+      noms de sélection de la référence du réglage. Un contrôle final refuse toute sélection de Keryx qui n'aurait
+      pas la forme prévue.
+  - **Ce que Keryx ne génère pas**, avec la raison affichée sur la fiche et dans le fichier : règle de l'espace Standard
+    (Wazuh 5.0.0 ne le permet pas : choisir l'exception appliquée par Keryx, lot 6) ; règle inconnue de l'indexeur ou
+    encore en préparation ; identifiant de règle 4.x (les réglages d'une règle 4.x sont à refaire sur la règle 5 qui la
+    remplace) ; changement de niveau ou désactivation limités à des agents, des adresses ou des champs (une règle n'a
+    qu'un niveau : il faudrait une seconde règle) ; champ d'alerte 4.x (`data.…`) ou hors du schéma ;
+    `event.original` (non interrogeable) ; règle dont la condition engloberait la sélection ajoutée (`1 of them`) ;
+    règle retouchée à la main de façon incohérente ; nouvelle règle (à écrire à la main, comme en 4.x).
+  - **Indexeur partagé** (cas par défaut, comme le manager en 4.x ; partagé aussi quand un autre client lit le même
+    indexeur). Une exception est limitée au groupe d'agents du client (`wazuh.agent.groups`, groupe du Parc Wazuh),
+    ce que la syntaxe 4.x ne permettait pas, ou à défaut à ses agents connus ; un agent inconnu du client est refusé.
+    Ni le niveau ni l'état d'une règle ne changent : ils vaudraient pour tous les clients. [PDIS IV.3.8.g] La règle
+    d'un indexeur partagé peut porter l'exception d'un autre client (ses agents, ses adresses) : Keryx ne la montre
+    qu'à une équipe qui suit aussi ce client.
+  - **Fichier** `keryx_<CLE>_wazuh5.json` : une requête `PUT` par règle à modifier, les réglages, les consignes de
+    dépôt, empreinte SHA-256, version proposée « nom et empreinte », téléchargement inscrit à l'audit
+    (`reglage.export_wazuh`, avec le format). Le contenu ne dépend que des réglages et des règles d'origine : il est le
+    même avant et après la mise en service. Pas de numéro 110000 à 119999 : la règle garde son identifiant.
+  - **Envoi par Keryx** (API Content Manager), avec exactement les garde-fous du lot 8 : indexeur déclaré dédié et non
+    tenu pour partagé, compte d'écriture des règles (le même réglage, chiffré, présenté ici à l'indexeur, effacé aussi
+    quand l'adresse de l'indexeur change), accord écrit du client, envoi et mise en service par un manager, réglages
+    validés par un autre manager que leur auteur, un envoi à la fois par client.
+    - Envoi : Keryx vérifie que la règle est la même dans les espaces Draft, Test et Custom (personne n'a de
+      modification en préparation, que l'envoi emporterait) et qu'elle n'a pas changé depuis la génération, garde la
+      règle en service pour le retour arrière, écrit en Draft, promeut vers Test ces seules règles, puis les relit.
+      Rien ne change en service.
+    - Essai : pour chaque événement Wazuh 5 conservé de la règle (90 jours, 5 visés et 5 autres par réglage, 100 au
+      plus), `logtest/detection` sur l'espace Custom (avant) puis Test (après). Conforme : un événement visé n'est
+      plus détecté, un autre l'est encore, au niveau voulu. Non concluant : la règle en service ne détecte pas
+      l'événement rejoué. Un événement non conforme : les règles d'avant sont remises et l'envoi est refusé.
+    - Mise en service (remplace le rechargement) : promotion de Test vers Custom, refusée si l'espace Test n'est
+      plus ce que Keryx a essayé ; les réglages validés sont alors déclarés déployés, version « nom et empreinte ».
+      Wazuh refuse une désactivation qui laisserait un détecteur sans règle active (400, essayé) : Keryx affiche son
+      message et l'envoi reste à annuler.
+    - Retour arrière : règles d'avant remises en Draft et Test, et en Custom si l'envoi était en service.
+    - Mêmes traces qu'en 4.x (`reglage.envoi_wazuh`, `reglage.recharge_wazuh`, `reglage.retour_wazuh`), avec le format.
+  - **Choix du générateur** : la version du manager relevée par le parc (`Tenant.wazuh_manager_version`), comme prévu par
+    `docs/memo-wazuh5.md`. Le relevé du parc échoue encore sur un manager 5 (champ `node_name` disparu de
+    `framework/wazuh/core/agent.py`, tag `v5.0.0` ; non essayé sur un vrai manager 5) : la version lue par `GET /`
+    avant l'échec est désormais gardée. Un réglage peut être ouvert sur une règle Wazuh 5 qui n'a produit aucun ticket :
+    Keryx vérifie qu'elle existe dans l'indexeur du client. Il accepte l'identifiant Content Manager de la règle et
+    celui que portent ses alertes (`wazuh.rule.id` d'une règle Custom : identifiant de sa copie Security Analytics).
+  - **Limites connues** : l'ingestion des alertes Wazuh 5 n'existe pas encore (`docs/memo-wazuh5.md`), donc Keryx n'a
+    aujourd'hui aucun événement Wazuh 5 conservé : l'essai se réduit à la relecture, et les réglages sont signalés
+    « sans alerte à rejouer ». Le rejeu est écrit et essayé sur un vrai indexeur, mais la forme de l'événement que
+    gardera l'ingestion reste à fixer par ce lot. Les colonnes `rule_id` du catalogue et des tickets font 32
+    caractères (un UUID en fait 36) : à élargir par le lot d'ingestion ; seul `reglages.rule_id` (64) reçoit un UUID
+    ici. Le rôle du compte d'écriture agit sur toutes les règles des espaces Draft, Test et Custom : Wazuh 5.0.0 n'a
+    pas de droit par règle, d'où l'indexeur dédié. Les droits essayés sont dans `docs/regles-wazuh5.md` ; rien ne
+    prouve qu'ils sont minimaux. L'import du fichier par le tableau de bord de Wazuh n'a pas été étudié.
+  - **Essais du lot 9** (23/12/2026, conteneur jetable `wazuh/wazuh-indexer:5.0.0`,
+    `sha256:1be5e14fe24ad87935f8f7fd1b8a801ccb3829dac61ad7d2299ca508fd34d61e`, 635 règles standard, sans moteur ni
+    manager) :
+    - `PUT …/rules/{id}` sur une règle Standard : 400 « Rule with ID '…' is not in draft space. ».
+    - `logtest/detection` fonctionne sans le moteur, sur les espaces `standard`, `test` et `custom` ; `input` est un objet
+      JSON (une chaîne est refusée), `integration` est l'identifiant de l'intégration (son titre est refusé).
+    - Sélection d'exclusion : l'événement visé n'est plus détecté ; autre agent, autre adresse ou champ absent : il
+      l'est encore. `wazuh.agent.groups: acme` correspond à un agent des groupes `default` et `acme`.
+      `source.port: "22"` correspond au port 22 (champ numérique).
+    - Sans échappement, `*` et `?` écartent des événements non visés ; avec, la comparaison est exacte.
+    - Un champ `data.…` est refusé à l'écriture (400, « not part of the Wazuh Common Schema ») ; `event.original` est
+      accepté et ne correspond jamais.
+    - `promote` exige les six listes de `changes` ; avec les seules règles de Keryx sous `rules`, ces règles passent à
+      l'espace suivant et l'espace Custom garde l'ancienne règle jusqu'à la seconde promotion. Que les autres contenus
+      en préparation ne bougent pas vient de la documentation : l'essai n'avait qu'une règle en préparation.
+    - L'indexeur complète la règle écrite (`metadata.supports: []`, `metadata.modified`) : la relecture en tient compte.
+    - Alerte d'une règle Custom : `wazuh.rule.id` est l'identifiant de sa copie dans
+      `.opensearch-sap-custom-rules-config` (dont `rule.document.id` est l'identifiant Content Manager), pas
+      l'identifiant Content Manager. Alerte d'une règle Standard : l'identifiant de la règle.
+    - Compte de lecture restreint : recherche des règles permise, écriture refusée (403). Compte d'écriture restreint :
+      modification, promotions et essai permis, création de règle refusée (403).
+    - `tests/test_wazuh5_reel.py` rejoue ce circuit avec le code de Keryx (`KERYX_TEST_WAZUH5`) : lecture, génération,
+      écriture, promotion, essai avant et après, mise en service, règle reconnue à jour, changement de niveau, retrait.
+  - **Exigences** : celles de cet ADR, lues le 21/12/2026 et non relues pour ce lot : PDIS IV.2.1.i (règles par client,
+    historique), IV.2.1.m, n, o (règles implémentées, ajouts tracés, échec signalé), IV.3.8.g (cloisonnement). Aucune
+    exigence du PRIS ni de l'ISO/IEC 27035 n'est citée pour ce lot : ces textes n'ont pas été consultés.
 - **Lots** : 1. catalogue et indicateurs (fait) ; 2. composant Kanban commun (fait) ; 3. réglages : API, Kanban, fiche (fait) ;
   4. entrée automatique et seuils (fait) ; 5. générateur XML 4.x et export du fichier du client (fait) ; 6. exception appliquée par
   Keryx (fait) ; 7. vérification avant et après, bulletin d'état des règles et registre exportable (fait) ; 8. envoi par Keryx à
-  Wazuh (managers dédiés, Wazuh 4.x) (fait).
+  Wazuh (managers dédiés, Wazuh 4.x) (fait) ; 9. règles Wazuh 5 : générateur Sigma, fichier et envoi par l'API Content Manager (fait).
 - **Exigences** (PDIS v2.0, lu le 21/12/2026) :
   - **IV.2.1.i** : liste par commanditaire des règles mises en œuvre ou l'ayant été, avec dates d'introduction et de
     retrait, historique ; une règle retirée est marquée, jamais supprimée ; les modifications propres à un
@@ -185,8 +297,8 @@
   - ISO/IEC 27001/27002:2022 (gestion des changements, séparation des tâches) : texte non consulté, à vérifier avant
     de le citer.
 - **Conséquences** : une écriture de plus par alerte ingérée (ligne du catalogue, sous le verrou déjà pris) ; un index
-  `(tenant_id, rule_id, created_at)` sur les tickets ; le générateur XML 4.x devra être remplacé par un générateur
-  Sigma au passage à Wazuh 5.
+  `(tenant_id, rule_id, created_at)` sur les tickets ; le générateur XML 4.x reste pour les managers 4.x ; un
+  client passé en Wazuh 5 relève du générateur Sigma (lot 9).
 - **Essais** (22/12/2026, manager `wazuh/wazuh-manager:4.14.10` jetable, même version que la préproduction ;
   `wazuh-analysisd -t` et `wazuh-logtest` par sa socket ; documentation 4.14 « Rules syntax » et « Custom rules ») :
   - `location` d'un événement d'agent : « (nom) adresse->chemin » ; c'est aussi la forme à passer à `/logtest` pour
@@ -206,11 +318,14 @@
   - Deux règles filles de la même mère qui correspondent : la première du fichier l'emporte.
   - Un groupe sans règle et un fichier fait d'un seul commentaire sont refusés ; un fichier vide est accepté.
   - `tests/test_wazuh_xml_reel.py` rejoue ces essais sur un conteneur (`KERYX_TEST_WAZUH_CONTENEUR`).
-- **Wazuh 5** : prochaine grosse mise à jour du SOC (décision du mainteneur, 21/12/2026). Les lots 5 et 8 seront revus
-  pour viser Wazuh 5 d'après l'étude d'impact (`docs/memo-wazuh5.md`) ; les lots 2 à 4, 6 et 7 ne dépendent pas de la version.
+- **Wazuh 5** : prochaine grosse mise à jour du SOC (décision du mainteneur, 21/12/2026). Les lots 5 et 8 ont leur
+  équivalent Wazuh 5 depuis le lot 9 (23/12/2026), choisi par la version du manager du client ; les lots 2 à 4, 6 et 7
+  ne dépendent pas de la version. Le reste de la migration est dans `docs/memo-wazuh5.md`.
 - **Tests** : `tests/test_regles.py`, `tests/test_reglages.py`, `tests/test_migrations.py` (remplissage du catalogue),
   `tests/test_reglages_wazuh.py` (générateur, numéro, fichier, manager partagé, cloisonnement, Wazuh 5),
   `tests/test_wazuh_xml_reel.py` (facultatif, vrai manager), `tests/test_reglages_keryx.py` (lot 6),
   `tests/test_regles_suivi.py` (lot 7), `tests/test_reglages_envoi.py` (lot 8, faux manager),
-  `tests/test_wazuh_envoi_reel.py` (lot 8, facultatif, vrai manager), `e2e/scenarios/99-regles.mjs` (catalogue, proposition
+  `tests/test_wazuh_envoi_reel.py` (lot 8, facultatif, vrai manager), `tests/test_wazuh_sigma.py` (lot 9, générateur),
+  `tests/test_reglages_wazuh5.py` (lot 9, faux indexeur `tests/fake_wazuh5.py` : aperçu, fichier, envoi, garde-fous,
+  cloisonnement), `tests/test_wazuh5_reel.py` (lot 9, facultatif, vrai indexeur), `e2e/scenarios/99-regles.mjs` (catalogue, proposition
   par un analyste, validation et déploiement par le manager, règle et fichier générés, téléchargement).
