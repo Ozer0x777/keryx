@@ -53,10 +53,23 @@ def empreinte(details: dict) -> str:
 
 
 def ecrire(db, n=1, action="test.entree", details=None):
-    """Écrit n entrées au journal hors de l'API, comme le font la ligne de commande et les tâches de fond."""
-    for i in range(n):
-        audit.record(db, "tache", action, "ticket", f"ACME-{i + 1}", None, details if details is not None else {"i": i})
-    db.commit()
+    """Écrit n entrées au journal hors de l'API, comme le font la ligne de commande et les tâches de fond.
+
+    La session des tests ouvre ses transactions par un BEGIN simple : sous SQLite, si une tâche de fond démarrée par
+    le test écrit (bail, curseur) entre la lecture et l'écriture, l'écriture est refusée (« database is locked »).
+    L'application ouvre les siennes en BEGIN IMMEDIATE et n'y est pas exposée ; ici, on annule et on recommence."""
+    for essai in range(5):
+        try:
+            for i in range(n):
+                audit.record(db, "tache", action, "ticket", f"ACME-{i + 1}", None,
+                             details if details is not None else {"i": i})
+            db.commit()
+            return
+        except sa.exc.OperationalError as exc:
+            db.rollback()
+            if "locked" not in str(exc) or essai == 4:
+                raise
+            time.sleep(0.2)
 
 
 def curseur(db, cible="console"):
