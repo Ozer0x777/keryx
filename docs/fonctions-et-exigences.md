@@ -11,6 +11,7 @@ Chaque fonction de Keryx et les exigences auxquelles elle se rattache. La matric
 | Cycle ISO 27035, qualification obligatoire, synthèse et REX obligatoire si Élevée/Critique | ISO/IEC 27035-1, PRIS VI.5.3.e, ISO 27002 5.27 |
 | Interface web : liste, Kanban, ticket, portail client, administration | Maquettes validées |
 | Rôles Admin/Manager/Analyste/Client, cloisonnement par client, admin sans accès au contenu | PDIS IV.3.8.g, IV.3.9.d à h, PRIS IV.3.d |
+| Objets communs à tous les clients (modèles de réponse communs, table MITRE) écrits seulement par un manager affecté à tous les clients, ou par l'Admin pour MITRE ; matrice de tests du cloisonnement route par route | PDIS IV.3.8.g, PRIS IV.3.d ; ADR-0041 |
 | Argon2id + TOTP obligatoire (secret chiffré) + codes de secours + anti-rejeu + limites de débit + clés de sécurité WebAuthn en option + SSO OpenID Connect (Keycloak) | RFC 9106, 6238, 6585 ; ADR-0006, 0010, 0016, 0017 |
 | Session cookie HttpOnly/Secure/SameSite, rotation, CSRF, inactivité 30 min | RFC 6265, ASVS chap. 7 |
 | HTML assaini (nh3, liste blanche) ; CSP sans source externe | ASVS chap. 1, 3 |

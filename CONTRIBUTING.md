@@ -18,7 +18,11 @@ documentation.
 2. **Un ADR par choix technique** dans `docs/adr/` (numéro suivant, format des ADR existants : statut, décision,
    exigences, conséquences, tests). La matrice `docs/matrice-tracabilite.md` est mise à jour.
 3. **Cloisonnement par client testé.** Toute route qui lit ou écrit des données d'un ticket a un test prouvant qu'un
-   utilisateur d'un autre client ne les atteint pas, et que le rôle Admin ne lit pas le contenu des tickets.
+   utilisateur d'un autre client ne les atteint pas, et que le rôle Admin ne lit pas le contenu des tickets. Toute
+   route nouvelle se déclare, avec sa portée, dans `tests/cloisonnement_declarations.py` : sans déclaration la suite
+   échoue, et une route qui nomme un objet d'un client est alors rejouée entre deux clients par
+   `tests/test_cloisonnement_matrice.py`. Un objet commun à tous les clients ne s'écrit que par un compte qui les
+   couvre tous (ADR-0041).
 4. **Tout est tracé.** Une action qui modifie un ticket, un compte ou un réglage écrit au journal d'audit.
 5. **Pas de devinette métier.** Keryx ne déduit pas une technique MITRE ATT&CK, une gravité ou un verdict sans
    règle explicite validée par l'équipe.

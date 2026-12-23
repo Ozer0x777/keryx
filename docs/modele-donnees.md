@@ -15,13 +15,13 @@ Identifiants UUIDv7 (RFC 9562), dates en UTC (RFC 3339).
 | `comments` | Commentaires internes ou visibles client | PDIS IV.2.3.l |
 | `ticket_events` | Registre horodaté des actions du ticket (dont versions précédentes de la description) | PRIS VI.5.3.d |
 | `notifications` | Registre des notifications (référence seule) et statut d'envoi SMTP | PDIS IV.2.3.g, h, j ; ADR-0009 |
-| `mitre_mappings` | Table de correspondance règle/groupe → technique | Décision projet |
+| `mitre_mappings` | Table de correspondance règle/groupe → technique, commune à tous les clients : écrite par l'Admin ou par un manager affecté à tous les clients | Décision projet ; PDIS IV.3.8.g, PRIS IV.3.d (ADR-0041) |
 | `attachments` | Fichiers, images et preuves externes : SHA-256, registre de collecte, statut antivirus, cycle de vie, visibilité client | PRIS VI.5.3.c, VI.2.4 ; ISO/IEC 27037 ; ADR-0008 |
 | `custody_events` | Chaîne de possession (dépôt, téléchargement + motif, restitution, destruction, recherche VirusTotal de l'empreinte) | ISO/IEC 27037 ; RFC 3227 |
 | `hash_lookups` | Recherches d'empreinte sur VirusTotal d'un ticket : empreinte et son type, type et identifiant de la source (pièce, preuve externe, alerte, saisie), statut (trouvé, inconnu), résumé JSON borné, auteur, date UTC. Interne : jamais montré au client ; supprimé avec le ticket | PRIS VI.5.3.d ; PDIS IV.3.8.g ; ADR-0022 |
 | `audit_log` | Journal d'audit en ajout seul, séquence continue, scellement HMAC | PDIS IV.3.9.c ; ISO 27002 8.15 ; ADR-0007 |
 | `ticket_links` | Liens parent / lié / doublon entre tickets d'un même client | ISO/IEC 27035 (regroupement d'incidents) ; ADR-0012 |
-| `templates` | Modèles de commentaire et de synthèse (communs ou par client) | Confort d'analyste ; HTML assaini comme tout contenu |
+| `templates` | Modèles de commentaire et de synthèse (communs ou par client) ; un modèle commun n'est écrit que par un manager affecté à tous les clients | Confort d'analyste ; HTML assaini comme tout contenu ; PDIS IV.3.8.g, PRIS IV.3.d (ADR-0041) |
 | `inbox` | Notifications dans l'interface : référence et nature de l'événement, sans détail | PDIS IV.2.3.g (par analogie, pas de détail) ; ADR-0012 |
 | `saved_filters` | Filtres de liste enregistrés par utilisateur | Confort d'analyste |
 | `crisis_entries` | Registre de crise : décisions, plan d'action, synthèse de crise | PRIS VI.5.5.1 ; ADR-0013 |

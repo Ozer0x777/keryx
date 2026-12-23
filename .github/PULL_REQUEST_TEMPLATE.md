@@ -7,7 +7,8 @@
 ## Vérifications
 
 - [ ] Tests ajoutés ou mis à jour (`python -m pytest -q`, `npm test`, scénario e2e si l'interface change)
-- [ ] Cloisonnement par client : un autre client ne voit rien de nouveau ; l'Admin ne lit pas le contenu des tickets
+- [ ] Cloisonnement par client : un autre client ne voit rien de nouveau ; l'Admin ne lit pas le contenu des tickets ;
+      route nouvelle déclarée dans `tests/cloisonnement_declarations.py`
 - [ ] Toute action nouvelle est inscrite au journal d'audit
 - [ ] ADR ajouté pour un choix technique, matrice de traçabilité à jour
 - [ ] Chaînes d'interface traduites (`web/src/i18n.en.js`)

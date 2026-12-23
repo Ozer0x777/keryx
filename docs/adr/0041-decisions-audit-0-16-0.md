@@ -50,3 +50,6 @@
   qui fige la description OpenAPI.
 - **Exigences** : PDIS IV.3.8.d, IV.3.8.g, IV.3.9.c, IV.3.9.k ; PRIS IV.3.d ; ISO/IEC 27002:2022 8.15 (texte non
   consulté, cité par l'ADR-0007) ; OWASP ASVS 5.0.0 1.3.6, 16.2.5, 16.4.3 ; RFC 5425.
+- **Tests** : décision 2, `tests/test_objets_communs.py` (l'import du référentiel ATT&CK suit la règle de la table
+  de correspondance ; « tous les clients » se lit au moment de l'action) ; matrice du cloisonnement,
+  `tests/test_cloisonnement_matrice.py` et `tests/cloisonnement_declarations.py`.

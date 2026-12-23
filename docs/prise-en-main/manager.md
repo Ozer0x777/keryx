@@ -16,9 +16,16 @@ Le manager fait tout ce que fait l'analyste (voir [`analyste.md`](analyste.md)),
 - **Détruire une pièce** du registre des preuves (le contenu est effacé, la ligne, l'empreinte et la chaîne de
   possession restent).
 - **Clore le mode crise** d'un ticket.
-- Créer un **modèle de commentaire ou de synthèse commun** à tous les clients.
+- Créer ou supprimer un **modèle de commentaire ou de synthèse commun** à tous les clients, si vous êtes affecté à
+  tous les clients. Affecté à certains clients seulement, vous gardez les modèles propres à ces clients.
 - **Table MITRE** : correspondances entre règles Wazuh et techniques ATT&CK, utilisées quand la règle n'en fournit
-  pas ; Keryx propose d'y ajouter les techniques saisies à la main sur plusieurs tickets d'une même règle.
+  pas ; Keryx propose d'y ajouter les techniques saisies à la main sur plusieurs tickets d'une même règle. Tout
+  manager la consulte ; la modifier et importer le référentiel ATT&CK demande d'être affecté à tous les clients
+  (ou d'être Admin).
+
+Un modèle commun et la table MITRE servent à l'équipe de tous les clients : c'est pourquoi seul un manager qui les
+couvre tous les écrit (ADR-0041). « Tous les clients » se lit au moment de l'action : quand l'Admin crée un client,
+il vous y affecte pour que vous gardiez ce droit.
 - **Journal d'audit** : consulter et exporter le journal scellé des actions.
 
 ## Points d'attention
