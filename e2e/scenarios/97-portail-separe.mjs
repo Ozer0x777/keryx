@@ -43,6 +43,9 @@ export default async ({ browser, check }) => {
   const procs = [
     spawn(PY, ['-m', 'uvicorn', 'keryx.api:create_app', '--factory', '--host', '127.0.0.1', '--port', String(P_CONSOLE)], { cwd: ROOT, env: consoleEnv, stdio: ['ignore', logs('console'), logs('console')] }),
     spawn(PY, ['-m', 'keryx.cli', 'portail-serve'], { cwd: ROOT, env: portailEnv, stdio: ['ignore', logs('portail'), logs('portail')] }),
+    // Console : les tâches de fond (synchronisation des portails, notifications) tournent dans le worker, comme dans
+    // le kit (KERYX_TACHES=worker, défaut du mode console ; ADR-0043).
+    spawn(PY, ['-m', 'keryx.cli', 'worker'], { cwd: ROOT, env: consoleEnv, stdio: ['ignore', logs('worker'), logs('worker')] }),
   ]
   const waf = `keryx-e2e-waf-portail-${process.pid}`
   if (process.env.E2E_WAF) {
