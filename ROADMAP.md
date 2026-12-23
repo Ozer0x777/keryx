@@ -3,8 +3,8 @@
 *In English: planned work for the next twelve months, in priority order. No date is promised; security fixes always
 come first (`SECURITY.md`).*
 
-État au 22/12/2026, version 0.16.1 publiée (correctifs de l'audit de la 0.16.0, ADR-0041) : analyse des tickets par un
-modèle de langage local et réglage des règles de détection Wazuh. Le portail séparé par client est livré, sur
+État au 23/12/2026, version 0.17.0 publiée (fiabilité issue de l'audit de la 0.16.0, ADR-0041 et ADR-0042) : analyse des
+tickets par un modèle de langage local et réglage des règles de détection Wazuh. Le portail séparé par client est livré, sur
 PostgreSQL depuis la 0.15.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une préproduction
 Wazuh réelle (188 alertes reçues sur 188, 63 tickets). Une idée nouvelle se propose en issue ; un choix technique
 passe par un ADR (`GOVERNANCE.md`).
@@ -13,10 +13,11 @@ passe par un ADR (`GOVERNANCE.md`).
 
 Décisions argumentées dans l'ADR-0041. Fait dans la 0.16.1 : appel du modèle sans redirection et adresse contrôlée,
 horodatage en https, notifications d'un compte retiré d'un client, commandes en ligne sans tâche de fond, échecs de
-l'export syslog visibles. Prévu dans la 0.17.0 : boîte d'envoi des notifications (prise atomique, envoi hors
-transaction, reprise), rejeu idempotent des saisies du portail, exportateur du journal d'audit à curseur puis TCP et
-TLS, détails masqués, journaux des portails exportés, matrice de tests du cloisonnement route par route, sortie HTTP
-commune, durcissement contre l'injection de prompt. Prévu dans la 0.18.0 : registre des tâches de fond avec verrou et
+l'export syslog visibles. Fait dans la 0.17.0 : boîte d'envoi des notifications (prise atomique, envoi hors
+transaction, reprise), rejeu idempotent des saisies du portail, exportateur du journal d'audit à curseur en UDP, TCP et
+TLS, détails masqués, journaux des portails exportés, matrice de tests du cloisonnement route par route, objets communs
+réservés à qui couvre tous les clients, sortie HTTP commune, durcissement contre l'injection de prompt (prompt 4.0, à
+valider sur un modèle réel). Prévu dans la 0.18.0 : registre des tâches de fond avec verrou et
 arrêt propre, commande `keryx worker`, points de contrôle et vérification automatiques du journal, réseau Docker dédié
 au modèle, portée de session et filtre de l'ORM. Ensuite, sur décision : rôles PostgreSQL séparés puis Row-Level
 Security, découpage de `keryx/api.py` sous un test qui fige la description OpenAPI.
