@@ -2,7 +2,7 @@
 délai d'acquittement dans le rapport remis au client.
 
 Les tickets et les pièces d'un client naissent à son TLP plancher ; un analyste ne peut pas descendre en dessous, un
-manager le peut sur un ticket avec un motif tracé (keryx/api.py, qualification). Relever le plancher relève les tickets
+manager le peut sur un ticket avec un motif tracé (keryx/routes_traitement.py, qualification). Relever le plancher relève les tickets
 ouverts qui sont en dessous ; le baisser ne baisse aucun ticket. Tout est inscrit au journal d'audit.
 """
 from __future__ import annotations

@@ -6,24 +6,21 @@ Les écritures sur un ticket sont dans keryx/routes_traitement.py.
 """
 from __future__ import annotations
 
-import logging
 from typing import Any
 
 from fastapi import Depends, HTTPException, Query
 from sqlalchemy import and_, case, false, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, pris, routes_suivi_client, routes_virustotal
-from . import projection, recherche, wazuh_context
+from . import audit, pris, projection, recherche, routes_suivi_client, routes_virustotal, wazuh_context
 from .ids import as_utc, rfc3339
 from .models import (
-    SEVERITIES, STATUSES, ActionClient, Attachment, Comment, MesureEndiguement, RawAlert, Tenant, Ticket, TicketEvent, User,
+    SEVERITIES, STATUSES, ActionClient, Attachment, Comment, MesureEndiguement, RawAlert, Tenant, Ticket,
+    TicketEvent, User,
 )
 from .sla import state as sla_state
 from .severity import DOMMAGES, gravite, propose_dommages
 from .workflow import rex_pending
-
-log = logging.getLogger("keryx")
 
 
 def register(app, ctx) -> None:
@@ -363,4 +360,4 @@ def register(app, ctx) -> None:
         commit(db)
         return out
 
-    ctx.ticket_summary = ticket_summary      # repris par le tableau de bord et les rapports
+    ctx.ticket_summary = ticket_summary      # gardé dans le contexte, comme avant le découpage

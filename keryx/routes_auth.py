@@ -16,15 +16,11 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, security
-from . import modes, projection
+from . import audit, modes, projection, security
 from .ids import as_utc, utcnow
-from .models import (
-    Session, WebAuthnCredential, User,
-)
+from .models import Session, WebAuthnCredential, User
 
 log = logging.getLogger("keryx")
-
 
 GENERIC_LOGIN_ERROR = "Identifiant ou mot de passe incorrect, ou compte temporairement verrouillé."
 SSO_ONLY_ERROR = "La connexion par mot de passe est désactivée : utilisez l'authentification unique (SSO)."

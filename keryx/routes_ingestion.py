@@ -6,7 +6,6 @@ La clé est vérifiée avant de lire le corps ; l'alerte devient un ticket pré-
 from __future__ import annotations
 
 import json
-import logging
 
 from fastapi import Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -14,17 +13,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from starlette.background import BackgroundTask
 
-from . import audit, security
-from . import portee
+from . import audit, portee, security
 from .ids import utcnow
 from .ingest import AlertRejected, ingest_alert
-from .models import (
-    ApiKey, Tenant,
-)
+from .models import ApiKey, Tenant
 from .notify import immediat as notify_immediat
 from .notify import send_pending
-
-log = logging.getLogger("keryx")
 
 
 def _reject_constant(name: str):
