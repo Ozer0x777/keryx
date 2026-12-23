@@ -669,7 +669,10 @@ def test_kit_docker_service_worker():
     assert worker["profiles"] == ["worker"] and worker["command"] == ["python", "-m", "keryx.cli", "worker"]
     assert worker["image"] == api["image"] and worker["user"] == api["user"] and worker["read_only"] is True
     assert worker["cap_drop"] == ["ALL"] and "ports" not in worker
-    assert set(worker["networks"]) == {"keryx-postgres", "keryx-clamav", "keryx-garage", "keryx-sortie"}
+    assert set(worker["networks"]) == {"keryx-postgres", "keryx-clamav", "keryx-garage", "keryx-sortie", "keryx-modele"}
+    # Réseau dédié au modèle (ADR-0041) : interne, le worker seul y est, jamais l'API exposée à l'équipe.
+    assert base["networks"]["keryx-modele"]["internal"] is True and "keryx-modele" not in api["networks"]
+    assert [n for n, s in base["services"].items() if "keryx-modele" in (s.get("networks") or {})] == ["worker"]
     # Les deux services lisent les mêmes réglages : seul ce qui ne sert qu'au serveur HTTP manque au worker.
     assert set(api["environment"]) - set(worker["environment"]) == {"FORWARDED_ALLOW_IPS", "KERYX_COOKIE_SECURE"}
     assert {"KERYX_TACHES", "KERYX_TACHES_BAIL_S", "KERYX_TACHES_ARRET_S", "KERYX_NOTIFY_ENVOI_S", "KERYX_PUBLIC_URL",

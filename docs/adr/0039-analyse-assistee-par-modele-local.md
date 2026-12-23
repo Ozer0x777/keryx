@@ -154,6 +154,14 @@
   retrouvés, réponse du modèle lue comme une donnée non fiable. Le prompt passe en version 4.0 ; la décision 8 ter se
   lit avec le nouveau libellé du commentaire (« valeurs retrouvées dans l'alerte »). L'appel du serveur du modèle passe
   par la sortie HTTP commune (`keryx/sortie_http.py`), sans changement de comportement.
+- **Complément du 23/12/2026 (0.18.0) : réseau Docker dédié au modèle.** Le kit déclare le réseau interne
+  `keryx-modele`, où se trouve le service `worker` seul (ADR-0043). L'exploitant y rattache son serveur de modèle
+  conteneurisé depuis son propre projet Compose (réseau `external`, nom fixe réglable par `KERYX_MODELE_RESEAU`) et
+  règle `KERYX_LLM_URL` sur le nom du service. Le worker joint alors le modèle sans que la sortie de Keryx soit
+  ouverte, le serveur du modèle n'a aucune route vers l'extérieur, et l'API exposée à l'équipe ne le joint pas (ADR-0041,
+  décisions 3 et 5). Le kit ne fournit pas d'image de serveur de modèle : le choix du serveur et du modèle reste à
+  l'exploitant, comme le reste de cette fonction. Les autres façons de joindre le modèle (passerelle du réseau de
+  sortie, autre machine du réseau privé) restent possibles. Test : `tests/test_taches.py` (fichiers du kit).
 - **Exigences** : à vérifier. Aucune exigence précise de PDIS, PRIS ou ISO/IEC 27035 n'est citée avant lecture du
   texte (règle 1 du projet) ; elles seront ajoutées ici et dans `docs/matrice-tracabilite.md` avant fusion. Respect de
   la règle 5 : le modèle ne déduit ni technique MITRE ATT&CK, ni gravité, ni verdict qui s'appliquerait sans validation
