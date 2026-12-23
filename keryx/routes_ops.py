@@ -222,6 +222,7 @@ def register(app, ctx) -> None:
     @app.post("/api/v1/mitre/import")
     def mitre_import(file: UploadFile = File(...), user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "admin", "manager")
+        ctx.require_objets_communs(db, user, "Référentiel MITRE ATT&CK")
         data = file.file.read(MAX_STIX_BYTES + 1)
         if len(data) > MAX_STIX_BYTES:
             raise HTTPException(413, "Fichier STIX trop volumineux (80 Mo maximum).")
