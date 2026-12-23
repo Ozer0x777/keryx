@@ -82,3 +82,10 @@ Idées relevées à l'usage, à discuter avant toute décision : elles ne sont p
   (observé en préproduction) ; rien ne le montre dans Keryx. Piste : repérer les trous dans la suite des alertes
   reçues d'un manager (identifiants ou compteurs Wazuh, à vérifier selon la version), ou recevoir du manager le
   nombre d'alertes produites pour le comparer au nombre reçu ; afficher l'écart dans « État du système ».
+- **Investigation et réponse sur les postes avec Velociraptor (à l'étude).** Déclencher depuis un ticket une collecte
+  en lecture sur le poste (résultats rattachés au ticket comme preuves, avec empreinte et chaîne de possession), puis,
+  par client et sous validation, une action de réponse comme l'isolation réseau, tenue pour réussie seulement une
+  fois constatée. D'abord une surveillance croisée des capteurs côté serveur (poste vu par Wazuh sans Velociraptor ou
+  l'inverse, agent arrêté hors maintenance, version changée sans mise à jour déclarée). Ni pilote noyau ni
+  prévention locale : ce n'est pas un EDR. Étude et questions ouvertes dans l'ADR-0046, au statut « proposé » ;
+  rien n'est décidé, et une instance Velociraptor de test est un prérequis.
