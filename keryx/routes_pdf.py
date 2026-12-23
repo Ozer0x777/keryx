@@ -6,6 +6,8 @@ module ne lit rien d'autre ; il met en page. Une entrée d'audit de plus note la
 """
 from __future__ import annotations
 
+import logging
+
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
 from fastapi.routing import APIRoute
@@ -14,7 +16,9 @@ from sqlalchemy.orm import Session as DbSession
 from . import audit
 from .ids import utcnow
 from .models import User
-from .pdf import Pdf, fmt_date
+from .pdf import MiseEnPageImpossible, Pdf, fmt_date
+
+log = logging.getLogger("keryx.pdf")
 
 STATUTS = {"nouveau": "Nouveau", "en_evaluation": "En évaluation", "en_reponse": "En réponse", "cloture": "Clôturé",
            "faux_positif": "Faux positif", "retour_experience": "Retour d'expérience"}
@@ -49,6 +53,17 @@ PERIMETRE = [("vecteur_initial", "Vecteur initial de compromission"), ("privileg
 def pdf_response(content: bytes, filename: str) -> Response:
     return Response(content, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+def rendu(doc: Pdf) -> bytes:
+    """PDF du document. Un contenu que la mise en page refuse donne une erreur claire, tracée au journal du service,
+    avant que la production du rapport soit inscrite au journal d'audit."""
+    try:
+        return doc.render()
+    except MiseEnPageImpossible as exc:
+        log.error("Rapport PDF « %s » : mise en page impossible (%s)", doc.titre, exc)
+        raise HTTPException(500, "Ce rapport n'a pas pu être mis en page. Le contenu reste consultable dans "
+                                 "l'interface ; prévenir l'administrateur.") from exc
 
 
 def register(app, ctx) -> None:
@@ -104,8 +119,9 @@ def register(app, ctx) -> None:
             doc.kv([("Agents", parc["agents"]),
                     ("Disponibilité moyenne", "—" if parc.get("availability_percent") is None else f"{parc['availability_percent']} %"),
                     ("Agents à mettre à jour", parc.get("outdated"))])
+        contenu = rendu(doc)
         trace(db, user, "periode", None, None, {"client": r["client"]["key"], "from": r["period"]["from"], "to": r["period"]["to"]})
-        return pdf_response(doc.render(), f"rapport-{r['client']['key']}-{r['period']['from']}_{r['period']['to']}.pdf")
+        return pdf_response(contenu, f"rapport-{r['client']['key']}-{r['period']['from']}_{r['period']['to']}.pdf")
 
     # ------------------------------------------------------------------ rapport d'incident
     @app.get("/api/v1/tickets/{ref}/rapport.pdf")
@@ -145,8 +161,9 @@ def register(app, ctx) -> None:
             doc.table(["Fichier", "SHA-256", "Collecte", "Méthode"],
                       [[a["filename"], a["sha256"], fmt_date(a.get("collected_at")), a.get("method")] for a in t["attachments"]],
                       widths=[3, 5, 2.5, 3])
+        contenu = rendu(doc)
         trace(db, user, "incident", t["ref"], None)
-        return pdf_response(doc.render(), f"{t['ref']}-rapport.pdf")
+        return pdf_response(contenu, f"{t['ref']}-rapport.pdf")
 
     # ------------------------------------------------------------------ point de situation
     @app.get("/api/v1/tickets/{ref}/point-situation.pdf")
@@ -174,8 +191,9 @@ def register(app, ctx) -> None:
         if p["crise"]:
             doc.h2("Crise")
             doc.bullets([f"{fmt_date(e['ts'])} · {e['type']} : {e['texte']}" for e in p["crise"]])
+        contenu = rendu(doc)
         trace(db, user, "point_situation", p["ref"], None, {"heures": heures})
-        return pdf_response(doc.render(), f"{p['ref']}-point-de-situation.pdf")
+        return pdf_response(contenu, f"{p['ref']}-point-de-situation.pdf")
 
     # ------------------------------------------------------------------ rapport d'analyse (PRIS v3.2, VI.7)
     @app.get("/api/v1/tickets/{ref}/rapport-analyse.pdf")
@@ -261,5 +279,6 @@ def register(app, ctx) -> None:
                 doc.p(None)
         doc.h3("Retour d'expérience")
         doc.html(s.get("rex_html"))
+        contenu = rendu(doc)
         trace(db, user, "analyse", t["ref"], None)
-        return pdf_response(doc.render(), f"{t['ref']}-rapport-analyse.pdf")
+        return pdf_response(contenu, f"{t['ref']}-rapport-analyse.pdf")

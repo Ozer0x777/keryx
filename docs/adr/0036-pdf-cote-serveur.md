@@ -32,3 +32,16 @@
   le numéro du ticket seulement : le PDF se télécharge depuis Keryx, il n'est jamais joint à un courriel).
 - **Tests** : `tests/test_pdf.py` (contenu, droits, données internes absentes du rapport du client, HTML piège,
   caractères hors latin), scénario e2e `99-pdf.mjs` (téléchargement depuis chaque page, équipe et client).
+- **Complément (23/12/2026, revue de la 0.19.0, constat M8) : un contenu long ou mal emboîté ne casse plus un rapport.**
+  Trois données non fiables faisaient répondre 500 à un rapport, durablement : une cellule de tableau plus haute
+  qu'une page (40 techniques MITRE venues d'une alerte, description de pièce de 5 000 caractères déposée par un
+  compte Client), et un bloc dans une balise en ligne (`<b><p>...</p></b>`, que l'assainissement garde).
+  - Une ligne de tableau ne se coupe pas d'une page à l'autre : une cellule de plus de 200 mm de haut est répartie
+    sur plusieurs lignes du tableau, sans rien retirer du texte (dans un tableau à deux colonnes, le libellé est
+    repris avec « (suite) »).
+  - Les balises en ligne (gras, italique, code) sont refermées à la fin de chaque bloc et rouvertes au début du
+    suivant ; une fermeture sans ouverture est ignorée.
+  - Filet : si la mise en page échoue malgré tout, la route répond par une erreur lisible (500, « Ce rapport n'a pas
+    pu être mis en page »), l'écrit au journal du service, et n'inscrit pas l'entrée `report.pdf` au journal
+    d'audit : la production du PDF n'est tracée qu'une fois le PDF produit.
+  - Tests : `tests/test_revue6_entrees.py`.

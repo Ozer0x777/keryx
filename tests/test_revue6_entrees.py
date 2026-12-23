@@ -140,3 +140,108 @@ def test_m1_archive_chiffree_a_prefixe_jamais_servie_au_client(app, db, world, a
     c = login(app, db, "client_acme")
     assert c.get(f"/api/v1/attachments/{r.json()['id']}/content", params={"motif": "lecture"}).status_code == 404
 
+
+# ------------------------------------------------------------------------------------------------ M8 : rapports PDF
+def _png() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), (1, 2, 3)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _pdf(rep) -> bytes:
+    assert rep.status_code == 200, rep.status_code
+    assert rep.content.startswith(b"%PDF")
+    return rep.content
+
+
+def test_m8_rapport_incident_apres_une_alerte_a_quarante_techniques(app, db, world, alert):
+    """La clé d'ingestion suffisait : 40 techniques à nom long rendaient la cellule « MITRE ATT&CK » plus haute qu'une
+    page. Ticket créé comme avant la borne de E2 (colonne remplie directement)."""
+    assert ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE)).status_code == 201
+    t = db.scalars(select(Ticket)).one()
+    t.mitre = [{"id": f"T{1000 + i}", "technique": "nom de technique " * 12, "tactics": ["Credential Access"]}
+               for i in range(40)]
+    db.commit()
+    a = login(app, db, "analyst_acme")
+    _pdf(_doux(app, a).get("/api/v1/tickets/ACME-1/rapport.pdf"))
+    _pdf(_doux(app, a).get("/api/v1/tickets/ACME-1/rapport-analyse.pdf"))
+
+
+def test_m8_rapport_analyse_apres_une_description_de_piece_de_5000_caracteres(app, db, world, alert):
+    ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    c = login(app, db, "client_acme")
+    r = c.post("/api/v1/tickets/ACME-1/attachments", data={**REGISTRE, "description": "mot " * 1250},
+               files={"file": ("capture.png", _png(), "image/png")})
+    assert r.status_code == 201, r.text
+    a = login(app, db, "analyst_acme")
+    _pdf(_doux(app, a).get("/api/v1/tickets/ACME-1/rapport-analyse.pdf"))
+    _pdf(_doux(app, a).get("/api/v1/tickets/ACME-1/rapport.pdf"))
+
+
+def test_m8_rapport_incident_apres_une_synthese_avec_bloc_dans_du_gras(app, db, world, alert):
+    ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    a = login(app, db, "analyst_acme")
+    r = a.put("/api/v1/tickets/ACME-1/synthese", json={"chronologie": "<b><p>09:00 détection</p></b>"})
+    assert r.status_code == 200, r.text
+    _pdf(_doux(app, a).get("/api/v1/tickets/ACME-1/rapport.pdf"))
+    _pdf(_doux(app, a).get("/api/v1/tickets/ACME-1/rapport-analyse.pdf"))
+
+
+@pytest.mark.parametrize("fragment", [
+    "<b><p>x</p></b>", "<strong><ul><li>a</li><li>b</li></ul></strong>", "<code><p>x</p></code>", "<em><h2>t</h2></em>",
+    "<p><b>x</p><p>y</b></p>", "<i><blockquote>q</blockquote></i>", "<b><table><tr><td>c</td></tr></table></b>",
+    "<pre><b>x\n</pre>y</b>", "<b><i>x</b>y</i>", "</b>x</i></code>", "<b><i><code><p>a</p><p>b</p>"])
+def test_m8_html_assaini_toujours_mis_en_page(fragment):
+    doc = Pdf("t")
+    doc.html(clean_html(fragment))
+    assert doc.render().startswith(b"%PDF")
+
+
+def test_m8_gras_garde_d_un_bloc_au_suivant():
+    from keryx.pdf import _Html
+    p = _Html("Courier")
+    p.feed("<b><p>un</p><p>deux</p></b><p>trois</p>")
+    assert p.close() == [("p", "<b>un</b>"), ("p", "<b>deux</b>"), ("p", "trois")]
+
+
+@pytest.mark.parametrize("n", [3000, 12000, 60000])
+def test_m8_cellules_longues_reparties_sur_plusieurs_lignes(n, monkeypatch):
+    """Une ligne de tableau ne se coupe pas d'une page à l'autre : une cellule trop haute est répartie sur plusieurs
+    lignes, sans rien perdre du texte."""
+    import keryx.pdf as pdf
+    from reportlab import rl_config
+    monkeypatch.setattr(pdf, "_FONTS", {"regular": "Helvetica", "bold": "Helvetica-Bold", "italic": "Helvetica-Oblique",
+                                        "mono": "Courier", "unicode": ""})
+    monkeypatch.setattr(rl_config, "pageCompression", 0)      # texte lisible tel quel dans le PDF
+    texte = " ".join(f"mot{i}" for i in range(n // 6))
+    doc = Pdf("t")
+    doc.kv([("Objectifs", texte), ("Lignes", "\n".join(f"ligne {i}" for i in range(n // 20)))])
+    doc.table(["Date", "Type", "Description"], [["d", "t", texte], ["d2", "t2", "court"]], widths=[3, 2, 7])
+    doc.bullets([texte])
+    doc.p(texte)
+    rendu = doc.render()
+    assert rendu.startswith(b"%PDF")
+    lu = rendu.decode("latin-1")
+    assert f"mot{n // 6 - 1}" in lu and f"ligne {n // 20 - 1}" in lu and "court" in lu
+
+
+def test_m8_mise_en_page_impossible_erreur_claire_et_rien_au_journal(app, db, world, alert, monkeypatch):
+    """Filet : si reportlab refuse malgré tout un contenu, la route répond par une erreur lisible et n'inscrit pas au
+    journal d'audit un rapport qui n'a pas été produit."""
+    from reportlab.platypus.doctemplate import LayoutError, SimpleDocTemplate
+
+    from keryx.models import AuditEntry
+    ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    a = _doux(app, login(app, db, "analyst_acme"))
+
+    def refuse(self, *args, **kw):
+        raise LayoutError("cellule trop haute")
+
+    monkeypatch.setattr(SimpleDocTemplate, "build", refuse)
+    for chemin in ("/api/v1/tickets/ACME-1/rapport.pdf", "/api/v1/tickets/ACME-1/rapport-analyse.pdf",
+                   "/api/v1/tickets/ACME-1/point-situation.pdf", "/api/v1/reports/period.pdf?client=ACME"):
+        r = a.get(chemin)
+        assert r.status_code == 500 and "mis en page" in r.json()["detail"], chemin
+    db.rollback()
+    assert db.scalars(select(AuditEntry).where(AuditEntry.action == "report.pdf")).all() == []
+
