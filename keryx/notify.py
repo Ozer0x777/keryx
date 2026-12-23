@@ -185,7 +185,7 @@ def envoyer_en_attente(session_factory, settings: Settings, arret=None) -> int:
 
     from sqlalchemy import exists
     from sqlalchemy.orm import aliased
-    db = session_factory()
+    db = portee.session_systeme(session_factory, "relève de la boîte d'envoi des notifications")
     try:
         ids = list(db.scalars(select(Notification.id).where(Notification.status == boite_envoi.EN_ATTENTE)
                               .order_by(Notification.ts, Notification.id).limit(LOT_ENVOI)).all())
