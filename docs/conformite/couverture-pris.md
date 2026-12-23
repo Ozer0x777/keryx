@@ -22,7 +22,7 @@ outils d'analyse, organisation).
 |---|---|---|---|
 | IV.1.d | Consentement avant toute communication à un tiers | Partiel | Recherche VirusTotal refusée sans l'accord du client enregistré par le manager ; le formulaire signé est un document du prestataire |
 | IV.3.c | Protection en intégrité et confidentialité selon le marquage | Couvert | TLP (plancher par client), niveau de classification, empreintes SHA-256, chiffrement des secrets, journal chaîné |
-| IV.3.d | Moindre privilège, besoin d'en connaître | Couvert | Rôles séparés, cloisonnement par client, rôle Admin sans accès aux tickets |
+| IV.3.d | Moindre privilège, besoin d'en connaître | Couvert | Rôles séparés, cloisonnement par client, rôle Admin sans accès aux tickets ; un manager limité à certains clients n'écrit pas les objets communs à tous (modèles de réponse communs, table MITRE ; ADR-0041) |
 | IV.3.n, o | Revue périodique des droits d'accès | Couvert | Administration > Revue des comptes |
 | IV.3.p | Conservation hors ligne de ce que le commanditaire autorise à garder | Partiel | Export complet d'un client (ZIP avec empreintes) à déposer sur le support hors ligne ; le système hors ligne lui-même : organisation |
 | IV.3.q | Stockage et manipulation des codes malveillants | Couvert | Quarantaine dans une archive chiffrée, archives non analysables isolées, téléchargement confirmé et tracé |

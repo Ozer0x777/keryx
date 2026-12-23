@@ -30,6 +30,9 @@ Pour essayer avant de brancher Wazuh : `keryx demo` (client DEMO, dix incidents 
   intervalle régulier.
 - **Table MITRE** et **Journal d'audit** (consultation ; le détail des actions sur les tickets n'y est pas lisible
   par l'Admin).
+- **Nouveau client** : y affecter aussi les managers qui suivent tous les clients. Un manager qui n'est pas affecté
+  à tous les clients ne modifie plus la table MITRE ni les modèles de réponse communs (ADR-0041) ; il garde les
+  modèles propres à ses clients.
 - Sauvegardes : `keryx backup` (chiffrée), et vérification de la chaîne d'audit : `keryx verify-audit`.
 
 ## À ne pas faire
