@@ -14,7 +14,7 @@ import json
 import logging
 import os
 import re
-import threading
+import contextlib
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
@@ -33,11 +33,11 @@ from sqlalchemy.orm import Session as DbSession
 from starlette.background import BackgroundTask
 
 from . import attachments as att
-from . import astreinte, audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
-from . import analyse_llm, export_audit, modes, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, timestamping, wazuh_context
+from . import audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
+from . import analyse_llm, export_audit, modes, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, taches, timestamping, wazuh_context
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
-from .config import Settings
+from .config import Settings, mode_taches
 from .db import Base, make_engine, make_session_factory, verrouiller_ligne
 from . import __version__
 from .ids import as_utc, bounded_input_date, rfc3339, utcnow
@@ -51,7 +51,8 @@ from .models import (
     MesureEndiguement, NIVEAUX_CLASSIFICATION, RawAlert, Session, WebAuthnCredential, Tenant, Ticket, TicketEvent, User, tlp_initial,
     tlp_rang,
 )
-from .notify import retry_failed, send_pending
+from .notify import immediat as notify_immediat
+from .notify import send_pending
 from .s3store import StorageError
 from .sanitize import clean_html
 from .sla import state as sla_state
@@ -246,6 +247,10 @@ LIFECYCLE_NEXT = {"conserve": ("restitue", "detruit"), "restitue": ("detruit",)}
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     modes.valider(settings.mode, settings.portail_client)
+    try:
+        mode_des_taches = mode_taches(settings)      # api, worker ou aucune (ADR-0043)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
     if settings.mode == modes.PORTAIL:
         # Zone d'échange (ADR-0027) : les notifications partent de la console par la zone de notification (PDIS
         # IV.3.12), jamais du portail ; aucune lecture de Wazuh, aucun service externe, aucun SSO (comptes du client
@@ -287,7 +292,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     depot_piece_limiter = limiter("depot_piece", settings.depot_piece_user_limit, 60)
 
     # Pas d'interface Swagger : elle charge ses scripts depuis un CDN (aucun service externe).
-    app = FastAPI(title="Keryx", version=__version__, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json")
+    @contextlib.asynccontextmanager
+    async def cycle_de_vie(application: FastAPI):
+        # Démarrage et arrêt propre des tâches de fond (ADR-0043). Mode « api » : ce processus les exécute. Mode
+        # « worker » : aucune ici, `keryx worker` les porte. À l'arrêt (SIGTERM reçu par le serveur) : plus aucun
+        # passage ne commence, les passages en cours se terminent dans un délai borné et rendent leur bail.
+        executeur = application.state.taches
+        if mode_des_taches == "api":
+            executeur.demarrer()
+        elif mode_des_taches == "worker":
+            log.info("KERYX_TACHES=worker : aucune tâche de fond dans l'API, la commande « keryx worker » les exécute.")
+        try:
+            yield
+        finally:
+            await run_in_threadpool(executeur.arreter)
+            if application.state.export_audit is not None:
+                await run_in_threadpool(application.state.export_audit.arreter)
+
+    app = FastAPI(title="Keryx", version=__version__, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json",
+                  lifespan=cycle_de_vie)
     app.state.settings = settings
     app.state.engine = engine
     app.state.SessionLocal = SessionLocal
@@ -353,15 +376,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             db.close()
 
     # Export syslog du journal d'audit : exportateur à curseur (keryx/export_audit.py). Rien n'est envoyé dans la
-    # requête : la tâche relit la table, donc aussi ce qu'écrivent la ligne de commande, les tâches de fond et la
-    # synchronisation. Sans intervalle de relève (commande en ligne), l'objet ne sert qu'à lire l'état.
+    # requête : la tâche « export-audit » du registre (keryx/taches.py) relit la table, donc aussi ce qu'écrivent la
+    # ligne de commande, les tâches de fond et la synchronisation. Dans un processus qui n'exécute pas les tâches
+    # (commande en ligne, API en mode worker), l'objet ne sert qu'à lire l'état.
     try:
         exportateur = export_audit.Exportateur(settings, SessionLocal) if settings.syslog_host else None
     except export_audit.ReglageExportRefuse as exc:
         raise RuntimeError(str(exc)) from None
     app.state.export_audit = exportateur
-    if exportateur is not None:
-        exportateur.demarrer()
 
     def commit(db: DbSession) -> None:
         ecrit = db.info.pop("audit_ecrit", False)
@@ -770,7 +792,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 db.rollback()
                 raise HTTPException(422, str(exc))
             # Toutes les notifications : celles sans destinataire déclenchent aussi le moyen secondaire (PDIS IV.2.3.b).
-            notif_ids = [n.id for n in result.notifications if n.status in ("en_attente", "sans_destinataire")]
+            # Mode worker : rien n'est envoyé par l'API, le worker relève la boîte d'envoi (ADR-0043).
+            notif_ids = notify_immediat(settings, [n.id for n in result.notifications
+                                                   if n.status in ("en_attente", "sans_destinataire")])
             commit(db)
             if result.status == "ignored":
                 return JSONResponse({"status": "ignored", "reason": result.reason}, status_code=202)
@@ -1677,57 +1701,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
              "recovery_codes_left": len(u.recovery_codes or []),
              "locked": bool(u.locked_until and as_utc(u.locked_until) > utcnow())} for u in users]}
 
-    # ---------------------------------------------------------------- relance et reprise des courriels
-    # Sans relais SMTP aussi : un courriel resté « en_attente » après un arrêt doit finir au registre
-    # (« non_envoye_smtp_absent ») et déclencher le moyen secondaire du client (PDIS IV.2.3.b).
-    if settings.notify_retry_interval_s > 0:
-        def _retry_loop() -> None:  # pragma: no cover - tâche de fond
-            while True:
-                time.sleep(settings.notify_retry_interval_s)
-                try:
-                    retry_failed(SessionLocal, settings)
-                except Exception:
-                    log.exception("Relance et reprise des notifications")
-        threading.Thread(target=_retry_loop, name="notify-retry", daemon=True).start()
+    # ---------------------------------------------------------------- tâches de fond
+    # Aucun fil n'est démarré ici : les tâches périodiques (relance des notifications, astreinte, seuils des réglages,
+    # parc Wazuh, analyse par le modèle, synchronisation des portails, export du journal) sont déclarées dans le
+    # registre de keryx/taches.py et démarrées par le cycle de vie de l'application (mode « api ») ou par
+    # `keryx worker` (ADR-0043). Voir la construction de l'exécuteur, après les routeurs.
 
-    # ---------------------------------------------------------------- astreinte : escalade et relance (ADR-0032)
-    if settings.astreinte_tick_s > 0:
-        def _astreinte_loop() -> None:  # pragma: no cover - tâche de fond
-            while True:
-                time.sleep(settings.astreinte_tick_s)
-                try:
-                    astreinte.tick(SessionLocal, settings)
-                except Exception:
-                    log.exception("Astreinte : escalade et relance")
-        threading.Thread(target=_astreinte_loop, name="astreinte", daemon=True).start()
+    # Actions qui ouvrent une connexion vers un portail ou un canal de notification à la demande d'un utilisateur
+    # (synchronisation immédiate, message d'essai). Chaque routeur y inscrit la sienne. Mode « worker » : l'API ne
+    # les exécute pas, elle les confie au worker et attend son résultat (ADR-0041, décision 5 ; PDIS IV.3.8.d).
+    sorties: dict = {}
 
-    # ---------------------------------------------------------------- seuil de faux positifs des règles (ADR-0040)
-    if settings.reglages_seuil_s > 0:
-        def _seuil_loop() -> None:  # pragma: no cover - tâche de fond
-            while True:
-                time.sleep(settings.reglages_seuil_s)
-                try:
-                    reglages.balayer(SessionLocal)
-                except Exception:
-                    log.exception("Seuil de faux positifs des règles")
-        threading.Thread(target=_seuil_loop, name="seuil-reglages", daemon=True).start()
-
-    # ---------------------------------------------------------------- relevé du parc d'agents Wazuh (ADR-0030)
-    if settings.wazuh_agents_poll_s > 0:
-        def _parc_loop() -> None:  # pragma: no cover - tâche de fond
-            while True:
-                time.sleep(settings.wazuh_agents_poll_s)
-                try:
-                    routes_parc.poll_all(SessionLocal, settings, box)
-                except Exception:
-                    log.exception("Relevé du parc d'agents Wazuh")
-        threading.Thread(target=_parc_loop, name="parc-wazuh", daemon=True).start()
-
-    # ---------------------------------------------------------------- analyse par le modèle local (ADR-0039)
-    if settings.llm_actif and settings.llm_poll_s > 0 and settings.mode != modes.PORTAIL:
-        def _llm_loop() -> None:  # pragma: no cover - tâche de fond
-            analyse_llm.boucle(SessionLocal, settings)
-        threading.Thread(target=_llm_loop, name="analyse-llm", daemon=True).start()
+    def sortie(type_: str, params: dict, acteur: str, delai_s: float = 30.0) -> dict:
+        if mode_des_taches != "worker":
+            return sorties[type_](params)
+        r = taches.attendre_resultat(SessionLocal, taches.demander(SessionLocal, type_, params, acteur), delai_s)
+        if r is None:
+            raise HTTPException(503, "Le worker n'a pas fait cette action à temps : vérifier qu'il tourne "
+                                     "(Administration, État du système, tâches de fond).")
+        return r
 
     # ---------------------------------------------------------------- portail séparé : saisies du client (ADR-0037)
     def saisie(db: DbSession, user: User, op: str, t: Ticket, params: dict) -> None:
@@ -1746,7 +1738,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         count_second_factor_failure=count_second_factor_failure, open_session=open_session,
         set_cookie=_set_cookie, load_attachment=load_attachment, SESSION_COOKIE=SESSION_COOKIE, CSRF_COOKIE=CSRF_COOKIE, oidc_providers=oidc_providers,
         limiter=limiter, attachment_view=attachment_view, input_date=input_date, analyser=analyser,
-        require_objets_communs=require_objets_communs)
+        require_objets_communs=require_objets_communs, sorties=sorties, sortie=sortie)
     routes_admin.register(app, ctx)
     routes_work.register(app, ctx)
     routes_reports.register(app, ctx)
@@ -1771,6 +1763,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.reveil_synchro = synchro.demarrer(app, SessionLocal, settings, box)
     elif settings.mode == modes.PORTAIL:
         synchro_portail.suivre_saisies(SessionLocal)
+    # Exécuteur des tâches de fond : construit toujours (l'état se lit dans tout processus), démarré seulement par le
+    # cycle de vie de l'API en mode « api » ou par `keryx worker`.
+    app.state.taches = taches.Executeur(SessionLocal, settings, taches.registre(
+        settings, app=app, SessionLocal=SessionLocal, box=box, exportateur=exportateur, sorties=sorties))
 
     # ---------------------------------------------------------------- interface web
     dist = settings.web_dist

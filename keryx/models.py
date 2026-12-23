@@ -753,6 +753,49 @@ class AuditExport(Base):
     derniere_erreur_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class TacheFond(Base):
+    """Bail et état d'une tâche de fond du registre (keryx/taches.py, ADR-0043). Une ligne par tâche.
+
+    Bail : `jeton` identifie l'exécution qui le tient, `detenteur` le processus (machine, numéro, rôle) ; passé
+    `bail_expire_at`, un autre processus peut le reprendre (`reprises` compte ces reprises). État : dates et durée du
+    dernier passage, dernière erreur (le nom de l'exception seulement, jamais son texte : il peut contenir une donnée
+    de client), lus par « État du système »."""
+    __tablename__ = "taches_fond"
+    nom: Mapped[str] = mapped_column(String(40), primary_key=True)
+    jeton: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    detenteur: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    pris_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    bail_expire_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reprises: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Dernier processus qui a inscrit cette tâche à son démarrage, et quand : repère pour « en retard ».
+    inscrite_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dernier_detenteur: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    dernier_debut_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dernier_fin_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dernier_succes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    duree_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    executions: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    echecs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    derniere_erreur: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    derniere_erreur_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class TacheDemande(Base):
+    """Mode worker (ADR-0043) : action demandée par l'API et faite par le worker, parce qu'elle ouvre une connexion
+    vers un portail ou un canal de notification (synchronisation immédiate, message d'essai). Les paramètres ne sont
+    que des identifiants ; le résultat est celui que la route rend à l'utilisateur. Lignes purgées après un jour."""
+    __tablename__ = "taches_demandes"
+    id: Mapped[str] = _id()
+    type: Mapped[str] = mapped_column(String(40))
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    # en_attente, en_cours, fait, echec (la fonction a levé une erreur), perimee (jamais prise à temps).
+    statut: Mapped[str] = mapped_column(String(16), index=True)
+    resultat: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    demandee_par: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 LINK_KINDS = ("parent", "lie", "doublon")
 INBOX_KINDS_EQUIPE = ("assignation", "mention", "echeance", "reponse_client")
 # Portail client (C13) : décision attendue de lui, réponse du SOC, incident résolu ; chacun désactivable dans son profil.

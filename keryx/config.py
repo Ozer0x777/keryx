@@ -43,6 +43,17 @@ class Settings:
     # « console » (zone d'analyse : l'équipe seulement), « portail » (zone d'échange : un seul client, rôle Client
     # seulement). KERYX_PORTAIL_CLIENT : clé du client servi par un portail (ACME).
     mode: str = field(default_factory=lambda: os.environ.get("KERYX_MODE", "tout-en-un").strip().lower())
+    # Tâches de fond (ADR-0043, keryx/taches.py) : « api » (dans le processus de l'API, défaut en tout-en-un et sur un
+    # portail), « worker » (dans le processus `keryx worker`, défaut en console : l'API n'en exécute alors aucune et
+    # n'ouvre plus de connexion vers le relais de messagerie, les portails ni le modèle), « aucune » (maintenance,
+    # essais). Vide : la valeur par défaut du mode, donnée par mode_taches().
+    taches: str = field(default_factory=lambda: os.environ.get("KERYX_TACHES", "").strip().lower())
+    # Bail d'une tâche, en secondes (15 à 3600) : durée après laquelle une exécution dont le processus a disparu peut
+    # être reprise par un autre. Renouvelé au tiers de sa durée tant que l'exécution dure.
+    taches_bail_s: int = field(default_factory=lambda: _borne(_int("KERYX_TACHES_BAIL_S", 120), 15, 3600))
+    # Arrêt propre : attente maximale de la fin des exécutions en cours, en secondes (1 à 600). À garder sous le délai
+    # d'arrêt du conteneur (stop_grace_period du kit : 40 s).
+    taches_arret_s: int = field(default_factory=lambda: _borne(_int("KERYX_TACHES_ARRET_S", 25), 1, 600))
     portail_client: str | None = field(default_factory=lambda: (os.environ.get("KERYX_PORTAIL_CLIENT") or "").strip().upper() or None)
 
     # Synchronisation console et portails (ADR-0037), TLS mutuel : autorité interne, certificat et clé de cette instance
@@ -86,6 +97,9 @@ class Settings:
     smtp_timeout_s: int = 10
     # Nouvelle tentative des courriels en échec : intervalle de relance en secondes (0 = désactivée), essais maximum.
     notify_retry_interval_s: int = field(default_factory=lambda: _int("KERYX_NOTIFY_RETRY_S", 300))
+    # Mode worker seulement : intervalle de relève de la boîte d'envoi par le worker, en secondes (0 : coupée). L'API
+    # n'envoie alors plus rien elle-même après une requête.
+    notify_envoi_s: int = field(default_factory=lambda: _int("KERYX_NOTIFY_ENVOI_S", 2))
     # Astreinte (ADR-0032) : période de la tâche d'escalade et de relance (0 : coupée) ; autorité des webhooks internes
     # (fichier PEM qui remplace le magasin du système) ; boucle locale acceptée pour les essais seulement.
     astreinte_tick_s: int = field(default_factory=lambda: _int("KERYX_ASTREINTE_TICK_S", 60))
@@ -232,14 +246,27 @@ class Settings:
         "KERYX_WEB_DIST", os.path.join(os.path.dirname(__file__), "web_dist")))
 
 
-# Intervalles des tâches de fond que create_app démarre (keryx/api.py, keryx/synchro.py). Toute nouvelle tâche de fond
-# y ajoute le sien : tests/test_cli_sans_tache.py échoue si une application « sans tâche » démarre un fil.
+# Intervalles des tâches de fond du registre (keryx/taches.py). Toute nouvelle tâche de fond y ajoute le sien :
+# tests/test_cli_sans_tache.py échoue si une application « sans tâche » garde une tâche active.
 INTERVALLES_TACHES = ("sync_interval_s", "notify_retry_interval_s", "astreinte_tick_s", "reglages_seuil_s",
-                      "wazuh_agents_poll_s", "llm_poll_s", "syslog_poll_s")
+                      "wazuh_agents_poll_s", "llm_poll_s", "syslog_poll_s", "notify_envoi_s")
+
+MODES_TACHES = ("api", "worker", "aucune")
+
+
+def mode_taches(settings: Settings) -> str:
+    """Processus qui porte les tâches de fond (ADR-0043) : « api », « worker » ou « aucune ». Sans réglage
+    KERYX_TACHES : « worker » en mode console (ADR-0041, décision 5), « api » sinon. Valeur inconnue : ValueError."""
+    valeur = (settings.taches or "").strip().lower()
+    if not valeur:
+        return "worker" if settings.mode == "console" else "api"
+    if valeur not in MODES_TACHES:
+        raise ValueError(f"KERYX_TACHES : valeur inconnue « {valeur} » (attendu : {', '.join(MODES_TACHES)}).")
+    return valeur
 
 
 def sans_taches_de_fond(settings: Settings) -> Settings:
     """Copie des réglages où aucune tâche de fond ne démarre : pour les commandes en ligne qui construisent
     l'application sans la servir. Un fil démarré par une commande mourrait avec elle au milieu de son travail (une
     analyse du modèle prise puis abandonnée bloque la file, par exemple)."""
-    return replace(settings, **dict.fromkeys(INTERVALLES_TACHES, 0))
+    return replace(settings, taches="aucune", **dict.fromkeys(INTERVALLES_TACHES, 0))

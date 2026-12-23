@@ -628,30 +628,43 @@ def nettoyer_file(SessionLocal) -> None:
 
 
 def demarrer(app, SessionLocal, settings, box) -> threading.Event:
-    """Console : surveille les changements et synchronise chaque portail actif, au plus tard toutes les
-    `sync_interval_s` secondes (5 à 300), aussitôt après un changement de la projection d'un client."""
+    """Console : surveille les changements de la projection des clients (file d'envoi tenue dans chaque transaction)
+    et renvoie l'événement qui réveille la tâche de synchronisation. La tâche elle-même est déclarée dans le registre
+    (keryx/taches.py, « synchro-portails ») : au plus tard toutes les `sync_interval_s` secondes (5 à 300), aussitôt
+    après un changement. Aucun fil n'est démarré ici."""
     reveil = threading.Event()
     surveiller(SessionLocal, reveil)
-
-    def boucle() -> None:  # pragma: no cover - tâche de fond
-        while True:
-            reveil.wait(settings.sync_interval_s)
-            reveil.clear()
-            try:
-                db = SessionLocal()
-                try:
-                    ids = db.scalars(select(Portail.id).where(Portail.actif.is_(True))).all()
-                finally:
-                    db.close()
-                for pid in ids:
-                    synchroniser(app, SessionLocal, settings, box, pid)
-                nettoyer_file(SessionLocal)
-            except Exception:
-                log.exception("Synchronisation des portails")
-
-    if settings.sync_interval_s > 0:
-        threading.Thread(target=boucle, name="synchro-portails", daemon=True).start()
     return reveil
+
+
+def cycle(app, SessionLocal, settings, box, arret: threading.Event | None = None) -> int:
+    """Un passage de la tâche de synchronisation : chaque portail actif, puis le nettoyage de la file d'envoi.
+    L'arrêt du processus est vu entre deux portails. Renvoie le nombre de portails synchronisés."""
+    db = SessionLocal()
+    try:
+        ids = db.scalars(select(Portail.id).where(Portail.actif.is_(True))).all()
+    finally:
+        db.close()
+    faits = 0
+    for pid in ids:
+        if arret is not None and arret.is_set():
+            return faits
+        synchroniser(app, SessionLocal, settings, box, pid)
+        faits += 1
+    nettoyer_file(SessionLocal)
+    return faits
+
+
+def tete_file(SessionLocal) -> int:
+    """Plus grand numéro de la file d'envoi : il change dès qu'une transaction, de ce processus ou d'un autre, touche
+    la projection d'un client. Sonde de la tâche de synchronisation quand elle tourne dans le worker."""
+    db = SessionLocal()
+    try:
+        tete = db.scalar(select(func.max(SyncFile.id))) or 0
+        db.rollback()
+        return tete
+    finally:
+        db.close()
 
 
 def reinitialiser(db: DbSession, p: Portail) -> list[str]:

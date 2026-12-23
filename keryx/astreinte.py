@@ -250,6 +250,26 @@ def deliver(settings: Settings, box: SecretBox, channel: OnCallChannel, msg: dic
 GROUPE_BATTEMENT = "keryx_battement"
 
 
+def essayer(session_factory, settings: Settings, box: SecretBox, canal_id: str, msg: dict) -> dict:
+    """Message d'essai sur un canal, sans donnée de ticket, envoyé sans session ouverte. Renvoie le statut, le code
+    de réponse du service et, en échec, le motif. Fait par le processus qui porte les sorties : l'API, ou le worker
+    en mode worker (keryx/taches.py, demande « essai_canal »)."""
+    db = session_factory()
+    try:
+        channel = db.get(OnCallChannel, canal_id)
+        if channel is not None:
+            db.expunge(channel)
+        db.rollback()
+    finally:
+        db.close()
+    if channel is None:
+        return {"statut": "echec", "code": None, "erreur": "canal_inconnu"}
+    try:
+        return {"statut": "envoye", "code": deliver(settings, box, channel, msg)}
+    except DeliveryError as exc:
+        return {"statut": "echec", "code": exc.http_status, "erreur": exc.reason}
+
+
 def est_battement(rule: dict) -> bool:
     """Alerte de la règle Wazuh fournie (integrations/wazuh/keryx-battement.xml), reconnue à son groupe."""
     groups = rule.get("groups")

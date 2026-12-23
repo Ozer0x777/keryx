@@ -26,7 +26,7 @@ from . import wazuh_context as wz
 from .ids import as_utc, rfc3339, utcnow
 from .ingest import AlertRejected, ingest_alert
 from .models import Tenant, Ticket, User, WazuhAgent, WazuhAgentEvent
-from .notify import send_pending
+from .notify import immediat, send_pending
 
 log = logging.getLogger("keryx.parc")
 OPEN = ("nouveau", "en_evaluation", "en_reponse")
@@ -340,7 +340,7 @@ def register(app, ctx) -> None:
             raise HTTPException(422, f"Le ticket n'a pas été créé : {result.reason or 'alerte ignorée'}.")
         audit.record(db, user.username, "parc.ticket", "tenant", tenant.key, tenant.id,
                      {"agent": a.agent_id, "ticket": result.ticket.ref, "resultat": result.status})
-        notif_ids = [n.id for n in result.notifications if n.status == "en_attente"]
+        notif_ids = immediat(settings, [n.id for n in result.notifications if n.status == "en_attente"])
         commit(db)
         # Notifications du client envoyées après l'enregistrement, comme pour une alerte reçue de Wazuh.
         return JSONResponse({"ref": result.ticket.ref, "status": result.status}, status_code=201,

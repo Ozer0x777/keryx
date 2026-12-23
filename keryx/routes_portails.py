@@ -15,8 +15,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, synchro
+from . import audit, synchro, taches
 from .models import Portail, Tenant, User
+
+
+# Attente du bail de la tâche de synchronisation par une action immédiate (bouton de l'Admin), en secondes.
+ATTENTE_BAIL_S = 30
 
 
 class PortailIn(BaseModel):
@@ -59,6 +63,18 @@ def _cle(valeur: str) -> bytes:
 
 def register(app, ctx) -> None:
     get_db, current_user, commit, settings, box = ctx.get_db, ctx.current_user, ctx.commit, ctx.settings, ctx.box
+
+    def synchro_immediate(params: dict) -> dict:
+        """Cycle complet d'un portail, sous le bail de la tâche de synchronisation : il ne croise jamais un passage
+        de la tâche. Fait par ce processus, ou par le worker en mode worker (ADR-0043)."""
+        try:
+            with app.state.taches.exclusif(taches.SYNCHRO, attente_s=ATTENTE_BAIL_S):
+                r = synchro.synchroniser(app, ctx.SessionLocal, settings, box, params["portail_id"], complet=True)
+        except taches.Occupee:
+            return {"ok": False, "erreur": "Une synchronisation est déjà en cours : réessayer dans un instant."}
+        return {k: r[k] for k in ("ok", "erreur", "envoyes", "retires", "saisies", "audit") if k in r}
+
+    ctx.sorties["synchro_portail"] = synchro_immediate
 
     def console_seulement() -> None:
         if settings.mode != "console":
@@ -136,7 +152,7 @@ def register(app, ctx) -> None:
         audit.record(db, user.username, "portail.reinitialiser", "tenant", cle.upper(), p.tenant_id,
                      {"generation": p.generation, "cle_audit": bool(body.cle_audit), "comptes_a_reactiver": len(comptes)})
         commit(db)
-        r = synchro.synchroniser(app, ctx.SessionLocal, settings, box, p.id, complet=True)
+        r = ctx.sortie("synchro_portail", {"portail_id": p.id}, user.username, delai_s=150)
         db.expire_all()
         return {"ok": r["ok"], "erreur": r.get("erreur"), "envoyes": r.get("envoyes", 0),
                 "comptes_a_reactiver": comptes, "etat": synchro.etat_portail(db, p)}
@@ -149,7 +165,7 @@ def register(app, ctx) -> None:
         p = portail_de(db, cle)
         audit.record(db, user.username, "portail.synchroniser", "tenant", cle.upper(), p.tenant_id)
         commit(db)
-        r = synchro.synchroniser(app, ctx.SessionLocal, settings, box, p.id, complet=True)
+        r = ctx.sortie("synchro_portail", {"portail_id": p.id}, user.username, delai_s=150)
         db.expire_all()
         return {"ok": r["ok"], "erreur": r.get("erreur"), "envoyes": r.get("envoyes", 0), "retires": r.get("retires", 0),
                 "saisies": r.get("saisies", 0), "audit": r.get("audit", 0), "etat": synchro.etat_portail(db, p)}

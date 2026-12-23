@@ -159,8 +159,16 @@ def _main(argv: list[str] | None = None) -> int:
     sub.add_parser("checkpoint")
     sc = sub.add_parser("set-contacts"); sc.add_argument("client_key"); sc.add_argument("emails", nargs="*")
     sub.add_parser("gen-key")
+    wk = sub.add_parser("worker", help="Exécute les tâches de fond hors du processus de l'API (ADR-0043 ; "
+                                       "KERYX_TACHES=worker) : notifications, astreinte, synchronisation des "
+                                       "portails, analyse par le modèle, export du journal")
+    wk.add_argument("--une-fois", action="store_true", help="un passage de chaque tâche, puis s'arrête")
+    wk.add_argument("--seulement", action="append", metavar="TACHE", help="seulement cette tâche (à répéter)")
+    wk.add_argument("--etat", action="store_true", help="état des tâches lu dans la base ; code 1 si l'une est en "
+                                                        "retard (sonde du conteneur)")
     tl = sub.add_parser("travailleur-llm", help="Traite la file d'analyses du modèle de langage local, une à la fois "
-                                                "(ADR-0039 ; KERYX_LLM_ACTIF=true)")
+                                                "(ADR-0039 ; KERYX_LLM_ACTIF=true). Équivaut à : worker --seulement "
+                                                "analyse-llm")
     tl.add_argument("--une-fois", action="store_true", help="vide la file puis s'arrête")
     al = sub.add_parser("analyser-llm", help="Met en file l'analyse des plus anciens tickets ouverts sans analyse "
                                             "(ADR-0039 ; KERYX_LLM_ACTIF=true)")
@@ -275,8 +283,17 @@ def _main(argv: list[str] | None = None) -> int:
         except analyse_llm.AdresseModeleRefusee as exc:
             print(str(exc), file=sys.stderr)
             return 2
-        analyse_llm.boucle(make_session_factory(db.get_bind()), settings, une_fois=args.une_fois)
-        return 0
+        # Même exécuteur que `keryx worker`, limité à l'analyse : bail de la tâche, arrêt propre sur SIGTERM. La
+        # commande reste pour les installations qui l'emploient ; elle tourne même avec KERYX_LLM_POLL_S=0.
+        db.close()
+        code = _worker(settings, seulement=["analyse-llm"], une_fois=args.une_fois, forcer=True)
+        return 0 if args.une_fois else code
+
+    if args.cmd == "worker":
+        db.close()
+        if args.etat:
+            return _worker_etat(settings)
+        return _worker(settings, seulement=args.seulement, une_fois=args.une_fois)
 
     if args.cmd == "declarer-portail":
         import base64
@@ -359,14 +376,25 @@ def _main(argv: list[str] | None = None) -> int:
         from .models import Portail
         # Une commande ne démarre aucune tâche de fond, analyse par le modèle local comprise.
         app = create_app(sans_taches_de_fond(settings))
+        from . import taches
         code = 0
-        for p in db.scalars(select(Portail).where(Portail.actif.is_(True))).all():
-            r = synchro.synchroniser(app, app.state.SessionLocal, app.state.settings, app.state.box, p.id,
-                                     complet=True if args.complet else None)
-            cle = db.get(Tenant, p.tenant_id).key
-            print(f"{cle} : " + ("réussi" if r["ok"] else f"échec ({r.get('erreur')})")
-                  + f", {r.get('envoyes', 0)} envoyé(s), {r.get('retires', 0)} retiré(s), {r.get('saisies', 0)} saisie(s)")
-            code = code if r["ok"] else 1
+        portails = [(p.id, db.get(Tenant, p.tenant_id).key)
+                    for p in db.scalars(select(Portail).where(Portail.actif.is_(True))).all()]
+        db.rollback()
+        app.state.taches.nommer("cli")
+        try:
+            # Sous le bail de la tâche de synchronisation : la commande ne croise jamais un passage du worker ou de l'API.
+            with app.state.taches.exclusif(taches.SYNCHRO, attente_s=120):
+                for pid, cle in portails:
+                    r = synchro.synchroniser(app, app.state.SessionLocal, app.state.settings, app.state.box, pid,
+                                             complet=True if args.complet else None)
+                    print(f"{cle} : " + ("réussi" if r["ok"] else f"échec ({r.get('erreur')})")
+                          + f", {r.get('envoyes', 0)} envoyé(s), {r.get('retires', 0)} retiré(s), {r.get('saisies', 0)} saisie(s)")
+                    code = code if r["ok"] else 1
+        except taches.Occupee:
+            print("Une synchronisation est déjà en cours dans un autre processus : réessayer dans un instant.",
+                  file=sys.stderr)
+            return 1
         return code
 
     if args.cmd == "init-db":
@@ -718,6 +746,105 @@ def _pki(args) -> int:
         print(str(exc), file=sys.stderr)
         return 2
     return 0
+
+
+def _worker_etat(settings: Settings) -> int:
+    """État des tâches de fond, lu dans la base. Code 1 si une tâche active est en retard : sonde du conteneur."""
+    from . import taches
+    try:
+        executeur = taches.Executeur(None, settings, taches.registre(settings), role="cli")
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    db = _session(settings)
+    try:
+        etat = taches.etat(db, settings, executeur)
+    finally:
+        db.close()
+    print(f"Tâches de fond : mode {etat['mode']}")
+    for t in etat["liste"]:
+        if not t["active"]:
+            continue
+        situation = ("en cours dans " + t["detenteur"] if t["en_cours"] else "en retard" if t["en_retard"]
+                     else "en échec (" + (t["derniere_erreur"] or "?") + ")" if t["en_echec"] else "à jour")
+        print(f"  {t['nom']} : {situation} ; dernier passage {t['dernier_debut_at'] or 'jamais'}, "
+              f"toutes les {t['intervalle_s']} s")
+    return 1 if etat["en_retard"] else 0
+
+
+def _worker(settings: Settings, seulement: list[str] | None = None, une_fois: bool = False, forcer: bool = False) -> int:
+    """Processus des tâches de fond (ADR-0043). Construit l'application sans la servir (le rejeu des saisies d'un
+    portail appelle les fonctions des routes), démarre les tâches du registre, puis attend SIGTERM ou SIGINT : plus
+    aucun passage ne commence, les passages en cours se terminent dans un délai borné et rendent leur bail. Ne migre
+    jamais la base : il attend que le schéma soit à jour."""
+    import logging
+    import signal
+    import threading
+    import time
+
+    from sqlalchemy import inspect
+
+    from .api import create_app
+    from .config import mode_taches
+    try:
+        mode = mode_taches(settings)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    if mode != "worker" and not seulement:
+        print(f"Les tâches de fond sont réglées sur « {mode} » : KERYX_TACHES=worker pour les confier à cette commande "
+              "(sinon l'API les exécute déjà). Une tâche précise se lance avec --seulement.", file=sys.stderr)
+        return 2
+    logging.basicConfig(level=os.environ.get("KERYX_LOG_LEVEL", "INFO").upper(),
+                        format="%(asctime)s %(levelname)s %(name)s : %(message)s")
+    arret = threading.Event()
+    anciens = {}
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            anciens[sig] = signal.signal(sig, lambda _n, _f: arret.set())
+        except ValueError:          # hors du fil principal (essais) : pas de signal, l'appelant arrête lui-même
+            pass
+    try:
+        try:
+            app = create_app(settings)
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        executeur = app.state.taches
+        executeur.nommer("worker")
+        if seulement:
+            try:
+                executeur.restreindre(seulement, forcer=forcer)
+            except ValueError as exc:
+                print(f"{exc}. Tâches connues : {', '.join(executeur.taches)}.", file=sys.stderr)
+                return 2
+        # Les migrations sont faites par le service de l'API (alembic upgrade head) : le worker attend leur fin.
+        attente = time.monotonic() + 120
+        while not inspect(app.state.engine).has_table("taches_fond"):
+            if une_fois or arret.is_set() or time.monotonic() >= attente:
+                print("Schéma de la base pas à jour (table taches_fond absente) : lancer « alembic upgrade head ».",
+                      file=sys.stderr)
+                return 2
+            arret.wait(2)
+        if une_fois:
+            bilan = executeur.une_fois()
+            for nom, etat in bilan.items():
+                print(f"{nom} : {etat}")
+            return 1 if "erreur" in bilan.values() else 0
+        executeur.demarrer()
+        print(f"Worker prêt ({executeur.instance}) : " + (", ".join(t.nom for t in executeur.actives()) or "aucune tâche"),
+              flush=True)
+        while not arret.wait(1):
+            pass
+        restantes = executeur.arreter()
+        if app.state.export_audit is not None:
+            app.state.export_audit.arreter()
+        print("Worker arrêté" + (f" ; encore en cours, bail laissé à son échéance : {', '.join(restantes)}"
+                                 if restantes else " : passages terminés, baux rendus") + ".", flush=True)
+        return 0
+    finally:
+        for sig, ancien in anciens.items():
+            signal.signal(sig, ancien)
 
 
 def _portail_serve() -> int:  # pragma: no cover - lancement des serveurs

@@ -41,6 +41,9 @@ def vue(c: OnCallChannel) -> dict:
 def register(app, ctx) -> None:
     get_db, current_user, commit, box, settings = ctx.get_db, ctx.current_user, ctx.commit, ctx.box, ctx.settings
     guard = [Depends(ctx.admin_guard)]
+    # Message d'essai : envoyé par ce processus, ou par le worker en mode worker (ADR-0043).
+    ctx.sorties["essai_canal"] = lambda params: astreinte.essayer(ctx.SessionLocal, settings, box, params["canal_id"],
+                                                                  params["msg"])
 
     def checked(kind: str, target: str) -> str:
         try:
@@ -115,11 +118,9 @@ def register(app, ctx) -> None:
             raise HTTPException(404, "Canal inconnu.")
         text = f"[Keryx] Essai du canal « {c.name} » : message de test, aucune action demandée."
         msg = {"subject": f"[Keryx] Essai du canal « {c.name} »", "text": text, "data": {"type": "keryx.essai", "canal": c.name}}
-        try:
-            code = astreinte.deliver(settings, box, c, msg)
-            out = {"statut": "envoye", "code": code}
-        except astreinte.DeliveryError as exc:
-            out = {"statut": "echec", "code": exc.http_status, "erreur": exc.reason}
-        audit.record(db, user.username, "astreinte.canal_essai", "canal", c.name, None, out)
+        nom, acteur = c.name, user.username
+        db.rollback()                 # aucune transaction ouverte pendant l'envoi (ni pendant l'attente du worker)
+        out = ctx.sortie("essai_canal", {"canal_id": canal_id, "msg": msg}, acteur)
+        audit.record(db, acteur, "astreinte.canal_essai", "canal", nom, None, out)
         commit(db)
         return out

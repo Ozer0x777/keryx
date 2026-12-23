@@ -283,6 +283,9 @@ class Exportateur:
         self._cycle = threading.Lock()             # un cycle à la fois ; protège le transport
         self._verrou = threading.Lock()            # compteurs en mémoire
         self._reveil = threading.Event()
+        self.reveil = self._reveil                 # réveil de la tâche « export-audit » du registre (keryx/taches.py)
+        self.pilote = False                        # vrai quand le registre des tâches fait les passages dans ce processus
+        self._recul, self._releve = 0.0, 0.0       # attente après un échec ; dernière relève du journal des portails
         self._arret = threading.Event()
         self._fil: threading.Thread | None = None
         self._envoyes: deque = deque(maxlen=self.REJEU)     # (instant, cible, numéro) des derniers envois
@@ -310,8 +313,25 @@ class Exportateur:
         """Appelé par l'API après un commit qui a écrit au journal : l'export n'attend pas la relève suivante."""
         self._reveil.set()
 
+    def passe(self) -> float:
+        """Un passage : un cycle d'export. Renvoie l'attente à respecter avant le suivant : zéro en marche normale,
+        le recul après un échec (doublé à chaque échec de suite, borné). Appelé par la tâche « export-audit » du
+        registre (keryx/taches.py) et par la boucle autonome ci-dessous."""
+        self.pilote = True
+        # Le journal des portails n'arrive que par la synchronisation : relevé à l'intervalle, pas à chaque réveil.
+        portails = time.monotonic() - self._releve >= self.poll_s
+        try:
+            ok = self.cycle(portails=portails)
+        except Exception:
+            log.exception("Export syslog du journal d'audit")
+            ok = False
+        if portails:
+            self._releve = time.monotonic()
+        self._recul = 0.0 if ok else min(self.RECUL_MAX_S, max(self.RECUL_MIN_S, self._recul * 2))
+        return self._recul
+
     def _boucle(self) -> None:
-        recul, releve = 0.0, 0.0
+        recul = 0.0
         while not self._arret.is_set():
             if recul:
                 self._arret.wait(recul)             # après un échec, les réveils de l'API n'abrègent pas l'attente
@@ -320,16 +340,7 @@ class Exportateur:
             if self._arret.is_set():
                 return
             self._reveil.clear()
-            # Le journal des portails n'arrive que par la synchronisation : relevé à l'intervalle, pas à chaque réveil.
-            portails = time.monotonic() - releve >= self.poll_s
-            try:
-                ok = self.cycle(portails=portails)
-            except Exception:
-                log.exception("Export syslog du journal d'audit")
-                ok = False
-            if portails:
-                releve = time.monotonic()
-            recul = 0.0 if ok else min(self.RECUL_MAX_S, max(self.RECUL_MIN_S, recul * 2))
+            recul = self.passe()
 
     # -- cycle
     def cycle(self, portails: bool = True) -> bool:
@@ -521,7 +532,7 @@ def etat(export: Exportateur | None, db) -> dict:
         # Aucun transport syslog n'accuse réception au niveau applicatif (RFC 5424 §8.5).
         "livraison_garantie": False, "rattrapage": True,
         "destination": export.destination, "max_octets": export.max_octets, "details": export.details,
-        "tache": export._fil is not None, "curseur": curseur, "tete": tete,
+        "tache": export._fil is not None or export.pilote, "curseur": curseur, "tete": tete,
         "retard": retard_console + retard_portails, "retard_portails": retard_portails,
         "retard_depuis": rfc3339(attente) if attente else None,
         **export.compteurs(),

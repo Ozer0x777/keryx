@@ -9,7 +9,7 @@
 # Variables lues (première installation) :
 #   KERYX_HTTPS_MODE   acme | fourni | local                       (défaut : local)
 #   KERYX_DOMAIN       nom de domaine ou adresse IPv4 (IP : modes local et fourni, pas acme) (défaut : localhost en mode local)
-#   KERYX_PROFILES     antivirus,sso,objets,sauvegarde             (défaut : aucun)
+#   KERYX_PROFILES     antivirus,sso,objets,sauvegarde,worker      (défaut : aucun ; worker toujours ajouté pour une console)
 #   KERYX_SSO_DOMAIN   nom de domaine de Keycloak, profil sso      (défaut : sso.localhost en mode local)
 #   KERYX_ACME_CA      adresse de l'annuaire ACME, mode acme       (obligatoire, pas de valeur par défaut)
 #   KERYX_ACME_EMAIL, KERYX_ACME_EAB_KID, KERYX_ACME_EAB_HMAC      (selon l'autorité)
@@ -23,7 +23,7 @@ set -eu
 ICI=$(cd "$(dirname "$0")" && pwd)
 cd "$ICI"
 ENVF="$ICI/.env"
-PROFILS_CONNUS="antivirus sso objets sauvegarde"
+PROFILS_CONNUS="antivirus sso objets sauvegarde worker"
 
 dire()   { printf '%s\n' "$*"; }
 titre()  { printf '\n== %s\n' "$*"; }
@@ -173,6 +173,7 @@ else
         dire "   sso         Keycloak : realms « soc » et « clients », second facteur OTP exigé."
         dire "   objets      Garage : stockage objet des pièces (un seul nœud : essai)."
         dire "   sauvegarde  « keryx backup » chaque jour, dans un volume dédié."
+        dire "   worker      tâches de fond dans un conteneur à part de l'API (toujours le cas pour une console)."
         printf 'Profils [] : '
         read -r PROFILS || PROFILS=""
     fi
@@ -196,7 +197,19 @@ for p in $(printf '%s' "$PROFILS" | tr ',' ' '); do
     case " $PROFILS_CONNUS " in *" $p "*) ;; *) erreur "profil inconnu : $p (connus : $PROFILS_CONNUS)." ;; esac
 done
 case "$DEPLOIEMENT" in
-    tout-en-un|console) ;;
+    tout-en-un) ;;
+    console)
+        # Console (ADR-0041 décision 5, ADR-0043) : les tâches de fond tournent dans le service worker, seul à joindre
+        # le relais de messagerie, les portails et le modèle. Le profil est imposé à l'installation ; sur un
+        # déploiement existant, .env n'est jamais modifié par ce script : l'exploitant l'ajoute lui-même.
+        if ! a_profil worker; then
+            if [ "$NOUVEAU" = 1 ]; then
+                PROFILS=${PROFILS:+$PROFILS,}worker
+                dire "   console : profil worker ajouté (tâches de fond hors de l'API, PDIS IV.3.8.d)."
+            else
+                erreur "console : depuis la version 0.18.0, les tâches de fond (notifications, synchronisation des portails, analyse) tournent dans le service worker. Ajouter « worker » à COMPOSE_PROFILES dans .env, puis relancer ce script (docs/deploiement-portail.md)."
+            fi
+        fi ;;
     portail)
         case "$PORTAIL" in ""|*[!A-Z0-9]*) erreur "un portail sert un client : KERYX_PORTAIL_CLIENT=<clé du client> (lettres et chiffres)." ;; esac
         [ "${#PORTAIL}" -le 16 ] || erreur "clé de client trop longue : $PORTAIL (16 caractères au plus)."
@@ -205,6 +218,7 @@ case "$DEPLOIEMENT" in
         for p in sso objets; do
             if a_profil "$p"; then erreur "le profil $p ne sert pas sur un portail."; fi
         done
+        if a_profil worker; then erreur "le profil worker ne sert pas sur un portail (il n'envoie rien : la console vient à lui)."; fi
         if [ "$NOUVEAU" = 1 ] && ! a_profil antivirus; then
             PROFILS=${PROFILS:+$PROFILS,}antivirus
             dire "   portail : profil antivirus ajouté (analyse des dépôts du client, PDIS IV.3.13.a)."
@@ -364,6 +378,14 @@ fi
 chmod 600 "$ENVF"
 
 # Réglages des profils : ajoutés s'ils manquent (première installation, ou profil ajouté ensuite dans .env).
+# Profil worker : l'API et le worker lisent le même KERYX_TACHES. Une console l'a par défaut (mode console) ; en
+# tout-en-un il s'écrit ici. Sans le profil, KERYX_TACHES=worker laisserait les tâches sans processus pour les faire.
+if a_profil worker; then
+    [ "$DEPLOIEMENT" = console ] || env_ajouter KERYX_TACHES worker "Profil worker : tâches de fond dans le service worker, plus dans l'API (ADR-0043)"
+    case "$(env_lire KERYX_TACHES)" in ""|worker) ;; *) erreur "profil worker actif mais KERYX_TACHES=$(env_lire KERYX_TACHES) dans .env : mettre KERYX_TACHES=worker, ou retirer le profil worker de COMPOSE_PROFILES." ;; esac
+elif [ "$(env_lire KERYX_TACHES)" = worker ]; then
+    erreur "KERYX_TACHES=worker dans .env sans le profil worker : aucune tâche de fond ne tournerait. Ajouter « worker » à COMPOSE_PROFILES, ou retirer KERYX_TACHES."
+fi
 if a_profil antivirus; then
     env_ajouter KERYX_CLAMAV_HOST clamav "Profil antivirus"
 fi
@@ -438,6 +460,7 @@ if a_profil sso && ! env_a KERYX_CA_BUNDLE; then
 fi
 
 dc up -d
+a_profil worker && { attendre "worker (tâches de fond)" 180 sain worker || { dc logs --tail 40 worker; erreur "Le worker ne démarre pas (journal ci-dessus)."; }; }
 a_profil sso && { attendre "Keycloak (import des realms)" 300 sain keycloak || { dc logs --tail 40 keycloak; erreur "Keycloak ne démarre pas."; }; }
 
 # Stockage objet : disposition, bucket et clé créés une fois par le script du dépôt, puis Keryx bascule dessus.
