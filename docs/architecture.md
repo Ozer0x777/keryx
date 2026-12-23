@@ -28,7 +28,7 @@ Vue d'ensemble. Les choix et leurs raisons sont dans les ADR (`docs/adr/`), le s
 | Ingestion | Alerte Wazuh vers ticket pré-rempli, ou rattachement à un ticket ouvert (déduplication) | `keryx/ingest.py`, `integrations/wazuh/` |
 | Modèle et base | SQLAlchemy 2, migrations Alembic versionnées | `keryx/models.py`, `keryx/db.py`, `migrations/` |
 | Sécurité | Argon2id, TOTP, WebAuthn, OIDC, clés d'API, chiffrement des secrets au repos (AES-256-GCM) | `keryx/security.py`, `keryx/oidc.py`, `keryx/routes_webauthn.py` |
-| Audit | Journal chaîné et scellé (HMAC-SHA256), points de contrôle, export syslog | `keryx/audit.py` |
+| Audit | Journal chaîné et scellé (HMAC-SHA256), points de contrôle ; export syslog par un exportateur à curseur (UDP, TCP, TLS) | `keryx/audit.py`, `keryx/export_audit.py` |
 | Preuves | Pièces jointes, empreintes SHA-256, chaîne de possession, quarantaine, horodatage | `keryx/attachments.py`, `keryx/s3store.py`, `keryx/timestamping.py` |
 | Référentiels | Cycle de vie ISO/IEC 27035, MITRE ATT&CK, ETSI ISI, IODEF | `keryx/workflow.py`, `keryx/mitre*.py`, `keryx/isi.py`, `keryx/iodef.py` |
 | Connecteurs Wazuh | Contexte d'un ticket dans l'indexeur, parc d'agents dans l'API du manager, en lecture seule | `keryx/wazuh_context.py`, `keryx/wazuh_agents.py` |

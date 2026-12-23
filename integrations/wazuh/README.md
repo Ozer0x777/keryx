@@ -91,23 +91,30 @@ apparaît bien à cet emplacement dans le JSON des alertes.
 
 ## 5. (Optionnel) Journal d'audit de Keryx dans Wazuh
 
-Définir `KERYX_SYSLOG_HOST` (nom, adresse IPv4 ou IPv6) et `KERYX_SYSLOG_PORT` sur le serveur Keryx : chaque
-entrée du journal d'audit écrite par l'API est envoyée en syslog RFC 5424, ce qui aide le SOC à superviser son
-propre outil.
+Définir `KERYX_SYSLOG_HOST` (nom, adresse IPv4 ou IPv6) sur le serveur Keryx, et le transport
+(`KERYX_SYSLOG_TRANSPORT` : `tls` recommandé, `tcp`, ou `udp` par défaut) : le journal d'audit est envoyé en
+syslog RFC 5424, ce qui aide le SOC à superviser son propre outil.
 
-Limites à connaître (ADR-0007, complément du 22/12/2026 ; correction prévue en 0.17.0) :
+Ce que fait l'export (ADR-0007, complément du 23/12/2026) :
 
-- l'envoi est en UDP (RFC 5426), en clair : livraison non garantie, aucun nouvel essai, aucun rattrapage après
-  une panne du manager ou du réseau. Ce flux ne remplace pas le point de contrôle archivé (`keryx checkpoint`) ;
-- les entrées écrites par la ligne de commande, par les tâches de fond et les journaux des portails ne sont pas
-  envoyés ;
-- une ligne ne dépasse pas `KERYX_SYSLOG_MAX_OCTETS` (1 024 par défaut) : au-delà, le bloc structuré (numéro,
-  acteur, action, objet, sceau) est gardé et le message devient
-  `{"tronque":true,"octets":N,"details_sha256":"…"}` ;
-- Administration > État du système affiche l'état de l'envoi (dernier envoi accepté, nombre d'échecs, dernière
-  erreur) ; un échec est aussi écrit dans le journal de l'application ;
+- un exportateur relit le journal après la dernière entrée envoyée (curseur gardé en base) : toutes les entrées
+  partent, dans l'ordre, y compris celles de la ligne de commande (`keryx add-user`, `destroy-client`…), des
+  tâches de fond et du journal rapatrié des portails (lignes marquées `origine="portail:CLE:N"`) ;
+- après une panne du manager ou du réseau, les entrées en attente partent au retour du récepteur ;
+- syslog n'accuse pas réception : après une coupure, les entrées envoyées dans la minute précédente sont
+  renvoyées. Le récepteur doit écarter les doublons sur le couple `seq`, `hash`. Ce flux ne remplace pas le
+  point de contrôle archivé (`keryx checkpoint`) ;
+- par défaut les détails sont masqués : le message est `{"details_sha256":"…"}`. `KERYX_SYSLOG_DETAILS=complets`
+  n'est admis qu'en `tls` ; une ligne ne dépasse alors pas `KERYX_SYSLOG_MAX_OCTETS` (1 024 par défaut) :
+  au-delà, le message devient `{"tronque":true,"octets":N,"details_sha256":"…"}` ;
+- `tls` : RFC 5425, port 6514 par défaut, cadrage par compte d'octets, certificat du récepteur vérifié
+  (`KERYX_SYSLOG_CA` pour une autorité privée). `tcp` : RFC 6587, cadrage `octets` ou `lf`
+  (`KERYX_SYSLOG_CADRAGE`) ;
+- Administration > État du système affiche l'état (à jour, en retard, en échec), les entrées en attente, le
+  dernier envoi accepté et la dernière erreur ; un échec est aussi écrit dans le journal de l'application ;
 - ni configuration de réception, ni décodeur, ni règle ne sont fournis ici, et la réception par un manager
-  Wazuh réel n'a pas été essayée : à valider sur ton instance.
+  Wazuh réel n'a pas été essayée (cadrage attendu en TCP, terminaison TLS) : à valider sur ton instance. Si le
+  manager ne termine pas TLS lui-même, placer un relais syslog (rsyslog, par exemple) devant lui.
 
 ## 6. (Optionnel) Parc d'agents : compte de lecture de l'API du manager
 

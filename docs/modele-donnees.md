@@ -21,6 +21,7 @@ Identifiants UUIDv7 (RFC 9562), dates en UTC (RFC 3339).
 | `custody_events` | Chaîne de possession (dépôt, téléchargement + motif, restitution, destruction, recherche VirusTotal de l'empreinte) | ISO/IEC 27037 ; RFC 3227 |
 | `hash_lookups` | Recherches d'empreinte sur VirusTotal d'un ticket : empreinte et son type, type et identifiant de la source (pièce, preuve externe, alerte, saisie), statut (trouvé, inconnu), résumé JSON borné, auteur, date UTC. Interne : jamais montré au client ; supprimé avec le ticket | PRIS VI.5.3.d ; PDIS IV.3.8.g ; ADR-0022 |
 | `audit_log` | Journal d'audit en ajout seul, séquence continue, scellement HMAC | PDIS IV.3.9.c ; ISO 27002 8.15 ; ADR-0007 |
+| `audit_export` | Curseur de l'export syslog du journal d'audit : dernier numéro remis au récepteur, par journal exporté (console, chaque portail), et état de l'envoi | PDIS IV.3.9.c ; ADR-0007 (complément du 23/12/2026) |
 | `ticket_links` | Liens parent / lié / doublon entre tickets d'un même client | ISO/IEC 27035 (regroupement d'incidents) ; ADR-0012 |
 | `templates` | Modèles de commentaire et de synthèse (communs ou par client) ; un modèle commun n'est écrit que par un manager affecté à tous les clients | Confort d'analyste ; HTML assaini comme tout contenu ; PDIS IV.3.8.g, PRIS IV.3.d (ADR-0041) |
 | `inbox` | Notifications dans l'interface : référence et nature de l'événement, sans détail | PDIS IV.2.3.g (par analogie, pas de détail) ; ADR-0012 |
