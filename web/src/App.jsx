@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-do
 import { api } from './api.js'
 import { t } from './i18n.js'
 import { setModeDates } from './labels.js'
+import { claimQueue, forgetQueue } from './queue.js'
 import Layout from './components/Layout.jsx'
 import { useConfirm } from './components/Confirm.jsx'
 import { clearDrafts, disableLeaveGuard, unsavedLabels } from './components/Unsaved.jsx'
@@ -47,6 +48,7 @@ export default function App() {
     try {
       const m = await api('/me')
       clearDrafts(m.username)   // un autre compte se connecte dans cet onglet : les brouillons du précédent disparaissent
+      claimQueue(m.username)    // … et sa dernière file (texte cherché, client filtré) aussi
       setMe(m)
     } catch {
       setMe(null)
@@ -78,6 +80,7 @@ export default function App() {
     let target = null
     try { target = (await api('/auth/logout', { method: 'POST' })).redirect } catch { /* déjà déconnecté */ }
     clearDrafts()   // déconnexion explicite : les brouillons de commentaires ne survivent pas
+    forgetQueue()   // … ni le dernier filtre de la file
     setMe(null)
     if (target) { window.location.assign(target); return }  // déconnexion unique : le fournisseur d'identité ferme aussi sa session
     navigate('/connexion')

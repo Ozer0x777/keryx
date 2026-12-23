@@ -7,6 +7,11 @@
 	request_body {
 		max_size 1MB
 	}
+	# Paramètres de matrice (« ; » dans le chemin, écrit tel quel ou encodé) : Keycloak les retire d'un segment avant
+	# de router, « /realms/master;x=1/… » y désigne donc le realm « master » sans correspondre au filtre ci-dessous.
+	# Aucune adresse légitime de Keycloak n'en porte : refusés pour tous, avant le filtre d'administration.
+	@matrice path_regexp ;
+	respond @matrice 400
 	# Console d'administration et realm « master » : seulement depuis les adresses d'administration
 	# (PDIS IV.3.9.b). Par défaut les plages privées ; à resserrer avec KERYX_ADMIN_CIDRS.
 	@console {

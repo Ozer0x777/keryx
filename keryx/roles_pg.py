@@ -166,3 +166,18 @@ def etat(url_proprietaire: str, url_application: str) -> list[str]:
         raise RolesError(f"Base injoignable ({type(exc).__name__}).") from None
     finally:
         engine.dispose()
+
+
+def contournement(connexion) -> list[str]:
+    """Attributs du rôle courant qui le soustraient à la Row-Level Security (SUPERUSER, BYPASSRLS) : les politiques,
+    même forcées, ne s'appliquent pas à lui. Liste vide : rien à signaler, ou base autre que PostgreSQL."""
+    if connexion.dialect.name != "postgresql":
+        return []
+    ligne = connexion.execute(text("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user")).first()
+    return [nom for nom, vrai in zip(("SUPERUSER", "BYPASSRLS"), ligne or (), strict=False) if vrai]
+
+
+def message_contournement(attributs: list[str]) -> str:
+    return ("le rôle PostgreSQL de KERYX_DATABASE_URL a l'attribut " + " et ".join(attributs) + " : la Row-Level "
+            "Security ne s'applique pas à lui, le cloisonnement par client ne repose plus que sur l'application. "
+            "Utiliser un rôle sans ces attributs (docs/exploitation.md, « Rôles PostgreSQL »)")

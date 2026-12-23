@@ -14,6 +14,11 @@ Arrêt propre. Executeur.arreter() : plus aucun passage ne commence, les passage
 bail, dans la limite de KERYX_TACHES_ARRET_S ; un passage encore en cours à l'échéance garde son bail, qui expirera
 seul (le rendre laisserait un autre processus commencer pendant que celui-ci travaille encore).
 
+Bail perdu. Si le renouvellement est refusé (bail repris) ou reste impossible jusqu'à l'échéance (base injoignable de
+ce processus), le passage en cours en est averti par son signal d'arrêt : il s'arrête à sa prochaine unité de travail
+et son résultat est une erreur (« BailPerdu »), jamais « faite ». Une fonction qui ne consulte pas ce signal va au
+bout de son unité de travail en cours.
+
 État. La ligne de chaque tâche garde le début, la fin, la durée et le résultat de son dernier passage, et le processus
 qui tient le bail : « État du système » et `keryx worker --etat` les lisent.
 
@@ -66,12 +71,14 @@ class Occupee(RuntimeError):
 
 class Passage:
     """Ce qu'une fonction de tâche reçoit, et ce qu'elle peut demander pour la suite. `arret` : posé quand le
-    processus s'arrête, à consulter entre deux unités de travail. `attente` : secondes avant le passage suivant, à la
+    processus s'arrête ou quand le bail du passage est perdu (`bail_perdu` : une autre exécution a pu commencer), à
+    consulter entre deux unités de travail. `attente` : secondes avant le passage suivant, à la
     place de l'intervalle ; `ferme` : cette attente n'est pas abrégée par un réveil. `erreur` : le passage a échoué
     sans lever d'exception (le motif court va dans l'état de la tâche)."""
 
     def __init__(self, arret: threading.Event) -> None:
         self.arret = arret
+        self.bail_perdu = False
         self.attente: float | None = None
         self.ferme = False
         self.erreur: str | None = None
@@ -175,6 +182,8 @@ class Executeur:
         self._verrou = threading.Lock()
         self._fils: dict[str, threading.Thread] = {}
         self._baux: dict[str, str] = {}          # tâche : jeton du bail tenu par ce processus
+        self._echeances: dict[str, float] = {}   # tâche : échéance connue de ce bail (horloge monotone)
+        self._passages: dict[str, Passage] = {}  # tâche : passage en cours sous ce bail
         self._reperes: dict[str, object] = {}    # tâche : dernière valeur lue par sa sonde
         self._gardien: threading.Thread | None = None
         self._demarre = False
@@ -223,6 +232,9 @@ class Executeur:
         secondes en tout (KERYX_TACHES_ARRET_S par défaut). Renvoie les tâches encore en cours à l'échéance : leur
         bail n'est pas rendu, il expirera."""
         self._arret.set()
+        with self._verrou:
+            for p in self._passages.values():
+                p.arret.set()
         for t in self.taches.values():
             if t.reveil is not None:
                 t.reveil.set()
@@ -278,19 +290,41 @@ class Executeur:
                     self._gardien = None
                     return
             for nom, jeton in baux.items():
+                avant = time.monotonic()
                 try:
-                    if not renouveler(self.SessionLocal, nom, jeton, self.bail_s):
-                        log.error("Tâche de fond %s : bail perdu pendant le passage (repris par un autre processus).", nom)
+                    if renouveler(self.SessionLocal, nom, jeton, self.bail_s):
                         with self._verrou:
                             if self._baux.get(nom) == jeton:
-                                del self._baux[nom]
+                                self._echeances[nom] = avant + self.bail_s
+                    else:
+                        self._bail_perdu(nom, jeton, "repris par un autre processus")
                 except SQLAlchemyError:
                     log.exception("Tâche de fond %s : bail non renouvelé", nom)
+                    with self._verrou:
+                        echeance = self._echeances.get(nom)
+                    if echeance is not None and time.monotonic() >= echeance:
+                        self._bail_perdu(nom, jeton, "non renouvelé avant son échéance")
+
+    def _bail_perdu(self, nom: str, jeton: str, motif: str) -> None:
+        """Le bail n'est plus à cette exécution : une autre peut commencer. Le passage en cours en est averti par son
+        signal d'arrêt, qu'il consulte entre deux unités de travail, et sera inscrit en erreur."""
+        log.error("Tâche de fond %s : bail perdu pendant le passage (%s). Le passage est averti et s'arrête à sa "
+                  "prochaine unité de travail.", nom, motif)
+        with self._verrou:
+            if self._baux.get(nom) != jeton:
+                return
+            del self._baux[nom]
+            self._echeances.pop(nom, None)
+            p = self._passages.get(nom)
+        if p is not None:
+            p.bail_perdu = True
+            p.arret.set()
 
     # -- passages
     def passe(self, t: Tache) -> tuple[str, Passage | None]:
         """Un passage de la tâche sous son bail. Renvoie « faite », « erreur » ou « occupee » (bail tenu ailleurs :
         rien n'est exécuté), et le passage quand la fonction a été appelée."""
+        avant = time.monotonic()
         try:
             jeton = prendre(self.SessionLocal, t.nom, self.instance, self.bail_s)
         except SQLAlchemyError:
@@ -298,10 +332,15 @@ class Executeur:
             return "erreur", None
         if jeton is None:
             return "occupee", None
+        # Signal propre au passage : posé à l'arrêt du processus et à la perte de ce bail.
+        p = Passage(threading.Event())
         with self._verrou:
             self._baux[t.nom] = jeton
+            self._echeances[t.nom] = avant + self.bail_s
+            self._passages[t.nom] = p
+        if self._arret.is_set():
+            p.arret.set()
         self._assurer_gardien()
-        p = Passage(self._arret)
         debut = time.monotonic()
         try:
             t.fonction(p)
@@ -311,6 +350,10 @@ class Executeur:
         finally:
             with self._verrou:
                 self._baux.pop(t.nom, None)
+                self._echeances.pop(t.nom, None)
+                self._passages.pop(t.nom, None)
+            if p.bail_perdu:
+                p.erreur = p.erreur or "BailPerdu"
             try:
                 rendre(self.SessionLocal, t.nom, jeton, int((time.monotonic() - debut) * 1000), p.erreur)
             except SQLAlchemyError:
@@ -344,6 +387,7 @@ class Executeur:
             raise Occupee(nom)
         with self._verrou:
             self._baux[nom] = jeton
+            self._echeances[nom] = time.monotonic() + self.bail_s
         self._assurer_gardien()
         debut, erreur = time.monotonic(), None
         try:
@@ -354,6 +398,7 @@ class Executeur:
         finally:
             with self._verrou:
                 self._baux.pop(nom, None)
+                self._echeances.pop(nom, None)
                 oisif = not self._baux and not self._demarre
                 if oisif:
                     self._fin_gardien.set()

@@ -119,6 +119,7 @@ D_HTTP=${KERYX_HTTP_PORT:-}; D_HTTPS=${KERYX_HTTPS_PORT:-}; D_ECOUTE=${KERYX_LIS
 D_SORTIES=${KERYX_SORTIES:-}; D_PROJET=${KERYX_PROJECT:-keryx}; D_ADMIN=${KERYX_ADMIN_USER:-admin}
 D_CAPACITE=${KERYX_GARAGE_CAPACITY:-10G}; D_IMAGE=${KERYX_IMAGE:-}
 D_DEPLOIEMENT=${KERYX_DEPLOIEMENT:-}; D_PORTAIL=${KERYX_PORTAIL_CLIENT:-}
+D_SIGNATURE=${KERYX_VERIFIER_SIGNATURE:-oui}
 for v in $(env | sed -n -e 's/^\(KERYX_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(POSTGRES_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(KEYCLOAK_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(GARAGE_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(COMPOSE_[A-Za-z0-9_]*\)=.*/\1/p'); do
@@ -290,7 +291,7 @@ if [ -n "$PUBLIEE" ]; then
     case "$PUBLIEE" in *[!A-Za-z0-9./_-]*) erreur "KERYX_IMAGE invalide : « $PUBLIEE »." ;; esac
     dc_init pull keryx
     IMAGE=$(dc_init config --images | grep -E '(^|/)keryx:' | head -n 1)
-    case "${KERYX_VERIFIER_SIGNATURE:-oui}" in
+    case "$D_SIGNATURE" in
         non)
             dire "   ATTENTION : signature de $IMAGE NON vérifiée (KERYX_VERIFIER_SIGNATURE=non). À réserver à une image"
             dire "   copiée dans un registre interne après vérification de sa signature (docs/publication.md)." ;;

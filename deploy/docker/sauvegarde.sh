@@ -9,6 +9,17 @@ DEST=/sauvegardes
 INTERVALLE="${KERYX_BACKUP_INTERVAL_S:-86400}"
 GARDER="${KERYX_BACKUP_KEEP:-14}"
 TEMOIN=/tmp/derniere-sauvegarde-reussie
+# Réglages contrôlés avant tout : un entier supérieur ou égal à 1, sans zéro en tête. Avec 0 archive gardée, la purge
+# supprimerait aussi la sauvegarde qui vient de réussir ; une valeur non numérique ferait tourner la boucle à vide.
+entier_positif() {
+    case "$2" in
+        ''|*[!0-9]*|0*)
+            echo "$1=« $2 » : entier supérieur ou égal à 1 attendu. Sauvegarde non démarrée." >&2
+            exit 64 ;;
+    esac
+}
+entier_positif KERYX_BACKUP_INTERVAL_S "$INTERVALLE"
+entier_positif KERYX_BACKUP_KEEP "$GARDER"
 mkdir -p "$DEST/.tmp"
 
 while :; do

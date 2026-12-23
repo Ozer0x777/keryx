@@ -60,6 +60,18 @@ const KEY = 'keryx_file'
 export function rememberQueue(search) {
   try { sessionStorage.setItem(KEY, String(search || '')) } catch { /* stockage indisponible */ }
 }
+// La dernière file appartient au compte qui l'a consultée : déconnexion, ou connexion d'un autre compte dans le même
+// onglet (session expirée entre-temps), et elle est oubliée. Le même compte la retrouve après une expiration.
+const OWNER = 'keryx_file_compte'
+export function forgetQueue() {
+  try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(OWNER) } catch { /* stockage indisponible */ }
+}
+export function claimQueue(username) {
+  try {
+    if (sessionStorage.getItem(OWNER) !== String(username)) sessionStorage.removeItem(KEY)
+    sessionStorage.setItem(OWNER, String(username))
+  } catch { /* stockage indisponible */ }
+}
 export function queuePath() {
   let qs = ''
   try { qs = sessionStorage.getItem(KEY) || '' } catch { /* stockage indisponible */ }

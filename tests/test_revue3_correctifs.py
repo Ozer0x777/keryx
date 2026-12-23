@@ -182,10 +182,11 @@ def test_limiteur_en_base_ne_se_bloque_pas_lui_meme(settings, app, db, world, al
     assert ingest(shared, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE)).status_code == 201
     db.rollback()
     assert db.scalars(select(RateHit)).all()                                # les passages sont bien comptés en base
-    # La limite s'applique toujours (4 tentatives par identifiant ; deux déjà comptées pour « manager »)
+    # La limite s'applique toujours : 4 échecs par identifiant et par adresse. Les connexions réussies de « manager »
+    # ne sont plus comptées (revue de la 0.19.0, M9).
     codes = [TestClient(shared).post("/api/v1/auth/login", json={"username": "manager", "password": "faux"}).status_code
-             for _ in range(4)]
-    assert codes == [401, 401, 429, 429]
+             for _ in range(6)]
+    assert codes == [401, 401, 401, 401, 429, 429]
 
 
 # ---------------------------------------------------------------- M7 : traçabilité

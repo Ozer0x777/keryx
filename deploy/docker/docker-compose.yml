@@ -261,6 +261,7 @@ services:
       - ./confiance:/etc/keryx/confiance:ro
       # Fichier des points de contrôle du journal d'audit (KERYX_AUDIT_CONTROLE_DIR=/var/lib/keryx-controle) : à
       # activer avec un répertoire d'un autre disque ou partage, créé d'avance et accessible en écriture à 10001.
+      # Profil « worker » (console) : le fichier est écrit par le worker, le même montage est à activer sous « worker ».
       #- /chemin/hors/de/la/base:/var/lib/keryx-controle
     tmpfs:
       # Corps des requêtes en cours de réception (pièce de 20 Mio, référentiel ATT&CK de 80 Mio) : en mémoire, bornés.
@@ -308,6 +309,9 @@ services:
     volumes:
       - keryx_data:/data                  # pièces déposées sur un portail et rejouées dans la console (stockage « disk »)
       - ./confiance:/etc/keryx/confiance:ro
+      # Fichier des points de contrôle du journal d'audit (KERYX_AUDIT_CONTROLE_DIR=/var/lib/keryx-controle) : avec ce
+      # service, c'est le worker qui l'écrit. Même montage que sous « keryx », à activer aux deux endroits.
+      #- /chemin/hors/de/la/base:/var/lib/keryx-controle
     tmpfs:
       - /tmp:size=64m,mode=0700,uid=10001,gid=10001,noexec,nosuid,nodev
     networks:
