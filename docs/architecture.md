@@ -196,7 +196,8 @@ ou en échec.
 |---|---|---|
 | Internet ou réseau client vers Caddy | Navigateurs, alertes Wazuh | TLS 1.2 minimum, 1.3 préféré |
 | Caddy vers Keryx | Requêtes HTTP | Adresse du proxy seule de confiance (`FORWARDED_ALLOW_IPS`), taille des corps bornée avant l'application |
-| Utilisateur vers données | Lecture et écriture des tickets | Session, double authentification, rôle, cloisonnement par client dans la route puis par le filtre de l'ORM (ADR-0044) |
+| Utilisateur vers données | Lecture et écriture des tickets | Session, double authentification, rôle, cloisonnement par client dans la route, puis par le filtre de l'ORM (ADR-0044), puis par la base : Row-Level Security de PostgreSQL, SQL brut et tables filles compris (ADR-0045) |
+| Keryx vers PostgreSQL | Requêtes SQL | Rôle applicatif sans droit sur le schéma ni sur les politiques ; rôle propriétaire réservé aux migrations (ADR-0045) ; portée de la session annoncée à chaque transaction |
 | Keryx vers services externes | Requêtes sortantes | TLS vérifié par défaut, aucune redirection suivie, délais bornés, secrets chiffrés au repos |
 | Contenu fourni (alertes, pièces, HTML) | Données non fiables | HTML assaini côté serveur, images ré-encodées, archives jamais extraites sur disque (lues en mémoire avec un budget de décompression), antivirus, échappement à l'affichage |
 

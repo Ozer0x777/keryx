@@ -25,7 +25,9 @@ documentation.
    couvre tous (ADR-0041). Le filtre de l'ORM (`keryx/portee.py`, ADR-0044) est une seconde barrière, pas une
    dispense : la route garde son contrôle. Une session ouverte hors d'une requête authentifiée (tâche de fond,
    commande en ligne) annonce la portée système avec un motif ; une lecture voulue sur tous les clients se déclare
-   de même, le temps d'un bloc.
+   de même, le temps d'un bloc. Sous PostgreSQL, la base applique la même portée (Row-Level Security, ADR-0045) :
+   une table nouvelle se classe dans `keryx/rls.py`, et la migration qui crée une table à client ou une table
+   fille pose sa politique.
 4. **Tout est tracé.** Une action qui modifie un ticket, un compte ou un réglage écrit au journal d'audit.
 5. **Pas de devinette métier.** Keryx ne déduit pas une technique MITRE ATT&CK, une gravité ou un verdict sans
    règle explicite validée par l'équipe.

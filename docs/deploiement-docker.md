@@ -12,6 +12,7 @@
 |---|---|---|---|---|
 | `caddy` | toujours | `deploy/docker/caddy-image/Dockerfile` : Caddy 2.11.9 avec le pare-feu applicatif Coraza et l'OWASP CRS, sur les images officielles de Caddy épinglées | celui qui installe (jamais root) | volume `caddy_data`, tmpfs |
 | `keryx` | toujours | construite par le `Dockerfile` du dépôt | 10001 | volume `keryx_data` (`/data`), tmpfs `/tmp` |
+| `migrations` | toujours ; s'exécute puis s'arrête | la même que `keryx`, commande `keryx roles-base` puis `alembic upgrade head` | 10001 | tmpfs `/tmp` |
 | `postgres` | toujours | `postgres:16.16-bookworm`, épinglée par empreinte | 999 (`postgres`) | volume `postgres_data`, tmpfs |
 | `clamav` | `antivirus` | `clamav/clamav:1.4.7`, épinglée par empreinte | 100 (`clamav`) | volume `clamav_data`, tmpfs |
 | `keycloak` | `sso` | `deploy/docker/keycloak/Dockerfile` sur `quay.io/keycloak/keycloak:26.8.2` épinglée | 1000 (`keycloak`) | tmpfs seulement |
@@ -25,6 +26,8 @@ Trois images sont reconstruites, pour une raison précise chacune. Caddy : le pa
 **Où Keryx écrit** (vérifié en lecture seule) : `/data` (pièces, stockage `disk`), `/tmp` (corps des requêtes en cours de réception, archive de sauvegarde en préparation), et rien d'autre. Le `Dockerfile` crée aussi `/sauvegardes` au nom de l'utilisateur 10001 : c'est le point de montage du volume du profil `sauvegarde`.
 
 **Variables** : toutes dans `deploy/docker/.env`, écrites par `install.sh`, décrites dans `.env.example`. Les variables de `keryx/config.py` qui ne servent qu'aux essais ne sont volontairement pas transmises au conteneur : `KERYX_AUTO_CREATE_SCHEMA`, `KERYX_OIDC_ALLOW_HTTP`, `KERYX_VIRUSTOTAL_URL`, `KERYX_VIRUSTOTAL_ALLOW_LOOPBACK`, `KERYX_WEB_DIST`. `KERYX_COOKIE_SECURE` est fixé à `true`.
+
+**Base de données : deux rôles** (ADR-0045). `keryx`, créé par l'image de PostgreSQL, possède la base et les tables ; son mot de passe (`POSTGRES_PASSWORD`) n'est donné qu'au service `migrations`, qui crée ou met à jour le rôle applicatif `keryx_app` (`keryx roles-base`) puis applique les migrations, à chaque `docker compose up`, sur une base neuve comme sur une base existante. `keryx`, `worker` et `sauvegarde` attendent sa réussite et ne reçoivent que `POSTGRES_APP_PASSWORD` : ils lisent et écrivent les lignes, sans pouvoir créer, modifier ni supprimer une table, ni toucher aux politiques de Row-Level Security qui bornent chaque transaction aux clients du compte. Le rôle n'est pas créé par le dossier d'initialisation de l'image (`/docker-entrypoint-initdb.d`) : il ne joue que sur un volume vide. **Mise à jour d'une installation antérieure à la 0.19.0** : relancer `./install.sh`, qui ajoute `POSTGRES_APP_PASSWORD` à `.env` avant de redémarrer ; sans cette variable, `docker compose` refuse de démarrer et le dit. **Limite** : `keryx` reste superutilisateur de l'instance PostgreSQL (c'est le rôle d'initialisation de l'image, qu'on ne peut pas rétrograder) ; il n'est plus employé par aucun service en fonctionnement. Non essayé sur une machine : la configuration est validée par `docker compose config`, le parcours `roles-base`, migrations, application est rejoué par `tests/test_rls.py` sur un PostgreSQL local, mais le kit lui-même n'a pas été relancé avec ce service.
 
 **Secrets** : dans `.env` (mode 600, jamais commité, exclu du contexte de construction par `.dockerignore`), transmis par l'environnement des conteneurs. Les « secrets » de compose ne sont pas utilisés, et ce n'est pas un oubli : Keryx ne lit ses secrets que dans son environnement (`keryx/config.py`), donc le mot de passe de la base y figure de toute façon ; et compose refuse un secret tiré d'une variable sur un conteneur à racine en lecture seule (« `file` is the sole supported option », constaté), tandis qu'un secret tiré d'un fichier ignore `uid`, `gid` et `mode` hors Swarm, ce qui le rend illisible pour un conteneur sans root ni capability. Entre la lecture seule sans privilège et les fichiers de secrets, le kit garde la première. Conséquence : quiconque peut lancer `docker inspect` lit les secrets. L'accès au démon Docker vaut déjà les droits root sur la machine.
 
@@ -83,6 +86,7 @@ La fiche rappelle aussi ses risques résiduels : le démon Docker tourne sous ro
 | `proxy-keryx` | `caddy` ↔ `keryx` (sous-réseau fixe) | oui |
 | `proxy-keycloak` | `caddy` ↔ `keycloak` (sous-réseau fixe) | oui |
 | `keryx-postgres` | `keryx`, `worker` ↔ `postgres` | oui |
+| `migrations-postgres` | `migrations` ↔ `postgres` | oui |
 | `sauvegarde-postgres` | `sauvegarde` ↔ `postgres` | oui |
 | `keryx-clamav` | `keryx`, `worker` ↔ `clamav` | oui |
 | `keryx-garage` | `keryx`, `worker` ↔ `garage` | oui |
@@ -97,7 +101,8 @@ La fiche rappelle aussi ses risques résiduels : le démon Docker tourne sous ro
 | 2 | Manager Wazuh | `caddy` | 443/tcp | HTTPS, clé d'API, `POST /api/v1/ingest/wazuh` | `entree` | toujours |
 | 3 | Tout client | `caddy` | 80/tcp | HTTP : redirection vers HTTPS, défi ACME | `entree` | toujours |
 | 4 | `caddy` | `keryx` | 8000/tcp | HTTP | `proxy-keryx` | toujours |
-| 5 | `keryx` | `postgres` | 5432/tcp | PostgreSQL, mot de passe SCRAM | `keryx-postgres` | toujours |
+| 5 | `keryx` | `postgres` | 5432/tcp | PostgreSQL, mot de passe SCRAM, rôle applicatif `keryx_app` | `keryx-postgres` | toujours |
+| 5 bis | `migrations` | `postgres` | 5432/tcp | PostgreSQL, mot de passe SCRAM, rôle propriétaire `keryx` | `migrations-postgres` | au démarrage, le temps des migrations |
 | 6 | `caddy` | autorité ACME | 443/tcp | HTTPS | `entree` | mode `acme` |
 | 7 | `keryx` | `clamav` | 3310/tcp | clamd | `keryx-clamav` | profil `antivirus` |
 | 8 | `clamav` | `database.clamav.net` | 443/tcp | HTTPS (téléchargement seulement) | `clamav-sortie` | profil `antivirus` |
@@ -106,7 +111,7 @@ La fiche rappelle aussi ses risques résiduels : le démon Docker tourne sous ro
 | 11 | `keryx` | `caddy` (nom de Keycloak) | 443/tcp | HTTPS : découverte, jeton, clés | `proxy-keryx` | profil `sso` |
 | 12 | `keycloak` | `keycloak-db` | 5432/tcp | PostgreSQL | `keycloak-postgres` | profil `sso` |
 | 13 | `keryx` | `garage` | 3900/tcp | S3 sur HTTP, requêtes signées, objets déjà chiffrés | `keryx-garage` | profil `objets` |
-| 14 | `sauvegarde` | `postgres` | 5432/tcp | PostgreSQL (`pg_dump`) | `sauvegarde-postgres` | profil `sauvegarde` |
+| 14 | `sauvegarde` | `postgres` | 5432/tcp | PostgreSQL (`pg_dump`), rôle applicatif `keryx_app` | `sauvegarde-postgres` | profil `sauvegarde` |
 | 15 | `keryx` | relais SMTP | 587 ou 465/tcp | SMTP + TLS | `keryx-sortie` | sortie ouverte, SMTP réglé |
 | 16 | `keryx` | autorité d'horodatage | 443/tcp | HTTPS (RFC 3161) ; HTTP (80/tcp) seulement avec `KERYX_TSA_ALLOW_HTTP=true`, sans identifiant | `keryx-sortie` | sortie ouverte, `KERYX_TSA_URL` |
 | 17 | `keryx` | indexeur Wazuh d'un client | 9200/tcp | HTTPS, lecture seule | `keryx-sortie` | sortie ouverte, réglé par client |
