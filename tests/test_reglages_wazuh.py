@@ -216,10 +216,14 @@ def test_wazuh5_et_nouvelle_regle(app, db, world, alert):
     t = db.get(Tenant, world["tenants"]["ACME"].id)
     t.wazuh_manager_version = "v5.0.0"
     db.commit()
+    # Client passé en Wazuh 5 : générateur Sigma (tests/test_reglages_wazuh5.py). Une règle 4.x n'y a plus de sens.
+    _creer(a)
     p = a.get("/api/v1/reglages/ACME-R1/wazuh").json()
-    assert not p["disponible"] and "Sigma" in p["raison"] and p["raison_i18n"]["params"] == {"version": "v5.0.0"}
+    assert p["format"] == "wazuh5_sigma" and p["disponible"] and not p["generable"] and "à la main" in p["raison"]
+    p = a.get("/api/v1/reglages/ACME-R2/wazuh").json()
+    assert not p["generable"] and "UUID" in p["raison"] and p["raison_i18n"]["params"] == {"regle": REGLE}
     r = a.get("/api/v1/fichier-regles/ACME/telecharger")
-    assert r.status_code == 409 and "Sigma" in r.json()["detail"]
+    assert r.status_code == 409 and "Aucune règle" in r.json()["detail"]
 
 
 def test_numero_attribue_malgre_une_attribution_concurrente(app, db, world, alert, monkeypatch):

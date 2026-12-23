@@ -516,6 +516,12 @@ def register(app, ctx) -> None:
                     and not (new_user and new_password):
                 t.wazuh_indexer_user = t.wazuh_indexer_password = None
                 credentials = "effaces"
+            # En Wazuh 5, le compte d'écriture des règles est présenté à l'indexeur (API Content Manager, ADR-0040,
+            # complément du 23/12/2026) : il suit la même règle que le compte de lecture.
+            if t.wazuh_indexer_url != previous and (t.wazuh_regles_user or t.wazuh_regles_password) \
+                    and regles_credentials != "definis":
+                t.wazuh_regles_user = t.wazuh_regles_password = None
+                regles_credentials = "effaces"
         for name, validate in (("wazuh_indexer_user", wz.validate_username), ("wazuh_indexer_password", wz.validate_password)):
             if name in sent:
                 value = getattr(body, name)
