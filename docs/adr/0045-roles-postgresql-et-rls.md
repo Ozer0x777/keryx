@@ -128,3 +128,34 @@
   classée ; installation à un seul rôle ; parcours `keryx roles-base`, migrations, application ; absence d'effet
   sous SQLite. Toute la suite existante tourne sous PostgreSQL avec le rôle applicatif (base de test à rôles séparés,
   `tests/conftest.py`) et sous SQLite.
+- **Complément du 23/12/2026 : journal d'audit en ajout seul, rôle qui contourne la RLS (revue de la 0.19.0).**
+  - **Constat.** Le rôle applicatif gardait `UPDATE` et `DELETE` sur `audit_log` et `audit_portails`. Une
+    injection SQL ou un rôle applicatif compromis pouvait donc réécrire ou effacer le journal, puis l'état du
+    contrôle automatique (ligne `audit.controle` des réglages), sans détenir la clé de scellement pour le
+    second geste.
+  - **Décision.** Migration `0045`. (1) Un déclencheur par instruction, `keryx_journal_ajout_seul`, refuse
+    `UPDATE`, `DELETE` et `TRUNCATE` sur `audit_log`, `UPDATE` et `TRUNCATE` sur `audit_portails`, pour
+    tout rôle, propriétaire compris. (2) `roles_pg.accorder` retire ces mêmes droits au rôle applicatif après chaque
+    migration ; `keryx roles-base --etat` signale un droit resté, un déclencheur absent ou désactivé. Les deux
+    listes viennent de `rls.JOURNAUX`. Le rôle applicatif ne possède pas les tables : il ne peut ni désactiver
+    le déclencheur ni se rendre le droit.
+  - **Ce qui reste permis, et pourquoi.** `DELETE` sur `audit_portails` : la destruction des données d'un client
+    (PDIS IV.5.2.f, `keryx/restitution.py`) efface la copie du journal de son portail avec le rôle applicatif, et
+    l'API du kit ne détient pas le rôle propriétaire. Cette copie reste bornée par la RLS au client de la portée.
+    Aucune purge de rétention ne touche `audit_log` ; `keryx restore` et `keryx copier-base` n'y font que des
+    insertions, dans une base vide. Une intervention voulue du propriétaire passe par
+    `ALTER TABLE audit_log DISABLE TRIGGER USER` (procédure dans `docs/exploitation.md`).
+  - **Contrôle automatique.** Le socle lu dans l'état n'est suivi que s'il désigne une entrée
+    `audit.controle_reprise` du journal dont le sceau se recalcule ; une date de vérification complète dans le
+    futur est ignorée ; l'état est relu sous le verrou du journal avant d'être réécrit (une reprise faite pendant
+    un passage n'est plus écrasée).
+  - **Rôle unique superutilisateur ou `BYPASSRLS`.** Il contourne la RLS : l'API et le worker l'écrivent en
+    erreur au démarrage, `keryx roles-base --etat` rend le code 1. Le démarrage n'est pas refusé, pour ne pas
+    arrêter une installation existante à la mise à jour.
+  - **Limites.** L'indication « rompu » reste une ligne que le rôle applicatif peut écrire : la rupture reste
+    inscrite au journal et exportée. Le rôle applicatif peut toujours ajouter des entrées : sans la clé de
+    scellement, elles rompent la chaîne. SQLite n'a ni rôle ni déclencheur. Le rôle propriétaire du kit reste
+    superutilisateur : le déclencheur le freine, il peut le désactiver.
+  - **Exigences.** OWASP ASVS 5.0.0 16.4.2 (journaux protégés contre l'accès et la modification non autorisés) et
+    13.2.2 (comptes de service au moindre privilège) ; PDIS IV.3.9.k d'après `docs/conformite/couverture-pdis.md`.
+  - **Tests.** `tests/test_revue6_journal.py`, `tests/test_revue6_divers.py`.

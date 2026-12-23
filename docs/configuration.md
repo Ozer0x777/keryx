@@ -36,7 +36,7 @@ Toutes les variables d'environnement lues par Keryx. Le kit Docker (`deploy/dock
 | `KERYX_LLM_TEMPERATURE`, `KERYX_LLM_DELAI_S` | Température de génération ; délai d'une analyse en secondes : durée complète d'un appel du modèle, connexion (5 s au plus) et lecture comprises (une analyse « en cours » plus vieille que le double passe en erreur) | 0,1 ; 180 |
 | `KERYX_LLM_POLL_S` | Intervalle de relève de la file par la tâche d'analyse, dans l'API ou dans le worker selon `KERYX_TACHES` (0 : seulement la commande `keryx travailleur-llm`). La tâche tient un bail : une seule relève à la fois, quel que soit le nombre de processus (ADR-0043). Les commandes en ligne (`keryx synchroniser`) ne démarrent ni cette relève ni aucune autre tâche de fond (export syslog compris) | 5 |
 | `KERYX_LLM_LOG_MAX_OCTETS` | Taille maximale de logs ajoutés en une fois par un analyste | `400000` |
-| `KERYX_LOGIN_USER_LIMIT` | Tentatives de connexion par identifiant et par 5 minutes | 10 |
+| `KERYX_LOGIN_USER_LIMIT` | Échecs de connexion admis par identifiant et par adresse IP, par 5 minutes. Dix fois cette valeur, toutes adresses confondues, est le plafond de l'identifiant : au-delà, une adresse qui a déjà échoué sur lui est refusée, une adresse sans échec garde un essai (ADR-0010, complément du 23/12/2026). Une connexion réussie n'est pas comptée | 10 |
 | `KERYX_LOGIN_IP_LIMIT` | Tentatives de connexion par adresse IP et par 5 minutes | 30 |
 | `KERYX_RATE_LIMIT_BACKEND` | `memory` (par processus) ou `db` (partagée entre processus) | `db` si PostgreSQL |
 | `KERYX_RETENTION_MONTHS` | Rétention des alertes brutes des tickets clos (6 minimum) | 12 |
