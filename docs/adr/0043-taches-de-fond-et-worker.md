@@ -19,10 +19,10 @@
   ont été corrigés dans la 0.17.0 (ADR-0041, boîte d'envoi et rejeu idempotent). Restait la structure.
 - **Décision** :
   1. **Un registre.** Chaque tâche périodique est déclarée une fois dans `keryx/taches.py` (`registre()`) : son nom,
-     son intervalle (le réglage existant, 0 la coupe toujours), sa fonction, la condition qui la rend possible. Neuf
+     son intervalle (le réglage existant, 0 la coupe toujours), sa fonction, la condition qui la rend possible. Dix
      tâches : `notifications-envoi`, `notifications-relance`, `astreinte`, `reglages-seuils`, `parc-wazuh`,
-     `analyse-llm`, `synchro-portails`, `export-audit`, `demandes-api`. Construire l'application ne démarre plus
-     aucun fil : un `Executeur` fait tourner le registre, un fil par tâche, et n'est démarré que par le cycle de vie
+     `analyse-llm`, `synchro-portails`, `export-audit`, `controle-journal` (contrôle automatique du journal, même
+     version), `demandes-api`. Construire l'application ne démarre plus aucun fil : un `Executeur` fait tourner le registre, un fil par tâche, et n'est démarré que par le cycle de vie
      du serveur de l'API ou par la commande `keryx worker`. La purge de rétention n'est pas une tâche de fond : elle
      reste une action de l'Admin, simulée avant d'être lancée.
   2. **Un bail par tâche, en base.** Avant chaque passage, l'exécuteur prend le bail de la tâche dans la table

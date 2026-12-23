@@ -268,14 +268,16 @@ def test_reveil_et_sonde_avancent_le_passage(app, arreter):
 def test_registre_declare_chaque_tache_une_fois(settings):
     complet = dataclasses.replace(settings, mode="console", taches="worker", llm_actif=True, syslog_host="127.0.0.1",
                                   smtp_host="127.0.0.1", sync_interval_s=15, notify_retry_interval_s=300,
-                                  astreinte_tick_s=60, reglages_seuil_s=3600, wazuh_agents_poll_s=300)
+                                  astreinte_tick_s=60, reglages_seuil_s=3600, wazuh_agents_poll_s=300,
+                                  audit_controle_s=86400)
     reg = {t.nom: t for t in taches.registre(complet)}
     assert list(reg) == ["notifications-envoi", "notifications-relance", "astreinte", "reglages-seuils", "parc-wazuh",
-                         "analyse-llm", "synchro-portails", "export-audit", "demandes-api"]
+                         "analyse-llm", "synchro-portails", "export-audit", "controle-journal", "demandes-api"]
     assert all(t.active for t in reg.values())
     assert {n: t.intervalle_s for n, t in reg.items()} == {
         "notifications-envoi": 2, "notifications-relance": 300, "astreinte": 60, "reglages-seuils": 3600,
-        "parc-wazuh": 300, "analyse-llm": 5, "synchro-portails": 15, "export-audit": 2, "demandes-api": 1}
+        "parc-wazuh": 300, "analyse-llm": 5, "synchro-portails": 15, "export-audit": 2, "controle-journal": 300,
+        "demandes-api": 1}
     # Tout-en-un, tâches dans l'API : ni relève de la boîte d'envoi ni demandes (l'API envoie elle-même), ni
     # synchronisation (pas de portail séparé), ni analyse ni export sans leur réglage.
     simple = {t.nom: t.active for t in taches.registre(dataclasses.replace(settings, notify_retry_interval_s=300))}
@@ -516,12 +518,12 @@ def test_commande_worker_une_iteration(env_worker, db, capsys):
     assert cli.main(["worker", "--une-fois"]) == 0
     sortie = capsys.readouterr().out.splitlines()
     assert sortie == ["notifications-envoi : faite", "notifications-relance : faite", "astreinte : faite",
-                      "reglages-seuils : faite", "parc-wazuh : faite", "demandes-api : faite"]
+                      "reglages-seuils : faite", "parc-wazuh : faite", "controle-journal : faite", "demandes-api : faite"]
     assert _fils_de_taches(avant) == set()
     db.rollback()
     lignes = {ligne.nom: ligne for ligne in db.scalars(select(TacheFond))}
     assert set(lignes) == {"notifications-envoi", "notifications-relance", "astreinte", "reglages-seuils",
-                           "parc-wazuh", "demandes-api"}
+                           "parc-wazuh", "controle-journal", "demandes-api"}
     assert all(ligne.executions == 1 and ligne.jeton is None and ligne.dernier_succes_at
                and ligne.dernier_detenteur.endswith(":worker") for ligne in lignes.values())
     # Une seule tâche, à la demande.
@@ -608,7 +610,7 @@ def test_etat_du_systeme_montre_les_taches(settings, db, request):
     etat = adm.get("/api/v1/admin/system").json()["taches"]
     assert etat["mode"] == "api" and etat["processus"].endswith(":api")
     par_nom = {t["nom"]: t for t in etat["liste"]}
-    assert len(par_nom) == 9 and par_nom["analyse-llm"]["active"] is False
+    assert len(par_nom) == 10 and par_nom["analyse-llm"]["active"] is False
     relance = par_nom["notifications-relance"]
     assert relance["active"] and relance["intervalle_s"] == 300 and relance["variable"] == "KERYX_NOTIFY_RETRY_S"
     # Jamais exécutée ni inscrite : signalée (aucun processus ne porte les tâches).

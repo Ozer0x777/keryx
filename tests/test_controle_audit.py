@@ -15,7 +15,8 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import delete, func, select
 
-from keryx import audit, cli, controle_audit
+from keryx import audit, cli, controle_audit, taches
+from keryx.config import sans_taches_de_fond
 from keryx.api import create_app
 from keryx.ids import rfc3339, utcnow
 from keryx.models import AuditControle, AuditEntry, Portail, SystemSetting, Tenant, Timestamp
@@ -320,10 +321,16 @@ def test_tache_coupee_a_zero(db, fabrique, settings):
     assert controle_audit.tache_controle_journal(fabrique, portail) is None and points(db) == []
 
 
-def test_tache_demarree_avec_l_application(settings):
-    avant = set(threading.enumerate())
-    create_app(dataclasses.replace(settings, audit_controle_s=86400))
-    assert "controle-journal" in {t.name for t in threading.enumerate() if t not in avant}
+def test_tache_declaree_au_registre(settings):
+    """Déclarée au registre des tâches (ADR-0043), réveillée toutes les cinq minutes au plus ; coupée à 0, sur un
+    portail et pour une commande en ligne."""
+    reg = {t.nom: t for t in taches.registre(dataclasses.replace(settings, audit_controle_s=86400))}
+    assert reg["controle-journal"].active and reg["controle-journal"].intervalle_s == 300
+    assert not {t.nom: t for t in taches.registre(settings)}["controle-journal"].active
+    portail = dataclasses.replace(settings, audit_controle_s=86400, mode="portail", portail_client="ACME")
+    assert not {t.nom: t for t in taches.registre(portail)}["controle-journal"].active
+    assert not {t.nom: t for t in taches.registre(sans_taches_de_fond(
+        dataclasses.replace(settings, audit_controle_s=86400)))}["controle-journal"].active
 
 
 def test_tache_ne_passe_qu_a_l_echeance(db, fabrique, actif):
