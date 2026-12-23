@@ -44,7 +44,7 @@ def hook(tmp_path, settings):
 
 def _sans_envoi_immediat(monkeypatch):
     """Le processus s'arrête juste après la validation de la transaction métier : l'envoi qui la suit n'a pas lieu."""
-    for module in ("keryx.api", "keryx.routes_parc", "keryx.routes_regles"):
+    for module in ("keryx.routes_ingestion", "keryx.routes_parc", "keryx.routes_regles"):
         monkeypatch.setattr(f"{module}.send_pending", lambda *a, **k: None)
 
 

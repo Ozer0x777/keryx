@@ -8,9 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import hmac
 import ipaddress
-import json
 import logging
 import os
 import re
@@ -25,14 +23,14 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import and_, case, delete, false, func, or_, select, update
+from pydantic import BaseModel, Field
+from sqlalchemy import and_, case, false, func, or_, select
 from sqlalchemy.orm import Session as DbSession
-from starlette.background import BackgroundTask
 
 from . import attachments as att
 from . import audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
 from . import analyse_llm, export_audit, modes, portee, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, taches, timestamping, wazuh_context
+from . import routes_auth, routes_ingestion
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
 from .config import Settings, mode_taches
@@ -43,14 +41,11 @@ from .ids import as_utc, bounded_input_date, rfc3339, utcnow
 from .iodef import SEVERITE as IODEF_SEVERITE_MAP
 from .iodef import STATUT as IODEF_STATUT_MAP
 from .iodef import validate as iodef_validate
-from .ingest import AlertRejected, ingest_alert
 from .mitre import valid_technique
 from .models import (
-    LIFECYCLE, SEVERITIES, STATUSES, TLP, VERDICTS, ActionClient, ApiKey, Attachment, AuditEntry, Comment, CustodyEvent, MitreTechnique, MesureEndiguement, NIVEAUX_CLASSIFICATION, RawAlert, Session, WebAuthnCredential, Tenant, Ticket, TicketEvent, User, tlp_initial,
+    LIFECYCLE, SEVERITIES, STATUSES, TLP, VERDICTS, ActionClient, Attachment, AuditEntry, Comment, CustodyEvent, MitreTechnique, MesureEndiguement, NIVEAUX_CLASSIFICATION, RawAlert, Session, Tenant, Ticket, TicketEvent, User, tlp_initial,
     tlp_rang,
 )
-from .notify import immediat as notify_immediat
-from .notify import send_pending
 from .s3store import StorageError
 from .sanitize import clean_html
 from .sla import state as sla_state
@@ -62,8 +57,6 @@ SESSION_COOKIE = "keryx_session"
 CSRF_COOKIE = "keryx_csrf"
 PROBLEM = "application/problem+json"
 IDLE_MINUTES = 30
-GENERIC_LOGIN_ERROR = "Identifiant ou mot de passe incorrect, ou compte temporairement verrouillé."
-SSO_ONLY_ERROR = "La connexion par mot de passe est désactivée : utilisez l'authentification unique (SSO)."
 log = logging.getLogger("keryx")
 
 
@@ -78,43 +71,6 @@ def problem(status: int, title: str, detail: str | None = None) -> JSONResponse:
 MAX_VERSION_CHARS = 20_000
 # Adresse d'une pièce citée dans un contenu riche (image insérée depuis l'éditeur).
 EMBEDDED_ATTACHMENT = re.compile(r"/api/v1/attachments/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/content")
-
-
-def _reject_constant(name: str):
-    raise ValueError(f"constante JSON interdite : {name}")
-
-
-def _no_control_chars(v: str) -> str:
-    if any(ord(c) < 32 or ord(c) == 127 for c in v):
-        raise ValueError("caractères de contrôle interdits")
-    return v
-
-
-# ---------------------------------------------------------------- schémas
-class LoginIn(BaseModel):
-    username: str = Field(min_length=1, max_length=120)
-    password: str = Field(max_length=256)
-    _u = field_validator("username")(_no_control_chars)
-
-    @field_validator("username", mode="before")
-    @classmethod
-    def _strip_username(cls, v):
-        # Un espace collé en début ou fin d'identifiant ne doit pas faire échouer la connexion.
-        return v.strip() if isinstance(v, str) else v
-
-
-class EnrollStartIn(BaseModel):
-    activation_code: str = Field(min_length=8, max_length=64)
-
-
-class EnrollIn(BaseModel):
-    code: str = Field(max_length=12)
-    new_password: str = Field(min_length=12, max_length=256)
-
-
-class TotpIn(BaseModel):
-    code: str | None = Field(default=None, max_length=12)
-    recovery_code: str | None = Field(default=None, max_length=32)
 
 
 class QualificationIn(BaseModel):
@@ -227,8 +183,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     login_ip_limiter = limiter("login_ip", settings.login_ip_limit, 300)
     login_user_limiter = limiter("login_user", settings.login_user_limit, 300)
-    ingest_fail_limiter = limiter("ingest_fail", 20, 60)
-    ingest_limiter = limiter("ingest", 600, 60)
     # Dépôts de pièces par minute et par utilisateur : chaque dépôt coûte une analyse antivirus et un contrôle d'archive.
     depot_piece_limiter = limiter("depot_piece", settings.depot_piece_user_limit, 60)
 
@@ -463,311 +417,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                            visible_client=visible_client))
         audit.record(db, user.username, f"ticket.{action}", "ticket", t.ref, t.tenant_id, details)
 
-    def _lock(user: User) -> None:
-        user.locked_until = utcnow() + timedelta(minutes=settings.lockout_minutes)
-        user.failed_attempts = 0
-
     def sso_only(user: User) -> bool:
         """SSO obligatoire (KERYX_OIDC_ENFORCE) : seul l'Admin garde une authentification locale [ADR-0017]."""
         return bool(settings.oidc_enforce and oidc_providers and user.role != "admin")
+
+    # ---------------------------------------------------------------- tâches de fond
+    # Aucun fil n'est démarré ici : les tâches périodiques (relance des notifications, astreinte, seuils des réglages,
+    # parc Wazuh, analyse par le modèle, synchronisation des portails, export du journal) sont déclarées dans le
+    # registre de keryx/taches.py et démarrées par le cycle de vie de l'application (mode « api ») ou par
+    # `keryx worker` (ADR-0043). Voir la construction de l'exécuteur, après les routeurs.
+
+    # Actions qui ouvrent une connexion vers un portail ou un canal de notification à la demande d'un utilisateur
+    # (synchronisation immédiate, message d'essai). Chaque routeur y inscrit la sienne. Mode « worker » : l'API ne
+    # les exécute pas, elle les confie au worker et attend son résultat (ADR-0041, décision 5 ; PDIS IV.3.8.d).
+    sorties: dict = {}
+
+    def sortie(type_: str, params: dict, acteur: str, delai_s: float = 30.0) -> dict:
+        if mode_des_taches != "worker":
+            return sorties[type_](params)
+        r = taches.attendre_resultat(SessionLocal, taches.demander(SessionLocal, type_, params, acteur), delai_s)
+        if r is None:
+            raise HTTPException(503, "Le worker n'a pas fait cette action à temps : vérifier qu'il tourne "
+                                     "(Administration, État du système, tâches de fond).")
+        return r
+
+    # ---------------------------------------------------------------- portail séparé : saisies du client (ADR-0037)
+    def saisie(db: DbSession, user: User, op: str, t: Ticket, params: dict) -> None:
+        """Portail : la saisie du client est inscrite dans la file que la console vient chercher. Sans effet ailleurs.
+        À appeler après les contrôles et avant toute écriture de la saisie elle-même."""
+        if settings.mode == modes.PORTAIL and user.role == "client":
+            synchro_portail.saisir(db, user, op, t, params)
+
+    # ---------------------------------------------------------------- routeurs complémentaires
+    ctx = SimpleNamespace(saisie=saisie, admin_guard=admin_guard, sensibilite=sensibilite,
+        settings=settings, box=box, SessionLocal=SessionLocal, get_db=get_db, current_user=current_user,
+        require_role=require_role, require_open=require_open, commit=commit, load_ticket=load_ticket,
+        visible_tenant_ids=visible_tenant_ids, event=event, session_from_cookie=_session_from_cookie,
+        client_ip=client_ip,         login_ip_limiter=login_ip_limiter, login_user_limiter=login_user_limiter, sso_only=sso_only,
+                set_cookie=_set_cookie, load_attachment=load_attachment, SESSION_COOKIE=SESSION_COOKIE, CSRF_COOKIE=CSRF_COOKIE, oidc_providers=oidc_providers,
+        limiter=limiter, input_date=input_date,         require_objets_communs=require_objets_communs, sorties=sorties, sortie=sortie,
+        couvre_tous_les_clients=couvre_tous_les_clients, verrouiller_ticket=verrouiller_ticket)
 
     # ---------------------------------------------------------------- santé
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
 
-    # ---------------------------------------------------------------- authentification
-    @app.post("/api/v1/auth/login")
-    def login(body: LoginIn, request: Request, response: Response, db: DbSession = Depends(get_db)):
-        ip = client_ip(request)
-        if not login_ip_limiter.allow(ip, db) or not login_user_limiter.allow(body.username.lower(), db):
-            raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
-        now = utcnow()
-        db.execute(delete(Session).where(Session.expires_at < now))  # ménage des sessions expirées
-        user = db.scalars(select(User).where(User.username == body.username)).first()
-        locked = bool(user and user.locked_until and as_utc(user.locked_until) > now)
-        # Toujours une vérification Argon2 (même durée que l'identifiant existe ou non).
-        inutilisable = bool(user and user.password_hash == projection.INUTILISABLE)
-        ok = security.verify_password(user.password_hash if user and not inutilisable else None, body.password)
-        if inutilisable and settings.mode == modes.PORTAIL and not user.enrolled:
-            # Compte client activé depuis la console (ADR-0037) : le code d'activation, remis hors bande, sert de mot de
-            # passe temporaire ; le client choisit le sien à l'enrôlement, sur le portail seulement.
-            ok = bool(user.enroll_code_hash and user.enroll_code_expires and as_utc(user.enroll_code_expires) > now
-                      and hmac.compare_digest(user.enroll_code_hash, security.sha256(body.password.strip())))
-        # Mode console ou portail (ADR-0027) : un rôle qui ne se connecte pas ici reçoit la même réponse qu'un mauvais
-        # mot de passe (l'existence du compte n'est pas révélée).
-        ok = ok and modes.role_admis(settings.mode, user.role)
-        if not user or not user.active or locked or not ok:
-            # Pas de verrouillage sur le mot de passe (sinon n'importe qui bloquerait un compte) :
-            # la limitation par identifiant et par IP freine la force brute.
-            audit.record(db, body.username, "auth.login_failed", "user", user.id if user else None, None,
-                         {"ip": ip, "locked": locked})
-            commit(db)
-            raise HTTPException(401, GENERIC_LOGIN_ERROR)
-        if sso_only(user):
-            # SSO obligatoire (seul l'Admin garde le mot de passe local, accès de secours) : annoncé après la vérification
-            # du mot de passe pour ne pas révéler l'existence des comptes. Aucune session intermédiaire n'est ouverte,
-            # que le compte soit enrôlé ou non : l'enrôlement local donnerait sinon une session complète sans SSO.
-            audit.record(db, user.username, "auth.local_login_refused", "user", user.id, None, {"ip": ip})
-            commit(db)
-            raise HTTPException(403, SSO_ONLY_ERROR)
-        token = security.new_token()
-        db.add(Session(token_hash=security.sha256(token), user_id=user.id, stage="password",
-                       csrf_token=security.new_token(), expires_at=now + timedelta(minutes=5)))
-        audit.record(db, user.username, "auth.password_ok", "user", user.id, None, {"ip": ip})
-        commit(db)
-        _set_cookie(response, SESSION_COOKIE, token, settings, http_only=True, max_age=300)
-        has_key = bool(db.scalars(select(WebAuthnCredential.id).where(WebAuthnCredential.user_id == user.id).limit(1)).first())
-        return {"next": "totp" if user.enrolled else "enroll", "webauthn": has_key and user.enrolled}
-
-    def count_second_factor_failure(db: DbSession, user: User, ip: str) -> None:
-        """Échec du second facteur (TOTP, code de secours ou clé de sécurité) : compte, verrouille, journalise."""
-        failures = db.execute(update(User).where(User.id == user.id)
-                              .values(failed_attempts=User.failed_attempts + 1)
-                              .returning(User.failed_attempts)).scalar_one()
-        db.refresh(user)
-        audit.record(db, user.username, "auth.totp_failed", "user", user.id, None, {"ip": ip})
-        if failures >= settings.max_failed_logins:
-            _lock(user)
-            db.execute(delete(Session).where(Session.user_id == user.id, Session.stage == "password"))
-            # PDIS IV.3.9.c (vérifié par la trame) : le verrouillage suite à des échecs a sa propre entrée.
-            audit.record(db, "keryx", "auth.account_locked", "user", user.id, None,
-                         {"compte": user.username, "ip": ip, "echecs": failures, "minutes": settings.lockout_minutes})
-        commit(db)
-
-    def promote(db: DbSession, s: Session, user: User, response: Response, ip: str, method: str) -> dict:
-        """Élève une session « mot de passe » en session complète (rotation du jeton : anti-fixation)."""
-        db.delete(s)
-        return open_session(db, user, response, ip, method)
-
-    def open_session(db: DbSession, user: User, response: Response, ip: str, method: str,
-                     sso: tuple[str, str, str | None] | None = None) -> dict:
-        """Ouvre une session complète neuve (jeton neuf, CSRF neuf) et pose les cookies.
-        `sso` = (fournisseur, jeton d'identité, sid) : jeton conservé chiffré pour la déconnexion unique ; « sid » pour
-        la déconnexion demandée par le fournisseur (canal arrière)."""
-        if not modes.role_admis(settings.mode, user.role):     # SSO, clé de sécurité : même contrôle qu'au mot de passe
-            audit.record(db, user.username, "auth.mode_refused", "user", user.id, None, {"ip": ip, "mode": settings.mode})
-            commit(db)
-            raise HTTPException(403, "Ce compte ne se connecte pas sur cette instance.")
-        token, csrf = security.new_token(), security.new_token()
-        th = security.sha256(token)
-        db.add(Session(token_hash=th, user_id=user.id, stage="full", csrf_token=csrf,
-                       sso_provider=sso[0] if sso else None,
-                       sso_id_token=box.encrypt(sso[1], f"sso:{th}") if sso else None,
-                       sso_sid=(sso[2] or None) if sso else None,
-                       expires_at=utcnow() + timedelta(hours=settings.session_hours)))
-        user.failed_attempts = 0
-        user.last_login_at = utcnow()
-        audit.record(db, user.username, "auth.login_success", "user", user.id, None, {"ip": ip, "method": method})
-        commit(db)
-        max_age = settings.session_hours * 3600
-        _set_cookie(response, SESSION_COOKIE, token, settings, http_only=True, max_age=max_age)
-        _set_cookie(response, CSRF_COOKIE, csrf, settings, http_only=False, max_age=max_age)
-        return {"csrf_token": csrf, "role": user.role, "display_name": user.display_name,
-                "recovery_codes_left": len(user.recovery_codes or [])}
-
-    def enrolling_user(request: Request, db: DbSession) -> tuple[Session, User, str]:
-        ip = client_ip(request)
-        s = _session_from_cookie(request, db)
-        if s is None or s.stage != "password":
-            raise HTTPException(401, "Étape mot de passe requise.")
-        user = db.get(User, s.user_id)
-        if user is None or not user.active or user.enrolled:
-            raise HTTPException(409, "Aucun enrôlement en attente pour ce compte.")
-        if sso_only(user):
-            # SSO obligatoire : pas d'enrôlement local pour un compte non Admin (il ouvrirait une session complète).
-            db.delete(s)
-            audit.record(db, user.username, "auth.local_login_refused", "user", user.id, None, {"ip": ip, "etape": "enrolement"})
-            commit(db)
-            raise HTTPException(403, SSO_ONLY_ERROR)
-        if not login_ip_limiter.allow(ip, db) or not login_user_limiter.allow(user.username.lower(), db):
-            raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
-        return s, user, ip
-
-    @app.post("/api/v1/auth/enroll/start")
-    def enroll_start(body: EnrollStartIn, request: Request, db: DbSession = Depends(get_db)):
-        """Première connexion : le secret TOTP est généré ici et montré à son seul titulaire, qui prouve son
-        identité par le code d'activation reçu hors de l'Admin (le mot de passe temporaire ne suffit pas)."""
-        s, user, ip = enrolling_user(request, db)
-        ok = (user.enroll_code_hash and user.enroll_code_expires and as_utc(user.enroll_code_expires) > utcnow()
-              and hmac.compare_digest(user.enroll_code_hash, security.sha256(body.activation_code.strip())))
-        if not ok:
-            audit.record(db, user.username, "auth.enroll_code_invalid", "user", user.id, None, {"ip": ip})
-            commit(db)
-            raise HTTPException(401, "Code d'activation invalide ou expiré.")
-        secret = security.new_totp_secret()
-        user.totp_secret = box.encrypt(secret, f"totp:{user.id}")
-        audit.record(db, user.username, "auth.enroll_start", "user", user.id)
-        commit(db)
-        return {"totp_uri": security.totp_uri(secret, user.username), "totp_secret": secret}
-
-    @app.post("/api/v1/auth/enroll/finish")
-    def enroll_finish(body: EnrollIn, request: Request, response: Response, db: DbSession = Depends(get_db)):
-        s, user, ip = enrolling_user(request, db)
-        if not user.totp_secret:
-            raise HTTPException(409, "Démarrer l'enrôlement avant de le valider.")
-        step = security.verify_totp(box.decrypt(user.totp_secret, f"totp:{user.id}"), body.code, None)
-        if step is None:
-            audit.record(db, user.username, "auth.enroll_failed", "user", user.id, None, {"ip": ip})
-            commit(db)
-            raise HTTPException(401, "Code de vérification invalide.")
-        if security.verify_password(user.password_hash, body.new_password):
-            raise HTTPException(422, "Choisissez un mot de passe différent du mot de passe temporaire.")
-        user.password_hash = security.hash_password(body.new_password)
-        plain, hashed = security.new_recovery_codes()
-        user.recovery_codes, user.last_totp_step, user.enrolled = hashed, step, True
-        user.enroll_code_hash = user.enroll_code_expires = None  # usage unique
-        audit.record(db, user.username, "auth.enroll_done", "user", user.id)
-        out = promote(db, s, user, response, ip, "enrollment")
-        return {**out, "recovery_codes": plain}  # affichés une seule fois
-
-    @app.post("/api/v1/auth/totp")
-    def totp(body: TotpIn, request: Request, response: Response, db: DbSession = Depends(get_db)):
-        ip = client_ip(request)
-        s = _session_from_cookie(request, db)
-        if s is None or s.stage != "password":
-            raise HTTPException(401, "Étape mot de passe requise.")
-        user = db.get(User, s.user_id)
-        if user is None or not user.active:
-            raise HTTPException(401, "Étape mot de passe requise.")
-        if not login_ip_limiter.allow(ip, db) or not login_user_limiter.allow(user.username.lower(), db):
-            raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
-        if not user.enrolled:
-            raise HTTPException(401, "Enrôlement de la double authentification requis.")
-        if sso_only(user):  # SSO imposé pendant qu'une session intermédiaire existait encore
-            db.delete(s)
-            audit.record(db, user.username, "auth.local_login_refused", "user", user.id, None, {"ip": ip, "etape": "totp"})
-            commit(db)
-            raise HTTPException(403, SSO_ONLY_ERROR)
-        if user.locked_until and as_utc(user.locked_until) > utcnow():
-            # Verrouillé : aucune session intermédiaire ne doit permettre de continuer.
-            db.execute(delete(Session).where(Session.user_id == user.id, Session.stage == "password"))
-            audit.record(db, user.username, "auth.totp_while_locked", "user", user.id, None, {"ip": ip})
-            commit(db)
-            raise HTTPException(401, GENERIC_LOGIN_ERROR)
-        ok, method = False, None
-        if body.code:
-            step = security.verify_totp(box.decrypt(user.totp_secret, f"totp:{user.id}"), body.code,
-                                        user.last_totp_step)
-            if step is not None:
-                user.last_totp_step, ok, method = step, True, "totp"
-        elif body.recovery_code:
-            remaining = security.use_recovery_code(user.recovery_codes or [], body.recovery_code)
-            if remaining is not None:
-                user.recovery_codes, ok, method = remaining, True, "recovery_code"
-        if not ok:
-            count_second_factor_failure(db, user, ip)
-            raise HTTPException(401, "Code de vérification invalide.")
-        return promote(db, s, user, response, ip, method)
-
-    @app.post("/api/v1/auth/logout")
-    def logout(request: Request, response: Response, user: User = Depends(current_user),
-               db: DbSession = Depends(get_db)):
-        s = _session_from_cookie(request, db)
-        redirect = None
-        if s:
-            if s.sso_provider and s.sso_id_token and getattr(ctx, "sso_logout_url", None):
-                # Déconnexion unique : la session du fournisseur d'identité se ferme aussi (OIDC RP-Initiated Logout)
-                try:
-                    redirect = ctx.sso_logout_url(s.sso_provider, box.decrypt(s.sso_id_token, f"sso:{s.token_hash}"))
-                except Exception:  # noqa: BLE001 - la déconnexion locale ne doit jamais échouer
-                    log.exception("Déconnexion unique impossible")
-            db.delete(s)
-        audit.record(db, user.username, "auth.logout", "user", user.id, None, {"sso": bool(redirect)})
-        commit(db)
-        response.delete_cookie(SESSION_COOKIE, path="/")
-        response.delete_cookie(CSRF_COOKIE, path="/")
-        return {"status": "ok", "redirect": redirect}
-
-    @app.get("/api/v1/me")
-    def me(request: Request, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        s = _session_from_cookie(request, db)
-        return {"username": user.username, "display_name": user.display_name, "role": user.role,
-                "csrf_token": s.csrf_token if s else None,
-                # « virustotal » : interrupteur d'instance ET rôle de l'équipe (ADR-0022) ; faux pour le client et l'Admin,
-                # l'interface ne leur montre alors rien de cette fonction.
-                "features": {"timestamping": bool(settings.tsa_url),
-                             "virustotal": bool(settings.virustotal_enabled and user.role in ("analyst", "manager")),
-                             "analyse_llm": bool(settings.llm_actif and user.role in ("analyst", "manager"))},
-                # Session ouverte par SSO : la double authentification est alors celle du fournisseur d'identité, que
-                # Keryx ne constate pas lui-même (l'interface n'affiche « 2FA active » que pour une session locale).
-                "sso": bool(s and s.sso_provider),
-                "clients": [{"key": t.key, "name": t.name} for t in user.tenants],
-                # Manager affecté à tous les clients : lui seul écrit les objets communs (ADR-0041, décision 2).
-                # L'interface s'en sert pour désactiver l'action ; le contrôle reste fait par le serveur.
-                "tous_clients": bool(user.role == "manager" and couvre_tous_les_clients(db, user))}
-
-    # ---------------------------------------------------------------- ingestion Wazuh
-    def _auth_ingest_key(authorization: str | None, ip: str) -> tuple[str, str, str]:
-        db = portee.session_systeme(SessionLocal, "authentification de la clé d'ingestion")
-        try:
-            key = None
-            if authorization and authorization.startswith("Bearer ") and len(authorization) < 200:
-                key = db.scalars(select(ApiKey).where(
-                    ApiKey.key_hash == security.sha256(authorization[7:].strip()))).first()
-            if key is None or key.revoked:
-                # Limite AVANT d'écrire dans l'audit : un inconnu ne peut pas remplir le journal.
-                if ingest_fail_limiter.allow(ip, db):
-                    audit.record(db, "anonyme", "ingest.rejected_key", None, None, None, {"ip": ip})
-                    commit(db)
-                    raise HTTPException(401, "Clé d'API invalide.")
-                raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
-            if not ingest_limiter.allow(key.id, db):
-                raise HTTPException(429, "Débit d'ingestion dépassé.")
-            key.last_used_at = utcnow()
-            db.commit()
-            return key.id, key.tenant_id, key.name
-        finally:
-            db.close()
-
-    def _ingest_sync(raw: bytes, tenant_id: str, key_name: str) -> JSONResponse:
-        try:
-            alert = json.loads(raw, parse_constant=_reject_constant)
-        except (ValueError, UnicodeDecodeError, RecursionError):
-            raise HTTPException(400, "Le corps n'est pas un JSON valide.")
-        db = portee.session_systeme(SessionLocal, "ingestion")
-        try:
-            tenant = db.get(Tenant, tenant_id)
-            try:
-                result = ingest_alert(db, settings, tenant, alert, actor=f"wazuh:{key_name}")
-            except AlertRejected as exc:
-                db.rollback()
-                raise HTTPException(422, str(exc))
-            # Toutes les notifications : celles sans destinataire déclenchent aussi le moyen secondaire (PDIS IV.2.3.b).
-            # Mode worker : rien n'est envoyé par l'API, le worker relève la boîte d'envoi (ADR-0043).
-            notif_ids = notify_immediat(settings, [n.id for n in result.notifications
-                                                   if n.status in ("en_attente", "sans_destinataire")])
-            commit(db)
-            if result.status == "ignored":
-                return JSONResponse({"status": "ignored", "reason": result.reason}, status_code=202)
-            if result.status == "ecartee":
-                # Exception appliquée par Keryx (ADR-0040, lot 6) : alerte gardée, rattachée au réglage, sans ticket.
-                return JSONResponse({"status": "ecartee", "reglage": result.reason}, status_code=202)
-            if result.status == "battement":
-                return JSONResponse({"status": "battement"}, status_code=202,
-                                    background=BackgroundTask(send_pending, SessionLocal, settings, notif_ids) if notif_ids else None)
-            return JSONResponse(
-                {"status": result.status, "ticket": result.ticket.ref, "occurrences": result.ticket.occurrences},
-                status_code=201 if result.status == "created" else 200,
-                background=BackgroundTask(send_pending, SessionLocal, settings, notif_ids) if notif_ids else None,
-            )
-        finally:
-            db.close()
-
-    @app.post("/api/v1/ingest/wazuh")
-    async def ingest(request: Request, authorization: str | None = Header(default=None)):
-        ip = client_ip(request)
-        # Authentification avant de lire le corps ; accès base hors de la boucle d'événements.
-        _key_id, tenant_id, key_name = await run_in_threadpool(_auth_ingest_key, authorization, ip)
-        declared = request.headers.get("content-length")
-        if declared and (not declared.isdigit() or int(declared) > settings.max_alert_bytes):
-            raise HTTPException(413, "Alerte trop volumineuse.")
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > settings.max_alert_bytes:
-                raise HTTPException(413, "Alerte trop volumineuse.")
-        return await run_in_threadpool(_ingest_sync, bytes(raw), tenant_id, key_name)
+    routes_auth.register(app, ctx)
+    routes_ingestion.register(app, ctx)
 
     # ---------------------------------------------------------------- tickets
     def proposition(db: DbSession, t: Ticket) -> dict | None:
@@ -1643,44 +1340,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
              "recovery_codes_left": len(u.recovery_codes or []),
              "locked": bool(u.locked_until and as_utc(u.locked_until) > utcnow())} for u in users]}
 
-    # ---------------------------------------------------------------- tâches de fond
-    # Aucun fil n'est démarré ici : les tâches périodiques (relance des notifications, astreinte, seuils des réglages,
-    # parc Wazuh, analyse par le modèle, synchronisation des portails, export du journal) sont déclarées dans le
-    # registre de keryx/taches.py et démarrées par le cycle de vie de l'application (mode « api ») ou par
-    # `keryx worker` (ADR-0043). Voir la construction de l'exécuteur, après les routeurs.
-
-    # Actions qui ouvrent une connexion vers un portail ou un canal de notification à la demande d'un utilisateur
-    # (synchronisation immédiate, message d'essai). Chaque routeur y inscrit la sienne. Mode « worker » : l'API ne
-    # les exécute pas, elle les confie au worker et attend son résultat (ADR-0041, décision 5 ; PDIS IV.3.8.d).
-    sorties: dict = {}
-
-    def sortie(type_: str, params: dict, acteur: str, delai_s: float = 30.0) -> dict:
-        if mode_des_taches != "worker":
-            return sorties[type_](params)
-        r = taches.attendre_resultat(SessionLocal, taches.demander(SessionLocal, type_, params, acteur), delai_s)
-        if r is None:
-            raise HTTPException(503, "Le worker n'a pas fait cette action à temps : vérifier qu'il tourne "
-                                     "(Administration, État du système, tâches de fond).")
-        return r
-
-    # ---------------------------------------------------------------- portail séparé : saisies du client (ADR-0037)
-    def saisie(db: DbSession, user: User, op: str, t: Ticket, params: dict) -> None:
-        """Portail : la saisie du client est inscrite dans la file que la console vient chercher. Sans effet ailleurs.
-        À appeler après les contrôles et avant toute écriture de la saisie elle-même."""
-        if settings.mode == modes.PORTAIL and user.role == "client":
-            synchro_portail.saisir(db, user, op, t, params)
-
-    # ---------------------------------------------------------------- routeurs complémentaires
-    ctx = SimpleNamespace(saisie=saisie, admin_guard=admin_guard, sensibilite=sensibilite,
-        settings=settings, box=box, SessionLocal=SessionLocal, get_db=get_db, current_user=current_user,
-        require_role=require_role, require_open=require_open, commit=commit, load_ticket=load_ticket,
-        visible_tenant_ids=visible_tenant_ids, event=event, session_from_cookie=_session_from_cookie,
-        client_ip=client_ip, assign_ticket=assign_ticket, ticket_summary=ticket_summary, promote=promote,
-        login_ip_limiter=login_ip_limiter, login_user_limiter=login_user_limiter, sso_only=sso_only,
-        count_second_factor_failure=count_second_factor_failure, open_session=open_session,
-        set_cookie=_set_cookie, load_attachment=load_attachment, SESSION_COOKIE=SESSION_COOKIE, CSRF_COOKIE=CSRF_COOKIE, oidc_providers=oidc_providers,
-        limiter=limiter, attachment_view=attachment_view, input_date=input_date, analyser=analyser,
-        require_objets_communs=require_objets_communs, sorties=sorties, sortie=sortie)
+    ctx.assign_ticket, ctx.ticket_summary, ctx.attachment_view, ctx.analyser = assign_ticket, ticket_summary, attachment_view, analyser
     routes_admin.register(app, ctx)
     routes_work.register(app, ctx)
     routes_reports.register(app, ctx)
