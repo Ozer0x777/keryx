@@ -3,7 +3,7 @@
 *In English: planned work for the next twelve months, in priority order. No date is promised; security fixes always
 come first (`SECURITY.md`).*
 
-État au 23/12/2026, version 0.19.0 publiée (architecture issue de l'audit de la 0.16.0 terminée, ADR-0041 à 0045) : analyse des
+État au 23/12/2026, version 0.19.1 publiée (architecture issue de l'audit de la 0.16.0 terminée, ADR-0041 à 0045) : analyse des
 tickets par un modèle de langage local et réglage des règles de détection Wazuh. Le portail séparé par client est livré, sur
 PostgreSQL depuis la 0.15.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une préproduction
 Wazuh réelle (188 alertes reçues sur 188, 63 tickets). Une idée nouvelle se propose en issue ; un choix technique

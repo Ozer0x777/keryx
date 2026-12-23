@@ -25,26 +25,27 @@ identifiant CVE s'il existe (voir `SECURITY.md`).
 
 | Version | Correctifs de sécurité |
 |---|---|
-| 0.19.0 (dernière publiée) et `main` | oui |
-| 0.18.1 | non : mettre à jour vers 0.19.0 (Row-Level Security et rôles PostgreSQL séparés, réglage des règles Wazuh 5 ; migration 0044 ; kit Docker : relancer `./install.sh`) |
-| 0.18.0 | non : mettre à jour vers 0.19.0 (kit Docker : Caddy démarre avec les constructeurs qui conservent les capabilities, corrigé dans la 0.18.1 ; puis Row-Level Security et rôles PostgreSQL séparés, migration 0044 ; relancer `./install.sh`) |
-| 0.17.0 | non : mettre à jour vers 0.19.0 (seconde barrière du cloisonnement dans l'ORM, contrôle automatique du journal d'audit, worker ; migrations 0042 à 0044 ; console : ajouter le profil worker avant la mise à jour) |
-| 0.16.1 | non : mettre à jour vers 0.19.0 (notifications reprises après un arrêt, saisies du portail jamais rejouées deux fois, export du journal d'audit complet et en TLS, sortie HTTP commune ; migrations 0040 à 0044) |
-| 0.16.0 | non : mettre à jour vers 0.19.0 (redirections du serveur du modèle, contrôle de son adresse, horodatage en https, notifications d'un compte retiré d'un client, échecs de l'export syslog visibles, puis migrations 0040 à 0044 ; voir les notes « À lire avant la mise à jour » des sections [0.16.1] et [0.17.0] du `CHANGELOG.md`) |
-| 0.15.1 | non : mettre à jour vers 0.19.0 (analyse par un modèle de langage local, réglage des règles de détection Wazuh, correctifs de sécurité de l'archive de restitution, des archives ZIP et du contexte Wazuh conservé ; migrations 0038 à 0044, lire la note « À lire avant la mise à jour » de la section [0.16.0] du `CHANGELOG.md`) |
-| 0.15.0 | non : mettre à jour vers 0.19.0 (deux failles de la reprise d'un portail réinstallé corrigées dans la 0.15.1, puis migrations 0038 à 0044) |
-| 0.14.0 | non : mettre à jour vers 0.19.0 (portail séparé sur PostgreSQL, base du portail à recopier avec `keryx copier-base`, reprise d'un portail réinstallé ; migrations 0037 à 0044) |
-| 0.13.0 | non : mettre à jour vers 0.19.0 (portail séparé par client en option, mises à jour des dépendances ; migrations 0036 à 0044) |
-| 0.12.0 | non : mettre à jour vers 0.19.0 (pare-feu applicatif dans le kit, déconnexion par Keycloak, exports IODEF conformes, PDF côté serveur, portail séparé par client ; migrations 0035 à 0044) |
-| 0.11.1 | non : mettre à jour vers 0.19.0 (portail client, recherche par champ et liens, revue de l'interface, thème sombre en option ; migrations 0033 à 0044) |
-| 0.11.0 | non : mettre à jour vers 0.19.0 (corrections de la 0.11.1, puis migrations 0033 à 0044) |
-| 0.10.0 | non : mettre à jour vers 0.19.0 (réponse aux incidents PRIS, criticité par règle, fichiers non analysables ; migrations 0031 à 0044) |
-| 0.9.0 | non : mettre à jour vers 0.19.0 (écarts PDIS corrigés, migrations 0026 à 0044 ; lire l'avertissement de la section [0.10.0] du `CHANGELOG.md`) |
-| 0.8.4 | non : mettre à jour vers 0.19.0 (migrations de base 0022 à 0037 appliquées par l'image au démarrage) |
-| 0.8.3 | non : mettre à jour vers 0.19.0 (cloisonnement d'un indexeur Wazuh partagé, correctifs de sécurité, voir `CHANGELOG.md`) |
-| 0.8.2 | non : mettre à jour vers 0.19.0 (correctif de l'ingestion d'une alerte contenant un caractère nul, voir `CHANGELOG.md`) |
-| 0.8.1 | non : publication incomplète (image seule), mettre à jour vers 0.19.0 |
-| 0.8.0 | non : mettre à jour vers 0.19.0 (image touchée par des failles élevées de Debian, voir `CHANGELOG.md`) |
+| 0.19.1 (dernière publiée) et `main` | oui |
+| 0.19.0 | non : mettre à jour vers 0.19.1 (34 correctifs de la revue de sécurité, dont trois élevés : compte client désactivé resté actif sur un portail, ticket gonflé par une alerte, synchronisation arrêtée par un portail ; migration 0045 ; portails : relais de synchronisation) |
+| 0.18.1 | non : mettre à jour vers 0.19.1 (Row-Level Security et rôles PostgreSQL séparés, réglage des règles Wazuh 5 ; migrations 0044 et 0045 ; kit Docker : relancer `./install.sh`) |
+| 0.18.0 | non : mettre à jour vers 0.19.1 (kit Docker : Caddy démarre avec les constructeurs qui conservent les capabilities, corrigé dans la 0.18.1 ; puis Row-Level Security et rôles PostgreSQL séparés, migrations 0044 et 0045 ; relancer `./install.sh`) |
+| 0.17.0 | non : mettre à jour vers 0.19.1 (seconde barrière du cloisonnement dans l'ORM, contrôle automatique du journal d'audit, worker ; migrations 0042 à 0045 ; console : ajouter le profil worker avant la mise à jour) |
+| 0.16.1 | non : mettre à jour vers 0.19.1 (notifications reprises après un arrêt, saisies du portail jamais rejouées deux fois, export du journal d'audit complet et en TLS, sortie HTTP commune ; migrations 0040 à 0045) |
+| 0.16.0 | non : mettre à jour vers 0.19.1 (redirections du serveur du modèle, contrôle de son adresse, horodatage en https, notifications d'un compte retiré d'un client, échecs de l'export syslog visibles, puis migrations 0040 à 0045 ; voir les notes « À lire avant la mise à jour » des sections [0.16.1] et [0.17.0] du `CHANGELOG.md`) |
+| 0.15.1 | non : mettre à jour vers 0.19.1 (analyse par un modèle de langage local, réglage des règles de détection Wazuh, correctifs de sécurité de l'archive de restitution, des archives ZIP et du contexte Wazuh conservé ; migrations 0038 à 0045, lire la note « À lire avant la mise à jour » de la section [0.16.0] du `CHANGELOG.md`) |
+| 0.15.0 | non : mettre à jour vers 0.19.1 (deux failles de la reprise d'un portail réinstallé corrigées dans la 0.15.1, puis migrations 0038 à 0045) |
+| 0.14.0 | non : mettre à jour vers 0.19.1 (portail séparé sur PostgreSQL, base du portail à recopier avec `keryx copier-base`, reprise d'un portail réinstallé ; migrations 0037 à 0045) |
+| 0.13.0 | non : mettre à jour vers 0.19.1 (portail séparé par client en option, mises à jour des dépendances ; migrations 0036 à 0045) |
+| 0.12.0 | non : mettre à jour vers 0.19.1 (pare-feu applicatif dans le kit, déconnexion par Keycloak, exports IODEF conformes, PDF côté serveur, portail séparé par client ; migrations 0035 à 0045) |
+| 0.11.1 | non : mettre à jour vers 0.19.1 (portail client, recherche par champ et liens, revue de l'interface, thème sombre en option ; migrations 0033 à 0045) |
+| 0.11.0 | non : mettre à jour vers 0.19.1 (corrections de la 0.11.1, puis migrations 0033 à 0045) |
+| 0.10.0 | non : mettre à jour vers 0.19.1 (réponse aux incidents PRIS, criticité par règle, fichiers non analysables ; migrations 0031 à 0045) |
+| 0.9.0 | non : mettre à jour vers 0.19.1 (écarts PDIS corrigés, migrations 0026 à 0045 ; lire l'avertissement de la section [0.10.0] du `CHANGELOG.md`) |
+| 0.8.4 | non : mettre à jour vers 0.19.1 (migrations de base 0022 à 0037 appliquées par l'image au démarrage) |
+| 0.8.3 | non : mettre à jour vers 0.19.1 (cloisonnement d'un indexeur Wazuh partagé, correctifs de sécurité, voir `CHANGELOG.md`) |
+| 0.8.2 | non : mettre à jour vers 0.19.1 (correctif de l'ingestion d'une alerte contenant un caractère nul, voir `CHANGELOG.md`) |
+| 0.8.1 | non : publication incomplète (image seule), mettre à jour vers 0.19.1 |
+| 0.8.0 | non : mettre à jour vers 0.19.1 (image touchée par des failles élevées de Debian, voir `CHANGELOG.md`) |
 | numéros antérieurs (jamais publiés) | non |
 
 Aucune durée de maintenance n'est promise pour une version ancienne : un correctif de sécurité sort dans une
