@@ -156,6 +156,10 @@ class Settings:
     syslog_poll_s: int = field(default_factory=lambda: _int("KERYX_SYSLOG_POLL_S", 2))
     # Taille maximale d'une ligne exportée, en octets (RFC 5424 §6.1, RFC 5426 §3.2) ; plancher 480.
     syslog_max_octets: int = field(default_factory=lambda: _int("KERYX_SYSLOG_MAX_OCTETS", 1024))
+    # Curseur confirmé de l'export : une entrée n'est tenue pour reçue que remise depuis plus de syslog_rejeu_s
+    # secondes sans coupure et suivie de plus de syslog_rejeu entrées ; le reste est renvoyé après une coupure.
+    syslog_rejeu: int = field(default_factory=lambda: max(0, _int("KERYX_SYSLOG_REJEU", 200)))
+    syslog_rejeu_s: int = field(default_factory=lambda: max(0, _int("KERYX_SYSLOG_REJEU_S", 300)))
     hostname: str = field(default_factory=lambda: os.environ.get("KERYX_HOSTNAME", "keryx"))
     # Points de contrôle et vérification automatiques du journal d'audit (keryx/controle_audit.py ; ADR-0007, complément
     # du 23/12/2026) : intervalle en secondes entre deux passages (24 h par défaut, 60 s au moins ; 0 : coupé).
