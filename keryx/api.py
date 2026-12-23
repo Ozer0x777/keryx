@@ -15,8 +15,6 @@ import logging
 import os
 import re
 import contextlib
-import time
-from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -38,6 +36,7 @@ from . import analyse_llm, export_audit, modes, portee, projection, recherche, r
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
 from .config import Settings, mode_taches
+from .debit import DbRateLimiter, RateLimiter
 from .db import Base, make_engine, make_session_factory, verrouiller_ligne
 from . import __version__
 from .ids import as_utc, bounded_input_date, rfc3339, utcnow
@@ -47,8 +46,7 @@ from .iodef import validate as iodef_validate
 from .ingest import AlertRejected, ingest_alert
 from .mitre import valid_technique
 from .models import (
-    LIFECYCLE, SEVERITIES, STATUSES, TLP, VERDICTS, ActionClient, ApiKey, Attachment, AuditEntry, Comment, CustodyEvent, MitreTechnique, RateHit,
-    MesureEndiguement, NIVEAUX_CLASSIFICATION, RawAlert, Session, WebAuthnCredential, Tenant, Ticket, TicketEvent, User, tlp_initial,
+    LIFECYCLE, SEVERITIES, STATUSES, TLP, VERDICTS, ActionClient, ApiKey, Attachment, AuditEntry, Comment, CustodyEvent, MitreTechnique, MesureEndiguement, NIVEAUX_CLASSIFICATION, RawAlert, Session, WebAuthnCredential, Tenant, Ticket, TicketEvent, User, tlp_initial,
     tlp_rang,
 )
 from .notify import immediat as notify_immediat
@@ -80,63 +78,6 @@ def problem(status: int, title: str, detail: str | None = None) -> JSONResponse:
 MAX_VERSION_CHARS = 20_000
 # Adresse d'une pièce citée dans un contenu riche (image insérée depuis l'éditeur).
 EMBEDDED_ATTACHMENT = re.compile(r"/api/v1/attachments/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/content")
-
-
-class RateLimiter:
-    """Fenêtre glissante en mémoire, par clé. Suffisant pour un processus ; à mutualiser
-    (Redis ou base) si plusieurs workers sont lancés."""
-
-    def __init__(self, limit: int, window_s: int):
-        self.limit, self.window = limit, window_s
-        self.hits: dict[str, deque] = defaultdict(deque)
-
-    def allow(self, key: str, db: DbSession | None = None) -> bool:  # db : ignoré (même signature que DbRateLimiter)
-        now = time.monotonic()
-        if len(self.hits) > 5000:  # purge des clés expirées (identifiants choisis par l'appelant)
-            for k in [k for k, v in self.hits.items() if not v or now - v[-1] > self.window]:
-                del self.hits[k]
-        q = self.hits[key]
-        while q and now - q[0] > self.window:
-            q.popleft()
-        if len(q) >= self.limit:
-            return False
-        q.append(now)
-        return True
-
-
-class DbRateLimiter:
-    """Même contrat que RateLimiter, mais le compte vit en base : plusieurs processus partagent la même limite.
-    Approximatif sous forte concurrence (deux requêtes simultanées peuvent dépasser la limite d'une unité).
-
-    Les routes passent la session de la requête (`db`) : le compte est écrit et validé dans cette session. Sur SQLite,
-    elle tient déjà le verrou d'écriture dès sa première lecture (BEGIN IMMEDIATE) ; une seconde session attendrait ce
-    verrou 15 s puis échouerait (erreur 500). Sans `db`, le limiteur ouvre sa propre session : à n'utiliser que si
-    l'appelant n'a aucune transaction en cours."""
-
-    def __init__(self, session_factory, name: str, limit: int, window_s: int):
-        self.sf, self.name, self.limit, self.window = session_factory, name, limit, window_s
-        self.calls = 0
-
-    def allow(self, key: str, db: DbSession | None = None) -> bool:
-        k = f"{self.name}:{key}"[:200]
-        now = utcnow()
-        own = db is None
-        if own:
-            db = self.sf()
-        try:
-            db.execute(delete(RateHit).where(RateHit.key == k, RateHit.ts < now - timedelta(seconds=self.window)))
-            n = db.scalar(select(func.count()).select_from(RateHit).where(RateHit.key == k)) or 0
-            ok = n < self.limit
-            if ok:
-                db.add(RateHit(key=k, ts=now))
-            self.calls += 1
-            if self.calls % 500 == 0:  # ménage global : plus rien de plus vieux qu'une heure
-                db.execute(delete(RateHit).where(RateHit.ts < now - timedelta(hours=1)))
-            db.commit()  # validé tout de suite : le passage compte même si la requête échoue ensuite
-            return ok
-        finally:
-            if own:
-                db.close()
 
 
 def _reject_constant(name: str):
