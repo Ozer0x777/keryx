@@ -123,6 +123,46 @@ un commentaire ou une pièce en double, ou un refus affiché au client pour un c
 
 Exigences : PDIS IV.2.3.l, IV.3.8.d ; OWASP ASVS 5.0.0 2.3.3, 15.4.2. Tests : `tests/test_portail_rejeu.py`.
 
+## Complément du 23/12/2026 : suites de la revue de la 0.19.0
+
+La revue de la 0.19.0 a relevé sept défauts de la synchronisation. Décisions :
+
+- **Objet ignoré par le portail.** Le portail ignore une version égale ou inférieure à la sienne. La console tenait
+  un objet ignoré pour appliqué et notait son empreinte : après une réponse perdue, le changement suivant du même
+  objet (désactivation d'un compte, par exemple) n'arrivait jamais, même à la comparaison complète. Un objet ignoré
+  n'est plus noté comme envoyé : la console retient seulement que le numéro est pris et renvoie l'objet dans le même
+  cycle avec un numéro supérieur, deux fois au plus. Le portail rend, pour chaque objet ignoré, le numéro qu'il
+  détient (champ `versions` de la réponse de `/sync/v1/objets`) : la console repart de ce numéro. Sans ce champ
+  (portail d'une version antérieure), elle avance d'un numéro par reprise. Si l'objet reste ignoré, le cycle suivant
+  est une comparaison complète. Le champ est un ajout : une console antérieure l'ignore.
+- **Un portail ne peut pas arrêter les autres.** Toute erreur de l'échange avec un portail, y compris une réponse
+  JSON de forme inattendue ou une valeur que la base refuse, est notée sur ce portail. Le cycle traite ensuite les
+  autres portails, libère les notifications retenues depuis plus de deux minutes et nettoie la file. La forme des
+  saisies rendues par le portail est contrôlée avant tout rejeu.
+- **File d'envoi sous PostgreSQL.** Les numéros de la file sont attribués à l'écriture, les transactions se valident
+  dans un autre ordre : une ligne pouvait apparaître sous le curseur d'un portail et attendre la comparaison horaire.
+  Chaque cycle relit aussi les lignes de moins de cinq minutes, quel que soit leur numéro (l'empreinte évite tout
+  renvoi), et le ménage de la file garde ces lignes. Un verrou pris à chaque écriture a été écarté : il aurait
+  sérialisé toutes les écritures de la console et pouvait s'interbloquer avec le verrou du journal d'audit.
+- **Panne de la console pendant le rejeu.** Une réponse 5xx ou 429 de la route rejouée n'est plus un refus : la
+  saisie reste en attente, sans marque dans `saisies_rejouees`, et les saisies suivantes du portail attendent leur
+  tour. Passé 24 heures de pannes, le refus est définitif. Le premier échec est gardé en mémoire du processus : un
+  redémarrage prolonge les essais, il ne les écourte pas. Aucune migration.
+- **Bornes de ce que le portail fait lire.** Le contenu d'une pièce est lu en flux, borné à la taille maximale d'une
+  pièce plus un mégaoctet ; l'archive chiffrée d'un dépôt isolé n'est décompressée que si la taille qu'elle annonce
+  tient dans cette limite, et la lecture est bornée. Au-delà, la saisie est refusée. Une archive que la console ne
+  sait pas ouvrir (mot de passe de quarantaine différent) n'est pas un refus : l'erreur est notée sur le portail.
+- **Charge d'une saisie.** Appelée comme une fonction, la route de dépôt ne contrôlait pas les bornes de ses champs
+  de formulaire. Le rejeu les applique, à partir de la déclaration de la route ; une charge mal formée est un refus
+  (422), elle ne bloque plus la file du portail.
+- **Sortie réseau du conteneur d'un portail.** Le réseau Docker qui publie le port 8443 n'est pas interne et laisse
+  une route de sortie au conteneur. Un relais placé seul sur ce réseau a été écarté pour une version corrective
+  (nouvelle image, nouveau service à durcir). Le kit ne prétend plus fermer cette sortie : la règle à poser sur
+  l'hôte est décrite dans `docs/deploiement-portail.md`, section 4.
+
+Exigences : PDIS IV.2.3.a, l ; IV.3.8.d, g ; IV.3.10 ; IV.3.13.b, c ; OWASP ASVS 5.0.0 5.2, 15.4, 16.5.
+Tests : `tests/test_revue6_synchro.py`.
+
 ## Exigences
 
 PDIS v2.0, lu en entier : IV.3.8.c, d, g ; IV.3.9.c, d ; IV.3.12 ; IV.3.13.a, b, c, e ; IV.2.3.g, l ; IV.5.1.e, g ;

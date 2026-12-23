@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import io
 import json
 import logging
 import threading
+import time
 import typing
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -28,7 +30,8 @@ from datetime import datetime, timedelta
 import httpx
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
-from sqlalchemy import delete, func, select, update
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
@@ -56,6 +59,22 @@ LOT_OBJETS = 400
 LOT_OCTETS = 4 * 1024 * 1024
 SAISIES_PAR_CYCLE = 50
 AUDIT_PAR_APPEL = 1000
+# Un objet que le portail ignore (il en a déjà une version égale ou supérieure, que la console n'a pas pu noter) est
+# renvoyé dans le même cycle avec un numéro supérieur, ce nombre de fois au plus ; au-delà, le cycle suivant est complet.
+REPRISES_IGNORES = 2
+VERSION_MAX = 2**31 - 2
+# Les numéros de la file d'envoi sont attribués à l'écriture, mais les transactions se valident dans un autre ordre :
+# une ligne peut apparaître sous le curseur d'un portail. Les lignes plus récentes que cette fenêtre sont donc relues à
+# chaque cycle (l'empreinte évite tout renvoi inutile), et le ménage de la file les garde.
+FENETRE_FILE = timedelta(minutes=5)
+# Rejeu d'une saisie refusé par une panne de la console (5xx, 429) : la saisie reste en attente sur le portail et est
+# réessayée à chaque cycle, pendant ce délai au plus ; ensuite, le refus est définitif.
+REPORT_MAX = timedelta(hours=24)
+REPORTS_SUIVIS = 10_000
+# Contenu d'une pièce rapatriée : borne de lecture au-delà de la taille maximale d'une pièce (enveloppe de l'archive
+# chiffrée d'un dépôt isolé), et durée maximale de la lecture.
+MARGE_FICHIER = 1024 * 1024
+DELAI_FICHIER_S = 300
 
 # Modèles suivis : un changement de l'un d'eux met le ticket (ou le client) concerné dans la file d'envoi.
 SUIVI_TICKET = ("Comment", "TicketEvent", "Attachment", "MesureEndiguement", "ActionClient", "Observable")
@@ -143,38 +162,157 @@ def rejouer(app, db: DbSession, s: dict, contenu: bytes | None):
     method, path = OPERATIONS[s["op"]]
     endpoint = _route(app, method, path).endpoint
     p = dict(s["params"])
-    if s["op"] == "commentaire":
-        return endpoint(ref=t.ref, body=_corps(endpoint, "body", {"body_html": p["body_html"]}), user=user, db=db)
-    elif s["op"] == "etat_client":
-        endpoint(ref=t.ref, body=_corps(endpoint, "body", p), user=user, db=db)
-    elif s["op"] == "action":
-        aid = p.pop("action_id")
-        endpoint(ref=t.ref, action_id=aid, body=_corps(endpoint, "body", p), user=user, db=db)
-    elif s["op"] == "mesure":
-        mid = p.pop("mesure_id")
-        endpoint(ref=t.ref, mesure_id=mid, body=_corps(endpoint, "body", p), user=user, db=db)
-    elif s["op"] == "piece":
-        if contenu is None or hashlib.sha256(contenu).hexdigest() != p["sha256"]:
+    # La charge de la saisie vient du portail : elle repasse les validations que l'API fait sur une requête (corps
+    # Pydantic, bornes des champs du formulaire de dépôt). Une charge invalide est un refus (422), comme dans l'API.
+    try:
+        if s["op"] == "commentaire":
+            args = {"body": _corps(endpoint, "body", {"body_html": p["body_html"]})}
+        elif s["op"] == "etat_client":
+            args = {"body": _corps(endpoint, "body", p)}
+        elif s["op"] == "action":
+            args = {"action_id": _texte(p.pop("action_id")), "body": _corps(endpoint, "body", p)}
+        elif s["op"] == "mesure":
+            args = {"mesure_id": _texte(p.pop("mesure_id")), "body": _corps(endpoint, "body", p)}
+        elif s["op"] == "piece":
+            depot = _DepotRejoue(**p)
+            args = {"description": _champ_formulaire(endpoint, "description", depot.description),
+                    "method": _champ_formulaire(endpoint, "method", depot.method)}
+        else:  # pragma: no cover - refusé par le portail
+            raise HTTPException(422, "Opération inconnue.")
+    except (ValidationError, KeyError, TypeError) as exc:
+        log.warning("Saisie %s du portail : charge invalide (%s).", s["id"], type(exc).__name__)
+        raise HTTPException(422, "Saisie invalide : champs absents, mal formés ou hors bornes.") from None
+    if s["op"] == "piece":
+        if contenu is None or hashlib.sha256(contenu).hexdigest() != depot.sha256:
             raise HTTPException(422, "Contenu de la pièce absent ou empreinte différente de celle du portail.")
         # « rejeu_portail » : dispense de la limite de débit des dépôts, déjà appliquée sur le portail (upload_attachment).
         req = Request({"type": "http", "method": "POST", "path": "/", "query_string": b"", "state": {"rejeu_portail": True},
                        "headers": [(b"content-length", str(len(contenu) + 1024).encode())]})
-        fichier = UploadFile(io.BytesIO(contenu), filename=p["filename"],
-                             headers=Headers({"content-type": p.get("content_type") or "application/octet-stream"}))
-        return endpoint(ref=t.ref, request=req, file=fichier, description=p["description"],
-                 collected_at=datetime.fromisoformat(p["collected_at"].replace("Z", "+00:00")), method=p["method"],
-                 sensitivity=p.get("sensitivity"), visible_client=True, embedded=bool(p.get("embedded")), user=user, db=db)
-    else:  # pragma: no cover - refusé par le portail
-        raise HTTPException(422, "Opération inconnue.")
+        fichier = UploadFile(io.BytesIO(contenu), filename=depot.filename,
+                             headers=Headers({"content-type": depot.content_type or "application/octet-stream"}))
+        return endpoint(ref=t.ref, request=req, file=fichier, collected_at=depot.collected_at,
+                        sensitivity=depot.sensitivity, visible_client=True, embedded=depot.embedded, user=user, db=db, **args)
+    res = endpoint(ref=t.ref, user=user, db=db, **args)
+    return res if s["op"] == "commentaire" else None
 
 
-def _ouvrir_archive(data: bytes, mot_de_passe: str) -> bytes:
+class _DepotRejoue(BaseModel):
+    """Charge d'un dépôt de pièce présenté par le portail. Les bornes de la description et de la méthode sont celles
+    du formulaire de la route (_champ_formulaire)."""
+    filename: str | None = Field(default=None, max_length=1000)
+    content_type: str | None = Field(default=None, max_length=200)
+    sha256: str = Field(max_length=64)
+    description: str
+    method: str
+    collected_at: datetime
+    sensitivity: str | None = Field(default=None, max_length=64)
+    embedded: bool = False
+
+
+def _champ_formulaire(endpoint, nom: str, valeur: str) -> str:
+    """Valide un champ de formulaire avec les bornes déclarées par la route (Form(min_length=..., max_length=...)) :
+    appelée comme une fonction, la route ne les contrôle pas elle-même."""
+    champ = inspect.signature(endpoint).parameters[nom].default
+    return TypeAdapter(typing.Annotated[str, *champ.metadata]).validate_python(valeur)
+
+
+def _texte(valeur) -> str:
+    if not isinstance(valeur, str):
+        raise TypeError("identifiant non textuel")
+    return valeur
+
+
+class _SaisieRecue(BaseModel):
+    """Forme d'une saisie rendue par /sync/v1/saisies : ce que la console lit avant tout rejeu."""
+    id: str = Field(min_length=1, max_length=36)
+    op: typing.Literal["commentaire", "piece", "etat_client", "action", "mesure"]
+    user_id: str = Field(max_length=36)
+    username: str | None = Field(default=None, max_length=200)
+    piece_id: str | None = Field(default=None, max_length=36)
+    ticket_id: str | None = Field(default=None, max_length=36)
+    params: dict
+    created_at: str | None = Field(default=None, max_length=40)
+
+
+def _objet_json(r, quoi: str) -> dict:
+    """Réponse d'un portail : un objet JSON, sinon ValueError (réponse inattendue, notée sur ce portail)."""
+    corps = r.json()
+    if not isinstance(corps, dict):
+        raise ValueError(f"{quoi} : réponse du portail qui n'est pas un objet JSON")
+    return corps
+
+
+def _liste(corps: dict, cle: str, quoi: str) -> list:
+    v = corps.get(cle, [])
+    if not isinstance(v, list):
+        raise ValueError(f"{quoi} : « {cle} » n'est pas une liste")
+    return v
+
+
+TROP_VOLUMINEUX = "Fichier trop volumineux pour être rapatrié du portail."
+
+
+class ArchiveIllisible(ValueError):
+    """Archive chiffrée d'un dépôt isolé que la console ne sait pas ouvrir."""
+
+
+def _ouvrir_archive(data: bytes, mot_de_passe: str, limite: int) -> bytes:
     """Dépôt isolé sur le portail (quarantaine, non analysable) : transmis dans son archive chiffrée, ouvert en mémoire
-    par la console pour être analysé de nouveau (jamais écrit en clair)."""
+    par la console pour être analysé de nouveau (jamais écrit en clair). Au plus `limite` octets sont décompressés :
+    la taille annoncée par l'archive est regardée avant l'ouverture, et la lecture est bornée (HTTPException 413).
+    Lève ArchiveIllisible si l'archive ne s'ouvre pas."""
     import pyzipper
-    with pyzipper.AESZipFile(io.BytesIO(data)) as z:
-        z.setpassword(mot_de_passe.encode())
-        return z.read("echantillon.bin")
+    try:
+        with pyzipper.AESZipFile(io.BytesIO(data)) as z:
+            z.setpassword(mot_de_passe.encode())
+            info = z.getinfo("echantillon.bin")
+            if info.file_size > limite:
+                raise HTTPException(413, TROP_VOLUMINEUX)
+            with z.open(info) as f:
+                clair = f.read(limite + 1)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # Mot de passe de quarantaine différent entre la console et le portail, ou archive altérée : le dépôt du
+        # client n'est pas refusé (le portail le détruirait), l'erreur est notée sur le portail jusqu'à correction.
+        raise ArchiveIllisible(type(exc).__name__) from None
+    if len(clair) > limite:
+        raise HTTPException(413, TROP_VOLUMINEUX)
+    return clair
+
+
+def _lire_fichier(http, sni: dict, saisie_id: str, settings) -> bytes:
+    """Contenu d'une pièce déposée sur le portail, lu en flux et borné : la taille maximale d'une pièce, plus une
+    marge pour l'enveloppe de l'archive d'un dépôt isolé. Un portail ne fait pas lire à la console plus que cela, ni
+    décompresser plus que la taille maximale d'une pièce (HTTPException 413 : la saisie est refusée)."""
+    limite = settings.max_attachment_bytes
+    with http.stream("GET", f"/sync/v1/saisies/{saisie_id}/fichier", extensions=sni) as f:
+        f.raise_for_status()
+        try:
+            contenu = sortie_http.lire_borne_httpx(f, limite + MARGE_FICHIER, time.monotonic() + DELAI_FICHIER_S)
+        except sortie_http.ReponseTropGrande:
+            raise HTTPException(413, TROP_VOLUMINEUX) from None
+        isole = f.headers.get("x-keryx-isole") == "1"
+    if isole:
+        contenu = _ouvrir_archive(contenu, settings.quarantine_password, limite)
+    return contenu
+
+
+_reports: dict[tuple[str, str], datetime] = {}
+
+
+def _a_reessayer(tenant_id: str, saisie_id: str) -> tuple[bool, bool]:
+    """Rejeu arrêté par une panne de la console. Rend (à réessayer, premier report). Le premier échec est gardé en
+    mémoire du processus : après un redémarrage, le délai repart, ce qui prolonge les essais sans jamais les écourter."""
+    if len(_reports) >= REPORTS_SUIVIS:
+        _reports.clear()
+    cle, now = (tenant_id, saisie_id), utcnow()
+    premier = cle not in _reports
+    debut = _reports.setdefault(cle, now)
+    if now - debut < REPORT_MAX:
+        return True, premier
+    _reports.pop(cle, None)
+    return False, premier
 
 
 def _accuse(marque: SaisieRejouee) -> dict:
@@ -215,6 +353,10 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
     try:
         r = http.get("/sync/v1/saisies", params={"limite": SAISIES_PAR_CYCLE}, extensions=sni)
         r.raise_for_status()
+        # La forme de chaque saisie est contrôlée avant tout rejeu (ValidationError est une ValueError : réponse
+        # inattendue, notée sur ce portail).
+        saisies = [_SaisieRecue.model_validate(x).model_dump()
+                   for x in _liste(_objet_json(r, "saisies"), "items", "saisies")]
         accuses = []
         # Pièce provisoire du portail -> pièce de la console : une image insérée dans un commentaire est déposée avant
         # lui ; son adresse est remplacée dans le commentaire rejoué.
@@ -226,23 +368,23 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
             accuses.append(_accuse(marque))
             log.info("Saisie %s du portail déjà rejouée : accusé d'origine rendu, sans nouveau rejeu.", s["id"])
 
-        for s in r.json()["items"]:
+        for s in saisies:
             marque = _deja_rejouee(db, tenant_id, s["id"])
             if marque is not None:
                 deja(marque, s)
                 continue
             if s["op"] == "commentaire":
                 html = s["params"].get("body_html", "")
-                for ancien, nouveau in remplacees.items():
-                    html = html.replace(f"/api/v1/attachments/{ancien}/content", f"/api/v1/attachments/{nouveau}/content")
-                s["params"]["body_html"] = html
-            contenu = None
+                if isinstance(html, str):
+                    for ancien, nouveau in remplacees.items():
+                        html = html.replace(f"/api/v1/attachments/{ancien}/content", f"/api/v1/attachments/{nouveau}/content")
+                    s["params"]["body_html"] = html
+            contenu, refus_fichier = None, None
             if s["op"] == "piece":
-                f = http.get(f"/sync/v1/saisies/{s['id']}/fichier", extensions=sni)
-                f.raise_for_status()
-                contenu = f.content
-                if f.headers.get("x-keryx-isole") == "1":
-                    contenu = _ouvrir_archive(contenu, settings.quarantine_password)
+                try:
+                    contenu = _lire_fichier(http, sni, s["id"], settings)
+                except HTTPException as exc:           # fichier démesuré : refus, plus bas
+                    refus_fichier = exc
             t = db.get(Ticket, s.get("ticket_id") or "")
             if t is None or t.tenant_id != tenant_id:
                 db.rollback()
@@ -256,6 +398,8 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
                     deja(autre, s)
                 continue
             try:
+                if refus_fichier is not None:
+                    raise refus_fichier
                 res = rejouer(app, db, s, contenu)
                 if s["op"] == "piece" and s.get("piece_id") and isinstance(res, dict) and res.get("id"):
                     remplacees[s["piece_id"]] = res["id"]
@@ -263,10 +407,26 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
                 audit.record(db, "keryx", "portail.saisie", "ticket", t.ref, tenant_id,
                              {"op": s["op"], "compte": s.get("username"), "saisie": s["id"], "saisie_le": s["created_at"]})
                 db.commit()
+                _reports.pop((tenant_id, s["id"]), None)
                 accuses.append({"id": s["id"], "etat": "appliquee"})
             except HTTPException as exc:
                 db.rollback()
                 motif = str(exc.detail)[:300]
+                if exc.status_code >= 500 or exc.status_code == 429:
+                    # Panne de la console (stockage des pièces, antivirus…), pas un refus : rien n'est marqué, la
+                    # saisie reste en attente sur le portail, qui garde le dépôt du client. Les saisies suivantes
+                    # attendent aussi, pour être rejouées dans leur ordre au prochain cycle.
+                    encore, premier = _a_reessayer(tenant_id, s["id"])
+                    if encore:
+                        log.warning("Saisie %s du portail : rejeu remis au prochain cycle (%s : %s).",
+                                    s["id"], exc.status_code, motif)
+                        if premier:
+                            audit.record(db, "keryx", "portail.saisie_reportee", "ticket", t.ref, tenant_id,
+                                         {"op": s["op"], "compte": s.get("username"), "saisie": s["id"], "motif": motif})
+                            db.commit()
+                        else:
+                            db.rollback()
+                        break
                 marque = _marquer(db, tenant_id, s["id"], "refusee", motif)
                 if marque is None:
                     autre = _deja_rejouee(db, tenant_id, s["id"])
@@ -277,6 +437,7 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
                              {"op": s["op"], "compte": s.get("username"), "saisie": s["id"], "motif": motif})
                 db.add(_evenement_refus(t, s, motif))
                 db.commit()
+                _reports.pop((tenant_id, s["id"]), None)
                 accuses.append({"id": s["id"], "etat": "refusee", "motif": motif})
         return accuses
     finally:
@@ -293,8 +454,12 @@ def _evenement_refus(t: Ticket, s: dict, motif: str):
 def _a_pousser(db: DbSession, p: Portail, tenant: Tenant, complet: bool) -> tuple[list, list, int | None]:
     """Objets à envoyer (changés depuis le dernier envoi) et objets à retirer du portail. Renvoie aussi le dernier
     numéro de la file d'envoi pris en compte."""
-    file = db.scalars(select(SyncFile).where(SyncFile.id > (p.file_curseur or 0)).order_by(SyncFile.id)).all()
-    fin = file[-1].id if file else p.file_curseur
+    curseur = p.file_curseur or 0
+    # Au-delà du curseur, et aussi les lignes récentes passées sous lui (transaction validée après une autre de
+    # numéro supérieur, FENETRE_FILE). Le curseur ne recule jamais.
+    file = db.scalars(select(SyncFile).where(or_(SyncFile.id > curseur, SyncFile.created_at >= utcnow() - FENETRE_FILE))
+                      .order_by(SyncFile.id)).all()
+    fin = max(file[-1].id, curseur) if file else p.file_curseur
     comptes_ids = {u.id for u in projection.comptes_du_client(db, tenant.id)}
     if complet:
         courants = list(projection.objets(db, tenant))
@@ -383,27 +548,51 @@ def pousser(SessionLocal, settings, http, sni: dict, portail_id: str, accuses: l
         ordre = {k: i for i, k in enumerate(projection.ORDRE)}
         objets = sorted(envois, key=lambda o: ordre[o["type"]]) + sorted(retraits, key=lambda o: -ordre[o["type"]])
         recus, differes = set(), set()
-        lots = _lots(objets, settings) or [[]]
-        for i, lot in enumerate(lots):
-            corps = {"objets": [_message(settings, o) for o in lot]}
-            if i == 0:
-                corps["saisies_traitees"] = accuses
-            r = http.post("/sync/v1/objets", json=corps, extensions=sni)
-            r.raise_for_status()
-            rep = r.json()
-            appliques = set(rep.get("appliques", [])) | set(rep.get("ignores", []))
-            for o in lot:
-                cle = f"{o['type']}:{o['id']}"
-                if cle in appliques:
-                    _noter(db, tenant.id, o)
-                    if o["type"] == "ticket":
-                        recus.add(o["id"])
-                elif cle in rep.get("differes", []):
-                    differes.add(o.get("ticket_id"))
+        a_envoyer, premier = objets, True
+        for _passe in range(1 + REPRISES_IGNORES):
+            ignores = []
+            for lot in _lots(a_envoyer, settings) or ([[]] if premier else []):
+                corps = {"objets": [_message(settings, o) for o in lot]}
+                if premier:
+                    corps["saisies_traitees"] = accuses
+                    premier = False
+                r = http.post("/sync/v1/objets", json=corps, extensions=sni)
+                r.raise_for_status()
+                rep = _objet_json(r, "objets")
+                appliques = {x for x in _liste(rep, "appliques", "objets") if isinstance(x, str)}
+                refuses = {x for x in _liste(rep, "ignores", "objets") if isinstance(x, str)}
+                remis = {x for x in _liste(rep, "differes", "objets") if isinstance(x, str)}
+                versions = rep.get("versions") if isinstance(rep.get("versions"), dict) else {}
+                for o in lot:
+                    cle = f"{o['type']}:{o['id']}"
+                    if cle in appliques:
+                        _noter(db, tenant.id, o)
+                        if o["type"] == "ticket":
+                            recus.add(o["id"])
+                    elif cle in refuses:
+                        # Le portail a déjà cette version ou une version supérieure : il a appliqué un envoi que la
+                        # console n'a pas pu noter (réponse perdue, arrêt avant la validation). Ce contenu-ci n'est
+                        # PAS appliqué : seule la version est notée, jamais l'empreinte, et l'objet repart avec un
+                        # numéro supérieur à celui du portail (rendu par un portail à jour, sinon le suivant).
+                        connue = versions.get(cle)
+                        if type(connue) is int and o["version"] < connue <= VERSION_MAX:
+                            o["version"] = connue
+                        _noter_version(db, tenant.id, o)
+                        ignores.append({**o, "version": o["version"] + 1})
+                    elif cle in remis:
+                        differes.add(o.get("ticket_id"))
+            a_envoyer = ignores
+            if not a_envoyer:
+                break
         for tid in differes - {None}:
             db.add(SyncFile(kind="ticket", objet_id=tid))      # renvoyé après le prochain rapatriement des saisies
         p.file_curseur = fin
-        if complet:
+        if a_envoyer:
+            # Encore ignorés après les reprises : le prochain cycle compare tout et les renvoie.
+            log.warning("Portail %s : %d objet(s) encore ignoré(s) après %d reprise(s), comparaison complète au "
+                        "prochain cycle.", tenant.key, len(a_envoyer), REPRISES_IGNORES)
+            p.reconcilie_at = None
+        elif complet:
             p.reconcilie_at = utcnow()
         db.commit()
         return {"envoyes": len(envois), "retires": len(retraits), "tickets_recus": recus, "differes": len(differes)}
@@ -434,6 +623,18 @@ def _noter(db: DbSession, tenant_id: str, o: dict) -> None:
         v.contenu = None
     elif c is not None:
         v.contenu = c.sha256
+
+
+def _noter_version(db: DbSession, tenant_id: str, o: dict) -> None:
+    """Objet ignoré par le portail : la console retient seulement que ce numéro de version est pris. L'empreinte est
+    oubliée, pour que l'objet reste à envoyer tant que le portail ne l'a pas appliqué."""
+    v = db.get(SyncVersion, (tenant_id, o["type"], o["id"]))
+    if v is None:
+        v = SyncVersion(tenant_id=tenant_id, type=o["type"], objet_id=o["id"], version=0, ticket_id=o.get("ticket_id"),
+                        supprime=False)
+        db.add(v)
+    v.version = max(v.version or 0, o["version"])
+    v.empreinte = None
 
 
 # ---------------------------------------------------------------------------------------------- notifications
@@ -493,7 +694,9 @@ def rapatrier_audit(SessionLocal, box, http, sni: dict, portail_id: str) -> int:
         r.raise_for_status()
         cle = base64.b64decode(box.decrypt(p.cle_audit, f"portail_audit:{p.id}")) if p.cle_audit else None
         n = 0
-        for e in r.json()["items"]:
+        for e in _liste(_objet_json(r, "journal"), "items", "journal"):
+            if not isinstance(e, dict):
+                raise ValueError("journal : entrée qui n'est pas un objet JSON")
             ok = e["seq"] == seq + 1 and e["prev_hash"] == prev
             if ok and cle is not None:
                 ok = audit.verifier_sceau(cle, e)
@@ -524,7 +727,9 @@ def ouvrir_tls(settings, p) -> httpx.Client:
 
 def synchroniser(app, SessionLocal, settings, box, portail_id: str,
                  ouvrir: Callable | None = None, complet: bool | None = None) -> dict:
-    """Un cycle complet pour un portail. Les erreurs de réseau sont notées sur le portail, jamais propagées."""
+    """Un cycle complet pour un portail. Toute erreur de l'échange (réseau, réponse de forme inattendue, donnée que la
+    base refuse) est notée sur ce portail, jamais propagée : un portail défectueux ou compromis n'arrête ni la
+    synchronisation des autres clients ni la libération de leurs notifications."""
     ouvrir = ouvrir or (lambda sp: ouvrir_tls(settings, sp))
     db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
@@ -541,16 +746,18 @@ def synchroniser(app, SessionLocal, settings, box, portail_id: str,
         with ouvrir(SimpleP(portail_id, url, cle)) as http:
             etat = http.get("/sync/v1/etat", extensions=sni)
             etat.raise_for_status()
-            if etat.json().get("client") != cle:
+            if _objet_json(etat, "état").get("client") != cle:
                 raise ValueError("Le portail ne sert pas le client attendu.")
             accuses = rapatrier_saisies(app, SessionLocal, settings, http, sni, _tenant_id(SessionLocal, portail_id))
             resultat.update(pousser(SessionLocal, settings, http, sni, portail_id, accuses, complet))
             resultat["saisies"] = len(accuses)
             resultat["audit"] = rapatrier_audit(SessionLocal, box, http, sni, portail_id)
         resultat["ok"] = True
-    except (httpx.HTTPError, OSError, ValueError, RuntimeError, KeyError) as exc:
+    except Exception as exc:
         resultat["erreur"] = motif_erreur(exc)
         log.warning("Synchronisation du portail %s : %s (%s)", cle, resultat["erreur"], type(exc).__name__)
+        if not isinstance(exc, (httpx.HTTPError, OSError, ValueError, RuntimeError, KeyError)):
+            log.warning("Synchronisation du portail %s : détail de l'erreur", cle, exc_info=exc)
     _noter_essai(SessionLocal, portail_id, resultat)
     liberer_notifications(SessionLocal, settings, resultat.get("tickets_recus"))
     return resultat
@@ -567,9 +774,12 @@ def motif_erreur(exc: Exception) -> str:
         return "Portail injoignable (ConnectError)."
     if isinstance(exc, httpx.TimeoutException):
         return "Portail trop lent à répondre (délai dépassé)."
+    if isinstance(exc, ArchiveIllisible):
+        return ("Dépôt isolé illisible : mot de passe de quarantaine différent entre la console et le portail, "
+                "ou archive altérée.")
     if isinstance(exc, RuntimeError):
         return "Certificats de synchronisation absents ou illisibles dans la console."
-    if isinstance(exc, (ValueError, KeyError)):
+    if isinstance(exc, (ValueError, KeyError, TypeError, AttributeError)):
         return "Réponse inattendue du portail (client servi, format)."
     return "Échange avec le portail interrompu."
 
@@ -615,13 +825,15 @@ def _noter_essai(SessionLocal, portail_id: str, resultat: dict) -> None:
 
 
 def nettoyer_file(SessionLocal) -> None:
-    """Retire de la file ce que tous les portails actifs ont vu. La dernière ligne vue reste : SQLite réutiliserait
+    """Retire de la file ce que tous les portails actifs ont vu, passé la fenêtre de relecture. La dernière ligne vue reste : SQLite réutiliserait
     sinon les numéros d'une table vidée, et une ligne neuve passerait sous le curseur d'un portail sans être envoyée."""
     db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         curseurs = db.scalars(select(Portail.file_curseur).where(Portail.actif.is_(True))).all()
         bas = min((c or 0) for c in curseurs) if curseurs else db.scalar(select(func.max(SyncFile.id))) or 0
-        db.execute(delete(SyncFile).where(SyncFile.id < bas))
+        # Les lignes récentes restent : une ligne validée en retard, de numéro inférieur au curseur, doit encore
+        # être lue par chaque portail (FENETRE_FILE).
+        db.execute(delete(SyncFile).where(SyncFile.id < bas, SyncFile.created_at < utcnow() - FENETRE_FILE))
         db.commit()
     finally:
         db.close()
@@ -639,18 +851,33 @@ def demarrer(app, SessionLocal, settings, box) -> threading.Event:
 
 def cycle(app, SessionLocal, settings, box, arret: threading.Event | None = None) -> int:
     """Un passage de la tâche de synchronisation : chaque portail actif, puis le nettoyage de la file d'envoi.
-    L'arrêt du processus est vu entre deux portails. Renvoie le nombre de portails synchronisés."""
+    L'arrêt du processus est vu entre deux portails. Renvoie le nombre de portails synchronisés. Chaque portail est
+    traité à part : une erreur que synchroniser() n'aurait pas rattrapée est notée sur ce portail, les portails suivants
+    sont traités, et les notifications retenues depuis plus de deux minutes partent quand même."""
     db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         ids = db.scalars(select(Portail.id).where(Portail.actif.is_(True))).all()
     finally:
         db.close()
-    faits = 0
+    faits, imprevu = 0, False
     for pid in ids:
         if arret is not None and arret.is_set():
             return faits
-        synchroniser(app, SessionLocal, settings, box, pid)
+        try:
+            synchroniser(app, SessionLocal, settings, box, pid)
+        except Exception:
+            imprevu = True
+            log.exception("Synchronisation du portail %s : erreur imprévue, les autres portails continuent.", pid)
+            try:
+                _noter_essai(SessionLocal, pid, {"ok": False, "erreur": "Échange avec le portail interrompu."})
+            except Exception:
+                log.exception("Synchronisation du portail %s : échec non noté.", pid)
         faits += 1
+    if imprevu:
+        try:
+            liberer_notifications(SessionLocal, settings, None)
+        except Exception:
+            log.exception("Libération des notifications retenues pour les portails.")
     nettoyer_file(SessionLocal)
     return faits
 
