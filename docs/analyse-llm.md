@@ -60,6 +60,41 @@ puis toute la réponse) : un serveur qui répond au goutte à goutte ne gèle pa
 
 Dans le kit Docker, `127.0.0.1` désigne le conteneur : voir `deploy/docker/.env.example` pour l'adresse à régler.
 
+### Réseau dédié au modèle (kit Docker)
+
+Le kit déclare un réseau interne, `keryx-modele` (nom réglable par `KERYX_MODELE_RESEAU`), où se trouve le service
+`worker` seul (ADR-0039, complément du 23/12/2026 ; ADR-0041). Un serveur de modèle conteneurisé rattaché à ce réseau
+est joint par le worker sans ouvrir la sortie de Keryx (`KERYX_SORTIE_FERMEE` reste à `true`), et ce serveur
+lui-même n'a aucune route vers l'extérieur ni vers l'hôte : le texte des tickets ne peut aller que de l'un à l'autre.
+L'API exposée à l'équipe n'est pas sur ce réseau (PDIS IV.3.8.d, d'après `docs/deploiement-docker.md`).
+
+1. Activer le profil `worker` (`COMPOSE_PROFILES` dans `.env`, puis `./install.sh`) : c'est lui qui fait les analyses.
+2. Lancer le serveur du modèle dans son propre projet Compose, rattaché au réseau `keryx-modele` déclaré
+   `external`. Exemple (image et options à adapter, à épingler par empreinte `@sha256:…` comme le reste du kit) :
+
+   ```yaml
+   services:
+     modele:
+       image: ghcr.io/ggml-org/llama.cpp:server        # ou une autre image de serveur compatible OpenAI
+       command: ["-m", "/modeles/modele.gguf", "--host", "0.0.0.0", "--port", "8080", "--api-key-file", "/run/secrets/cle"]
+       volumes:
+         - /chemin/des/poids:/modeles:ro
+       secrets: [cle]
+       networks: [keryx-modele]
+   networks:
+     keryx-modele:
+       external: true
+   secrets:
+     cle:
+       file: ./cle-modele.txt
+   ```
+
+3. Dans le `.env` de Keryx : `KERYX_LLM_URL=http://modele:8080` (le nom du service), `KERYX_LLM_CLE_API` égale à la
+   clé du serveur. Le nom se résout en adresse privée : aucune dérogation n'est nécessaire.
+
+Le kit lance d'abord Keryx, qui crée le réseau ; démarrer le projet du modèle ensuite. Un accélérateur graphique se
+déclare dans le projet du modèle (`deploy.resources.reservations.devices`), pas dans celui de Keryx.
+
 ### Exemple expérimental (équipe de développement)
 
 À titre d'exemple seulement, sans garantie sur un autre matériel ou un autre modèle : Qwen4-35B-A3B (Q4_K_M, experts sur

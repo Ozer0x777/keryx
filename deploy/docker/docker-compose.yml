@@ -282,6 +282,7 @@ services:
       keryx-clamav: {}                    # analyse des pièces rapatriées d'un portail
       keryx-garage: {}
       keryx-sortie: {}                    # SMTP, webhooks d'astreinte, API Wazuh, modèle local, syslog
+      keryx-modele: {}                    # serveur du modèle conteneurisé, sans autre sortie (ADR-0039, ADR-0041)
     depends_on:
       keryx:
         condition: service_healthy        # les migrations sont faites par keryx ; le worker ne migre jamais
@@ -547,6 +548,14 @@ networks:
   keryx-sortie:                           # sorties de keryx et du worker : SMTP, horodatage, Wazuh, syslog, VirusTotal.
     driver: bridge                        # FERMÉE par défaut : KERYX_SORTIE_FERMEE=false dans .env pour l'ouvrir.
     internal: ${KERYX_SORTIE_FERMEE:-true}
+  # Réseau dédié au modèle de langage (ADR-0039, complément du 23/12/2026 ; ADR-0041) : le worker seul y est, avec
+  # le serveur du modèle conteneurisé que l'exploitant y rattache (réseau « external » de son propre projet Compose,
+  # voir docs/analyse-llm.md). Interne : ni le worker ni le modèle n'en sortent ; KERYX_SORTIE_FERMEE peut rester à
+  # true. Nom fixe pour être rejoint d'un autre projet ; KERYX_MODELE_RESEAU le change (deux kits sur une machine).
+  keryx-modele:
+    name: ${KERYX_MODELE_RESEAU:-keryx-modele}
+    driver: bridge
+    internal: true
   clamav-sortie:                          # sortie de clamav : téléchargement des signatures (database.clamav.net)
     driver: bridge
     internal: ${KERYX_CLAMAV_SORTIE_FERMEE:-false}
