@@ -56,7 +56,9 @@ def sample_agents() -> list[dict]:
 
 
 class FakeWazuhApi:
-    """Modes : ok | 500 | junk | redirect | leak (ignore le filtre de groupe) | no_token. `requests` garde chaque requête."""
+    """Modes : ok | 500 | junk | redirect | leak (ignore le filtre de groupe) | no_token | v5_sans_version (manager 5
+    dont la version ne se lit pas). `version` « 5.x » : le manager se comporte comme un Wazuh 5 (pas de node_name, pas
+    d'agent 000). `requests` garde chaque requête."""
 
     def __init__(self, directory: str, port: int = 0, agents: list[dict] | None = None, reuse_pki: bool = False):
         self.dir = str(directory)
@@ -119,20 +121,28 @@ class FakeWazuhApi:
                     return self._send(500, {"title": "Internal error DETAIL-INTERNE", "error": 500})
                 if outer.mode == "junk":
                     return self._send(200, b"pas du JSON")
+                if url.path == "/" and outer.mode == "v5_sans_version":
+                    return self._send(500, {"title": "Internal error", "error": 500})
                 if url.path == "/":
                     return self._send(200, {"data": {"title": "Wazuh API REST", "api_version": outer.version}, "error": 0})
                 if url.path == "/agents":
                     q = {k: v[0] for k, v in parse_qs(url.query).items()}
-                    # Wazuh 5.0.0 n'a plus le champ node_name (framework/wazuh/core/agent.py, tag v5.0.0) : la demande
-                    # de Keryx y est refusée. Le code exact n'a pas été relevé sur un vrai manager 5.
-                    if outer.version.startswith("5.") and "node_name" in q.get("select", ""):
-                        return self._send(400, {"title": "Bad Request", "detail": "Not a valid select field: node_name",
-                                                "error": 400})
+                    # Wazuh 5.0.0 n'a plus le champ node_name : la demande y est refusée. Réponse relevée le 23/12/2026
+                    # sur un manager wazuh/wazuh-manager:5.0.0 (400, erreur 1724).
+                    cinq = outer.version.startswith("5.") or outer.mode == "v5_sans_version"
+                    if cinq and "node_name" in q.get("select", ""):
+                        return self._send(400, {
+                            "title": "Bad Request", "error": 1724, "remediation": "Please, use only allowed select fields",
+                            "detail": "Not a valid select field: Allowed select fields: dateAdd, disconnection_time, group, "
+                                      "id, ip, lastKeepAlive, name, os.arch, os.major, os.minor, os.name, os.platform, "
+                                      "os.type, os.version, registerIP, status, status_code, version. Fields: node_name"})
                     # Comme le vrai manager (Wazuh 4.14) : un « + » non encodé se lit comme un espace, tri refusé.
                     if "sort" in q and q["sort"].lstrip("+-") not in ("id", "name", "dateAdd", "lastKeepAlive"):
                         return self._send(400, {"title": "Bad Request", "detail": f"Not a valid sort field: {q['sort']!r}",
                                                 "error": 400})
                     items = list(outer.agents)
+                    if cinq:      # plus d'agent 000 (le manager) ni de nœud par agent en Wazuh 5
+                        items = [{k: v for k, v in a.items() if k != "node_name"} for a in items if a.get("id") != "000"]
                     if q.get("group") and outer.mode != "leak":
                         items = [a for a in items if q["group"] in (a.get("group") or [])]
                     off, lim = int(q.get("offset", 0)), min(int(q.get("limit", 500)), outer.page_max)
