@@ -302,7 +302,7 @@ def test_connecter_adresse_suivante_puis_echec(serveur):
 
 # ------------------------------------------------------------------------------------------------ httpx
 def test_client_httpx_sans_environnement_ni_redirection(serveur, temoin, mandataire_d_environnement):
-    with sortie_http.client_httpx(delai_s=5) as c:
+    with sortie_http.client_httpx(delai_s=5, contexte=sortie_http.contexte_tls()) as c:
         assert c.trust_env is False and c.follow_redirects is False
         assert c.post(serveur.url + "/x", content=b"{}").status_code == 200
         serveur.mode = "redirect_302"
@@ -312,7 +312,7 @@ def test_client_httpx_sans_environnement_ni_redirection(serveur, temoin, mandata
 
 def test_client_httpx_mandataire_seulement_explicite(serveur, temoin):
     """Le mandataire réglé pour la destination sert ; c'est le seul cas où un mandataire est utilisé."""
-    with sortie_http.client_httpx(delai_s=5, mandataire=temoin.url) as c:
+    with sortie_http.client_httpx(delai_s=5, contexte=sortie_http.contexte_tls(), mandataire=temoin.url) as c:
         assert "TEMOIN" in c.post(serveur.url + "/x", content=b"{}").text
     assert serveur.requests == [] and len(temoin.requests) == 1
 
@@ -320,17 +320,17 @@ def test_client_httpx_mandataire_seulement_explicite(serveur, temoin):
 @pytest.mark.parametrize("option", ["trust_env", "follow_redirects", "verify", "proxy", "transport", "timeout", "mounts"])
 def test_client_httpx_refuse_les_options_qui_defont_les_regles(option):
     with pytest.raises(TypeError, match=option):
-        sortie_http.client_httpx(delai_s=5, **{option: True})
+        sortie_http.client_httpx(delai_s=5, contexte=sortie_http.contexte_tls(), **{option: True})
 
 
 def test_lecture_bornee_httpx(serveur):
     serveur.mode = "geant"
-    with sortie_http.client_httpx(delai_s=5) as c, c.stream("POST", serveur.url + "/x", content=b"{}") as r:
+    with sortie_http.client_httpx(delai_s=5, contexte=sortie_http.contexte_tls()) as c, c.stream("POST", serveur.url + "/x", content=b"{}") as r:
         with pytest.raises(sortie_http.ReponseTropGrande):
             sortie_http.lire_borne_httpx(r, 1_000_000, time.monotonic() + 5)
     serveur.mode = "lent"
     serveur.goutte_s = 0.05
-    with sortie_http.client_httpx(delai_s=5) as c, c.stream("POST", serveur.url + "/x", content=b"{}") as r:
+    with sortie_http.client_httpx(delai_s=5, contexte=sortie_http.contexte_tls()) as c, c.stream("POST", serveur.url + "/x", content=b"{}") as r:
         with pytest.raises(sortie_http.DelaiDepasse):
             sortie_http.lire_borne_httpx(r, 4_500_000, time.monotonic() + 0.5)
 
@@ -439,4 +439,4 @@ def test_aucun_client_http_hors_de_la_sortie_commune():
         for m in INTERDITS.finditer(f.read_text(encoding="utf-8")):
             trouves.add((f.name, m.group(0)))
     assert trouves == HORS_HTTP
-    assert isinstance(sortie_http.client_httpx(delai_s=1), httpx.Client)
+    assert isinstance(sortie_http.client_httpx(delai_s=1, contexte=sortie_http.contexte_tls()), httpx.Client)
