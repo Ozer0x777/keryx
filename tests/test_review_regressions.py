@@ -192,7 +192,7 @@ def test_pas_de_swagger_cdn(app):
 
 
 def test_erreur_interne_au_format_rfc9457(app, world, monkeypatch):
-    import keryx.api as api_mod
+    import keryx.routes_ingestion as api_mod
     monkeypatch.setattr(api_mod, "ingest_alert", lambda *a, **k: 1 / 0)
     c = TestClient(app, raise_server_exceptions=False)
     r = c.post("/api/v1/ingest/wazuh", json={"rule": {"id": "1", "level": 10}, "id": "boom"},
