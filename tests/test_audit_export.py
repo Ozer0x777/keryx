@@ -224,7 +224,10 @@ def test_panne_au_milieu_d_un_lot(db, monter, monkeypatch):
         assert curseur(db).seq_exporte == 2
         assert ex.cycle() is True
         recus = numeros(r.attendre(lambda ligne: 'seq="5"' in ligne))
-        assert sorted(set(recus)) == [1, 2, 3, 4, 5] and recus[-5:] == [1, 2, 3, 4, 5]
+        # Le récepteur lit les deux connexions en parallèle : l'ordre entre elles n'est pas garanti (machine chargée),
+        # celui des cinq entrées renvoyées par la seconde l'est.
+        assert sorted(set(recus)) == [1, 2, 3, 4, 5]
+        assert any(recus[i:i + 5] == [1, 2, 3, 4, 5] for i in range(len(recus)))
         assert curseur(db).seq_exporte == 5
 
 
