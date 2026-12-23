@@ -654,6 +654,7 @@ def register(app, ctx) -> None:
     @app.post("/api/v1/mitre/mappings", status_code=201)
     def mitre_create(body: MitreIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "admin", "manager")
+        ctx.require_objets_communs(db, user, "Table de correspondance MITRE")
         if not valid_technique(body.technique):
             raise HTTPException(422, "Identifiant MITRE invalide (ex. T1110 ou T1543.003).")
         if bool(body.rule_id) == bool(body.rule_group):
@@ -670,6 +671,7 @@ def register(app, ctx) -> None:
     @app.delete("/api/v1/mitre/mappings/{mapping_id}")
     def mitre_delete(mapping_id: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "admin", "manager")
+        ctx.require_objets_communs(db, user, "Table de correspondance MITRE")
         m = db.get(MitreMapping, mapping_id[:36])
         if m is None:
             raise HTTPException(404, "Correspondance introuvable.")

@@ -155,6 +155,16 @@ def world(app, db):
     return {"tenants": {"ACME": acme, "DELTA": delta}, "users": users, "keys": keys}
 
 
+def creer_compte(app, db, username: str, role: str, tenants: list) -> User:
+    """Compte de plus dans le jeu de `world` (par exemple un manager affecté à un seul client)."""
+    u = User(username=username, display_name=username, role=role, password_hash=security.hash_password(PASSWORD),
+             totp_secret="", recovery_codes=[], tenants=list(tenants))
+    db.add(u); db.flush()
+    u.totp_secret = app.state.box.encrypt(security.new_totp_secret(), f"totp:{u.id}")
+    db.commit()
+    return u
+
+
 def totp_secret(app, user) -> str:
     return app.state.box.decrypt(user.totp_secret, f"totp:{user.id}")
 

@@ -269,8 +269,10 @@ def register(app, ctx) -> None:
             if tenant is None:
                 raise HTTPException(422, "Client inconnu ou non affecté.")
             tenant_id = tenant.id
-        elif user.role != "manager":
-            raise HTTPException(403, "Seul un manager crée un modèle commun à tous les clients.")
+        else:
+            if user.role != "manager":
+                raise HTTPException(403, "Seul un manager crée un modèle commun à tous les clients.")
+            ctx.require_objets_communs(db, user, "Modèle commun à tous les clients")
         m = Template(tenant_id=tenant_id, kind=body.kind, name=body.name, body_html=clean_html(body.body_html),
                      created_by=user.username)
         db.add(m)
@@ -286,7 +288,12 @@ def register(app, ctx) -> None:
         visible = m and (m.tenant_id is None or m.tenant_id in [t.id for t in user.tenants])
         if not visible:
             raise HTTPException(404, "Modèle introuvable.")
-        if user.role != "manager" and m.created_by != user.username:
+        if m.tenant_id is None:
+            # Modèle commun : ni son auteur ni un manager limité à certains clients ne le retire (ADR-0041).
+            if user.role != "manager":
+                raise HTTPException(403, "Seul un manager supprime un modèle commun à tous les clients.")
+            ctx.require_objets_communs(db, user, "Modèle commun à tous les clients")
+        elif user.role != "manager" and m.created_by != user.username:
             raise HTTPException(403, "Seul son auteur ou un manager supprime ce modèle.")
         db.delete(m)
         audit.record(db, user.username, "template.delete", "template", m.id, m.tenant_id)

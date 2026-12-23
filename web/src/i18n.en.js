@@ -1116,6 +1116,7 @@ export default {
   "{a} technique(s) ajoutée(s), {u} mise(s) à jour ({total} au total).": "{a} technique(s) added, {u} updated ({total} in total).",
   "Supprimer la correspondance {t} ?": "Delete the mapping {t}?",
   "Table de correspondance MITRE ATT&CK": "MITRE ATT&CK mapping table",
+  "Lecture seule : la table MITRE sert à tous les clients, et seul un manager affecté à tous les clients (ou l'Admin) la modifie. Vous n'êtes pas affecté à tous les clients.": "Read only: the MITRE table serves every client, and only a manager assigned to all clients (or the Admin) changes it. You are not assigned to all clients.",
   "règle {id}": "rule {id}",
   "groupe {id}": "group {id}",
   "{n} correction(s)": "{n} correction(s)",

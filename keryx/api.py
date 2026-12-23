@@ -438,6 +438,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if user.role not in roles:
             raise HTTPException(403, "Action non autorisée pour ce rôle.")
 
+    def couvre_tous_les_clients(db: DbSession, user: User) -> bool:
+        """Le compte est-il affecté à tous les clients de l'instance ? (ADR-0041, décision 2)"""
+        siens = {t.id for t in user.tenants}
+        return all(i in siens for i in db.scalars(select(Tenant.id)))
+
+    def require_objets_communs(db: DbSession, user: User, quoi: str) -> None:
+        """Un objet commun à tous les clients (modèle de réponse sans client, table et référentiel MITRE) ne s'écrit
+        que par un manager affecté à tous les clients : un texte ou une correspondance posés par un manager limité
+        atteindraient l'équipe de clients qu'il ne suit pas. L'Admin, qui tient le référentiel MITRE sans donnée de
+        client, passe par son contrôle de rôle. [PDIS IV.3.8.g ; PRIS IV.3.d ; ADR-0041, décision 2]"""
+        if user.role == "manager" and not couvre_tous_les_clients(db, user):
+            raise HTTPException(403, f"{quoi} : réservé à un manager affecté à tous les clients.")
+
     def admin_guard(user: User = Depends(current_user)) -> None:
         """Contrôle de rôle placé AVANT la validation du corps : un non-admin reçoit 403, jamais le détail du schéma."""
         require_role(user, "admin")
@@ -707,7 +720,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 # Session ouverte par SSO : la double authentification est alors celle du fournisseur d'identité, que
                 # Keryx ne constate pas lui-même (l'interface n'affiche « 2FA active » que pour une session locale).
                 "sso": bool(s and s.sso_provider),
-                "clients": [{"key": t.key, "name": t.name} for t in user.tenants]}
+                "clients": [{"key": t.key, "name": t.name} for t in user.tenants],
+                # Manager affecté à tous les clients : lui seul écrit les objets communs (ADR-0041, décision 2).
+                # L'interface s'en sert pour désactiver l'action ; le contrôle reste fait par le serveur.
+                "tous_clients": bool(user.role == "manager" and couvre_tous_les_clients(db, user))}
 
     # ---------------------------------------------------------------- ingestion Wazuh
     def _auth_ingest_key(authorization: str | None, ip: str) -> tuple[str, str, str]:
@@ -1719,7 +1735,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         login_ip_limiter=login_ip_limiter, login_user_limiter=login_user_limiter, sso_only=sso_only,
         count_second_factor_failure=count_second_factor_failure, open_session=open_session,
         set_cookie=_set_cookie, load_attachment=load_attachment, SESSION_COOKIE=SESSION_COOKIE, CSRF_COOKIE=CSRF_COOKIE, oidc_providers=oidc_providers,
-        limiter=limiter, attachment_view=attachment_view, input_date=input_date, analyser=analyser)
+        limiter=limiter, attachment_view=attachment_view, input_date=input_date, analyser=analyser,
+        require_objets_communs=require_objets_communs)
     routes_admin.register(app, ctx)
     routes_work.register(app, ctx)
     routes_reports.register(app, ctx)

@@ -5,8 +5,13 @@ const texteMitre = (m) => [m.rule_id, m.rule_group, m.technique, m.name, m.tacti
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import { useConfirm } from '../../components/Confirm.jsx'
+import { useAuth } from '../../App.jsx'
 
 export default function Mitre() {
+  // Référentiel commun à tous les clients : écrit par l'Admin ou par un manager affecté à tous les clients (ADR-0041).
+  // L'interface retire les actions refusées ; le contrôle est fait par le serveur.
+  const { me } = useAuth()
+  const ecriture = me.role === 'admin' || !!me.tous_clients
   const [items, setItems] = useState(null)
   const list = useLocalList(items, texteMitre, tr('Pages de la table MITRE'))
   const [error, setError] = useState('')
@@ -52,6 +57,7 @@ export default function Mitre() {
     <section className="card section" aria-label={tr("Table MITRE")}>
       <header className="section-head"><h2>{tr("Table de correspondance MITRE ATT&CK")}</h2></header>
       <p className="muted small">{tr("Utilisée quand Wazuh ne fournit pas la technique : d'abord l'identifiant de règle, puis le groupe de règles.")}</p>
+      {!ecriture && <p className="muted small" role="note">{tr("Lecture seule : la table MITRE sert à tous les clients, et seul un manager affecté à tous les clients (ou l'Admin) la modifie. Vous n'êtes pas affecté à tous les clients.")}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <p className="live" role="status">{msg}</p>
       {sugg.length > 0 && (
@@ -60,22 +66,22 @@ export default function Mitre() {
           <p className="muted small">{tr("Ces techniques ont été ajoutées à la main sur plusieurs tickets de la même règle. Les ajouter à la table évite de les saisir à chaque fois.")}</p>
           <ul className="found">{sugg.map((s) => (
             <li key={s.rule_id + s.technique}>{tr("règle")} <span className="mono">{s.rule_id}</span>{s.rule_description ? ` (${s.rule_description})` : ''} → <span className="mono">{s.technique}</span> {s.name} · {tr('{n} correction(s)', { n: s.count })}
-              {' '}<button type="button" className="small-btn" onClick={() => accept(s)}>{tr("Ajouter à la table")}</button></li>))}</ul>
+              {ecriture && <>{' '}<button type="button" className="small-btn" onClick={() => accept(s)}>{tr("Ajouter à la table")}</button></>}</li>))}</ul>
         </div>
       )}
-      <div className="subform">
+      {ecriture && <div className="subform">
         <label>{tr('Importer le référentiel ATT&CK (fichier STIX 2.1, par exemple enterprise-attack.json téléchargé hors de Keryx)')}
           <input type="file" accept=".json,application/json" onChange={importStix} /></label>
         <p className="muted small">{tr("Fournit le nom et les tactiques des techniques corrigées à la main. Aucune connexion sortante : le fichier est déposé ici.")}</p>
-      </div>
-      <form className="row gap wrap" onSubmit={add}>
+      </div>}
+      {ecriture && <form className="row gap wrap" onSubmit={add}>
         <label>{tr("Type")}<select name="scope"><option value="group">{tr("Groupe de règles")}</option><option value="rule">{tr("Identifiant de règle")}</option></select></label>
         <label>{tr("Valeur")}<input name="target" required placeholder={tr("ex. authentication_failures")} /></label>
         <label>{tr("Technique")}<input name="technique" required placeholder={tr("ex. T1110")} /></label>
         <label>{tr("Nom")}<input name="name" placeholder={tr("ex. Brute Force")} /></label>
         <label>{tr("Tactique")}<input name="tactic" placeholder={tr("ex. Credential Access")} /></label>
         <button className="primary">{tr("Ajouter")}</button>
-      </form>
+      </form>}
       {list.search}
       <div className="table-wrap"><table className="grid">
         <thead><tr><th scope="col">{tr("Règle / groupe")}</th><th scope="col">{tr("Technique")}</th><th scope="col">{tr("Nom")}</th><th scope="col">{tr("Tactique")}</th><th scope="col">{tr("Ajoutée par")}</th><th scope="col"><span className="sr-only">{tr("Actions")}</span></th></tr></thead>
@@ -85,7 +91,7 @@ export default function Mitre() {
           {list.rows?.map((m) => (
             <tr key={m.id}><td className="mono small">{m.rule_id ? tr('règle {id}', { id: m.rule_id }) : tr('groupe {id}', { id: m.rule_group })}</td>
               <td className="mono">{m.technique}</td><td>{m.name}</td><td>{m.tactic}</td><td className="small">{m.created_by}</td>
-              <td><button type="button" className="small-btn danger" onClick={() => remove(m)}>{tr("Supprimer")}</button></td></tr>
+              <td>{ecriture && <button type="button" className="small-btn danger" onClick={() => remove(m)}>{tr("Supprimer")}</button>}</td></tr>
           ))}
         </tbody>
       </table></div>
