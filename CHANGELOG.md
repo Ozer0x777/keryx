@@ -4,6 +4,39 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.20.0] : 2026-12-24
+
+Réception des alertes de Wazuh 5 (ADR-0047). Wazuh 4.x continue de fonctionner sans changement : les deux versions sont prises en charge en même temps, avec une détection automatique par client.
+
+**À lire avant la mise à jour** : migration 0046, appliquée par le service `migrations` du kit (relancer `./install.sh`). Elle ajoute des colonnes à `tenants`, `tickets` et `regles_client` et porte les identifiants de règle à 64 caractères ; aucune table nouvelle, rien n'est réécrit dans les données, les tickets existants sont tenus pour Wazuh 4.
+- **Rien ne change pour un client en Wazuh 4.x.** La lecture des alertes de Wazuh 5 est coupée par défaut pour chaque client.
+- **Brancher un client en Wazuh 5** (détail : `integrations/wazuh/README.md`, section « Wazuh 5 ») : un compte de lecture de l'indexeur limité à `read` sur `wazuh-findings-v5-*` et `wazuh-events-v5-*` (sur un indexeur partagé, sécurité au niveau du document sur `wazuh.agent.groups`) ; dans Keryx, Administration > Clients > Paramétrer : adresse de l'indexeur, compte, autorité de certification et source du client (« Cluster » ou « Groupe d'agents »), obligatoire dès que deux clients lisent le même indexeur ; cocher « Lire les alertes de Wazuh 5 ». Le worker doit pouvoir joindre l'indexeur.
+- Les labels d'agent n'existent plus en Wazuh 5 : régler l'importance des équipements sur les fiches du parc. Les règles `high` ouvrent des tickets de criticité Moyenne : imposer la criticité d'une règle dans la Politique si besoin.
+- Nouveaux réglages, tous facultatifs : `KERYX_MIN_NIVEAU_WAZUH5` (`medium`), `KERYX_WAZUH5_POLL_S` (60 ; 0 coupe la lecture), `KERYX_WAZUH5_FENETRE_S` (900), `KERYX_WAZUH5_MAX_PAR_PASSAGE` (5000).
+- Essayé sur un indexeur et un manager Wazuh 5.0.0 jetables, sans agent connecté : la validation sur une préproduction Wazuh 5 avec de vrais agents reste à faire (liste dans `docs/memo-wazuh5.md`).
+
+### Ajouté
+
+- **Alertes de Wazuh 5** : Keryx lit lui-même les alertes (« findings ») dans l'indexeur de chaque client, avec son compte de lecture. Tâche de fond `findings-wazuh5`, curseur par client, fenêtre relue à chaque passage, dédoublonnage sur l'identifiant du finding, reprise exacte après une panne de Keryx ou de l'indexeur ; un finding que Keryx ne sait pas lire est journalisé, jamais ignoré en silence. Activation par client, par l'Admin [PDIS IV.2.1.w].
+- Échelle de niveaux de Wazuh 5 : `critical` Critique, `high` Moyenne, `medium` Faible ; `low` et `informational` n'ouvrent pas de ticket. Le niveau d'origine est affiché sur le ticket, le rapport et le catalogue des règles. Pas de montée de criticité selon le nombre d'occurrences.
+- Importance d'un équipement réglée dans Keryx, sur la fiche de l'agent (« Parc Wazuh », manager d'équipe) ; elle prime sur le label `importance` de Wazuh 4.x, qui reste lu [PDIS IV.2.1.q, r].
+- Version de Wazuh d'un client : détectée (version du manager, puis format des dernières alertes), ou choisie par le manager d'équipe dans la Politique.
+- Source Wazuh de type « groupe d'agents » (`groupe:<nom>`), pour un manager Wazuh 5 partagé entre plusieurs clients.
+- Battement de cœur d'un client en Wazuh 5 : constaté à chaque lecture de l'indexeur, quand un événement récent de sa source y est écrit (plus d'agent 000 ni de règle XML).
+- Contexte d'un ticket Wazuh 5 et dernier événement par agent du parc lus dans `wazuh-events-v5-*`.
+- Catalogue des règles : une règle Wazuh 5 y entre à sa première alerte, sous l'identifiant porté par l'alerte, avec son identifiant Content Manager ; les findings conservés servent à l'essai avant mise en service d'un réglage Wazuh 5.
+
+### Modifié
+
+- Relevé du parc sur un manager Wazuh 5 : le champ `node_name` n'est plus demandé (le manager le refusait) ; le relevé réussit.
+- Identifiants de règle portés à 64 caractères (tickets, catalogue, alertes écartées, table MITRE, criticité imposée par règle).
+- L'ingestion, MITRE, les éléments relevés et l'analyse par le modèle lisent une structure unique (`keryx/alerte_wazuh.py`), qu'elle vienne d'une alerte 4.x ou d'un finding 5.x. L'alerte brute reste conservée telle quelle.
+
+### Sécurité
+
+- Cloisonnement de la lecture des findings [PDIS IV.3.8.g] : un finding lu par la connexion d'un client n'est rattaché qu'à ce client. Sur un indexeur partagé, la requête est bornée par la source du client et la lecture est refusée si cette borne manque ; chaque finding reçu est revérifié ; un agent portant les groupes de deux clients n'est lu pour aucun.
+- Activation de la lecture, échecs, rétablissement, findings hors source, rejetés ou abandonnés : inscrits au journal d'audit [PDIS IV.3.9.c].
+
 ## [0.19.1] : 2026-12-23
 
 Correctifs de la revue de code et de sécurité de la 0.19.0 : 34 constats (3 élevés, 10 moyens, 21 faibles, aucun critique), chacun couvert par un test de non-régression. Aucune fuite entre clients n'avait été obtenue par l'API.
