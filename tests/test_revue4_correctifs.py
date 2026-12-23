@@ -5,6 +5,7 @@ import dataclasses
 import io
 import json
 import logging
+import re
 import zipfile
 from datetime import timedelta
 from pathlib import Path
@@ -255,7 +256,7 @@ def test_commentaire_du_client_non_transmis_au_modele(app, db, world, alert):
     assert "INJECTIONCLIENT" not in prompt
     for attendu in ("NOTEANALYSTE", "REPONSEANALYSTE", "NOTEMANAGER"):
         assert attendu in prompt
-    assert prompt.count("Commentaire d'analyste :") == 3
+    assert len(re.findall(r"bloc \d+ : Commentaire d'analyste \(membre de l'équipe\)>>>", prompt)) == 3
     assert "INJECTIONCLIENT" not in analyses(db, ref)[-1].prompt
 
 
