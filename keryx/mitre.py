@@ -15,6 +15,11 @@ from sqlalchemy.orm import Session as DbSession
 from .models import MitreMapping
 
 TECHNIQUE_RE = re.compile(r"^T\d{4}(\.\d{3})?$")
+# Bornes de ce qu'une alerte peut faire entrer dans un ticket (rule.mitre vient du manager Wazuh, donc de l'extérieur).
+# ATT&CK compte 14 tactiques et une règle Wazuh cite quelques techniques : vingt de chaque laissent une large marge.
+MAX_TECHNIQUES = 20
+MAX_TACTIQUES = 20
+MAX_NOM = 200            # caractères d'un nom de technique ou de tactique
 
 
 def valid_technique(tid: str) -> bool:
@@ -29,21 +34,32 @@ def _as_list(v) -> list:
     return [v]
 
 
+def _nom(v) -> str:
+    return str(v)[:MAX_NOM]
+
+
 def from_wazuh(rule: dict) -> list[dict]:
+    """Techniques de rule.mitre : chaque identifiant valide, une seule fois, avec le nom de même rang et la liste des
+    tactiques de la règle. Borné : MAX_TECHNIQUES techniques, MAX_TACTIQUES tactiques sans doublon, MAX_NOM caractères
+    par nom. Sans ces bornes, chaque identifiant recopiait toute la liste des tactiques : une alerte de 45 ko donnait
+    un ticket de 47 Mo."""
     m = rule.get("mitre") if isinstance(rule.get("mitre"), dict) else {}
     ids = _as_list(m.get("id"))
-    tactics = _as_list(m.get("tactic"))
     techniques = _as_list(m.get("technique"))
-    out = []
+    tactics = list(dict.fromkeys(_nom(t) for t in _as_list(m.get("tactic"))))[:MAX_TACTIQUES]
+    out, vus = [], set()
     for i, tid in enumerate(ids):
-        tid = str(tid)
-        if not valid_technique(tid):
+        tid = str(tid)[:16]              # un identifiant valide tient en neuf caractères
+        if tid in vus or not valid_technique(tid):
             continue
+        vus.add(tid)
         out.append({
             "id": tid,
-            "technique": str(techniques[i]) if i < len(techniques) else "",
-            "tactics": [str(t) for t in tactics],
+            "technique": _nom(techniques[i]) if i < len(techniques) else "",
+            "tactics": list(tactics),
         })
+        if len(out) >= MAX_TECHNIQUES:
+            break
     return out
 
 
