@@ -409,13 +409,17 @@ def echanger(sock: socket.socket, methode: str, cible: str, hote: str, port: int
     if port != port_implicite:
         nom += f":{port}"
     charge = corps or b""
-    if " " in methode or " " in cible or not cible.startswith("/"):
+    if " " in methode or " " in cible or not cible.startswith("/") or not cible.isascii() or not methode.isascii():
         raise DestinationRefusee("ligne de requête invalide")
     lignes = [f"{_valeur_sure(methode)} {_valeur_sure(cible)} HTTP/1.1", f"Host: {nom}", "Accept-Encoding: identity",
               f"Content-Length: {len(charge)}"]
     lignes += [f"{_valeur_sure(k)}: {_valeur_sure(str(v))}" for k, v in en_tetes.items()]
+    try:
+        entete = ("\r\n".join(lignes) + "\r\n\r\n").encode("iso-8859-1")
+    except UnicodeEncodeError:
+        raise DestinationRefusee("caractère hors latin-1 dans un en-tête") from None
     sock.settimeout(max(0.1, echeance - time.monotonic()))
-    sock.sendall(("\r\n".join(lignes) + "\r\n\r\n").encode("iso-8859-1") + charge)
+    sock.sendall(entete + charge)
     reponse = http.client.HTTPResponse(sock, method=methode)
     try:
         reponse.begin()

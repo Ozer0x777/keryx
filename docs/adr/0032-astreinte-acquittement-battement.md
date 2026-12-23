@@ -91,7 +91,15 @@
   - règle de sortie du connecteur Wazuh : HTTPS, certificat vérifié (`KERYX_ASTREINTE_CA_FILE` pour une autorité
     interne), pas d'identifiants dans l'URL, aucune redirection suivie, nom résolu et chaque adresse contrôlée avant
     la connexion, réponse bornée ;
-  - tests : `tests/test_astreinte.py` (faux service de webhook HTTPS), `e2e/scenarios/99-astreinte.mjs`.
+  - titre du ticket (option « inclure le titre ») : il vient de la description de la règle, donc de l'alerte. Pour un
+    canal Mattermost / Slack ou Teams il est rendu inerte à l'envoi : une seule ligne, balisage Markdown échappé,
+    chevrons en entités, arobase suivie d'un espace sans chasse (plus de mention `@channel` ni de lien déguisé). Le
+    webhook JSON générique et le courriel gardent le titre exact (revue de la 0.19.0, constat F7) ;
+  - l'adresse d'un webhook est en ASCII : un caractère non ASCII s'écrit encodé en pourcent, sinon le canal est refusé
+    à l'enregistrement. Un canal enregistré avant ce contrôle échoue à l'envoi avec le motif `adresse_invalide`
+    (revue de la 0.19.0, constat F13) ;
+  - tests : `tests/test_astreinte.py` (faux service de webhook HTTPS), `tests/test_revue6_entrees.py`,
+    `e2e/scenarios/99-astreinte.mjs`.
 - **Partie 3, telle que codée** :
   - côté Wazuh (`integrations/wazuh/`, section 7 du README) : tâche planifiée `keryx-battement.cron` qui ajoute une
     ligne au format syslog à `/var/ossec/logs/keryx-battement.log` toutes les 5 minutes, règle `keryx-battement.xml`

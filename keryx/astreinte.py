@@ -84,6 +84,9 @@ def parse_webhook(value: str) -> Webhook:
         raise ChannelError("Adresse du webhook vide ou trop longue (1000 caractères maximum).")
     if any(ord(c) < 0x21 or ord(c) == 0x7F for c in v):
         raise ChannelError("L'adresse du webhook contient un espace ou un caractère de contrôle.")
+    if not v.isascii():      # une ligne de requête HTTP est en ASCII : accepté ici, le canal serait inutilisable à l'envoi
+        raise ChannelError("L'adresse du webhook contient un caractère non ASCII : l'écrire encodé en pourcent "
+                           "(par exemple %C3%A9 pour é).")
     u = urlsplit(v)
     if u.scheme != "https":
         raise ChannelError("Le webhook doit être en HTTPS.")
@@ -153,7 +156,33 @@ def teams_card(msg: dict) -> dict:
                                                  "contentUrl": None, "content": card}]}
 
 
+_BALISAGE = re.compile(r"([\\`*_~\[\]()<>#|!])")
+
+
+def titre_discussion(titre: str, kind: str) -> str:
+    """Titre du ticket rendu inerte pour un canal de discussion. Il vient de la description de la règle, donc de
+    l'alerte : tel quel, il pouvait porter une mention (« @channel », « <!here> ») ou un lien Markdown d'hameçonnage
+    dans le canal d'astreinte. Une seule ligne ; balisage Markdown échappé ; chevrons en entités pour Mattermost et
+    Slack (qui lisent « <…> ») ; arobase suivie d'un espace sans chasse, qui casse toute mention."""
+    t = " ".join(str(titre).split())
+    if kind == "webhook_mattermost":
+        t = t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return _BALISAGE.sub(r"\\\1", t).replace("@", "@\N{ZERO WIDTH SPACE}")
+
+
+def _pour_discussion(msg: dict, kind: str) -> dict:
+    """Message dont le titre du ticket (dernière ligne du texte, si le canal le prévoit) est rendu inerte. Fait à
+    l'envoi, et non à la mise en file : un message déjà en file avant la mise à jour est traité aussi, et le webhook
+    JSON comme le courriel gardent le titre exact."""
+    titre = msg["data"].get("titre") if isinstance(msg.get("data"), dict) else None
+    if isinstance(titre, str) and titre and msg["text"].endswith("\n" + titre):
+        return {**msg, "text": msg["text"][:-len(titre)] + titre_discussion(titre, kind)}
+    return msg
+
+
 def body_for(kind: str, msg: dict, now) -> bytes:
+    if kind in ("webhook_mattermost", "webhook_teams"):
+        msg = _pour_discussion(msg, kind)
     if kind == "webhook_mattermost":
         payload = {"text": msg["text"]}       # Mattermost et Slack acceptent ce format de webhook entrant
     elif kind == "webhook_teams":
@@ -189,7 +218,10 @@ def _resolve(hook: Webhook, allow_loopback: bool) -> list[str]:
 
 def post(settings: Settings, url: str, body: bytes, headers: dict) -> int:
     """POST HTTPS vers une adresse contrôlée ; renvoie le code de réponse. Aucune redirection n'est suivie."""
-    hook = parse_webhook(url)
+    try:
+        hook = parse_webhook(url)
+    except ChannelError as exc:      # canal enregistré avant un contrôle ajouté depuis : échec d'envoi, tracé comme tel
+        raise DeliveryError("adresse_invalide") from exc
     deadline = time.monotonic() + TIMEOUT_S
     ctx = _tls_context(settings)
     adresses = _resolve(hook, settings.astreinte_allow_loopback)
