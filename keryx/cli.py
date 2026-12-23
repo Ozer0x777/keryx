@@ -22,7 +22,7 @@ import sys
 
 from sqlalchemy import select
 
-from . import audit, security
+from . import audit, portee, security
 from .config import Settings, sans_taches_de_fond
 from .db import Base, make_engine, make_session_factory
 from .mitre import valid_technique
@@ -33,7 +33,7 @@ def _session(settings: Settings):
     engine = make_engine(settings.database_url)
     if settings.auto_create_schema:
         Base.metadata.create_all(engine)
-    return make_session_factory(engine)()
+    return portee.session_systeme(make_session_factory(engine), "commande en ligne")
 
 
 def _trace(db, settings: Settings, actor: str, action: str, details: dict) -> None:

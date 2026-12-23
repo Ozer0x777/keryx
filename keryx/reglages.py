@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, regles
+from . import audit, portee, regles
 from .ids import as_utc, utcnow
 from .models import AlerteEcartee, Reglage, ReglageEvent, ReglagePreuve, Tenant, Ticket, WazuhAgent
 
@@ -244,11 +244,11 @@ def examiner_seuil(db: DbSession, tenant_id: str, rule_ids: list[str] | None = N
 def balayer(session_factory) -> int:
     """Tâche de fond : repasse tous les clients (un taux peut franchir le seuil quand d'anciens vrais positifs sortent
     de la fenêtre). Un client par transaction ; une erreur sur l'un n'arrête pas les autres."""
-    with session_factory() as db:
+    with portee.session_systeme(session_factory, "seuil de faux positifs des règles") as db:
         ids = db.scalars(select(Tenant.id)).all()
     n = 0
     for tid in ids:
-        with session_factory() as db:
+        with portee.session_systeme(session_factory, "seuil de faux positifs des règles") as db:
             try:
                 n += len(examiner_seuil(db, tid))
                 db.commit()
@@ -264,7 +264,10 @@ class PlageEpuisee(Exception):
 
 
 def numero_suivant(db: DbSession) -> int:
-    n = (db.scalar(select(func.max(Reglage.numero_wazuh))) or PLAGE_WAZUH[0] - 1) + 1
+    # Plage commune à l'instance : le plus grand numéro se lit sur tous les clients, quelle que soit la portée.
+    with portee.systeme(db, "numérotation des règles Wazuh, commune à l'instance"):
+        dernier = db.scalar(select(func.max(Reglage.numero_wazuh)))
+    n = (dernier or PLAGE_WAZUH[0] - 1) + 1
     if n > PLAGE_WAZUH[1]:
         raise PlageEpuisee("Plage de numéros de règle réservée à Keryx épuisée (110000 à 119999).")
     return n

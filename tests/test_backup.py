@@ -10,7 +10,7 @@ from keryx.cli import main as cli_main
 from keryx.db import make_engine, make_session_factory
 from keryx.models import Attachment, Ticket
 
-from .conftest import ALERT_SSH_BRUTEFORCE, SECRET_KEY, ingest, login
+from .conftest import ALERT_SSH_BRUTEFORCE, SECRET_KEY, ingest, login, session_de_test
 from .test_attachments import REGISTRY, zip_bytes
 
 
@@ -38,7 +38,7 @@ def test_aller_retour_complet(app, db, world, alert, settings, tmp_path):
     dest = tmp_path / "restauration"
     backup.restore(str(out), SECRET_KEY, str(dest))
     audit.configure(SECRET_KEY)
-    rdb = make_session_factory(make_engine(f"sqlite:///{dest}/keryx.db"))()
+    rdb = session_de_test(make_session_factory(make_engine(f"sqlite:///{dest}/keryx.db")))
     assert rdb.scalars(select(Ticket)).one().ref == "ACME-1"
     att = rdb.scalars(select(Attachment)).one()
     assert att.sha256 == sha
@@ -116,7 +116,7 @@ def test_postgresql_sauvegarde_et_restauration(app, db, world, alert, settings, 
         info = backup.restore(str(out), SECRET_KEY, str(tmp_path / "rest"), pg_restore_url=target_url)
         assert info["postgres"] is True
         audit.configure(SECRET_KEY)
-        rdb = make_session_factory(make_engine(target_url))()
+        rdb = session_de_test(make_session_factory(make_engine(target_url)))
         assert rdb.scalars(select(Ticket)).one().ref == "ACME-1"
         assert rdb.scalars(select(Attachment)).one().sha256 == sha
         assert audit.verify_chain(rdb) == (True, None)

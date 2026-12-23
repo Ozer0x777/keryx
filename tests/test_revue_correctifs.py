@@ -9,7 +9,7 @@ from keryx.ids import utcnow
 from keryx.inbox import push
 from keryx.models import InboxItem, Notification, RawAlert, Ticket, User
 
-from .conftest import ALERT_CRITICAL, ALERT_NO_MITRE, ALERT_SSH_BRUTEFORCE, ingest, login
+from .conftest import ALERT_CRITICAL, ALERT_NO_MITRE, ALERT_SSH_BRUTEFORCE, ingest, login, session_de_test
 from .test_notifications import FakeSMTP, _contacts
 
 
@@ -49,7 +49,7 @@ def test_relance_prise_atomique_pas_de_double_envoi(settings, db, request, monke
         taken["n"] += 1
         return real_send(sf, st, ids)
     monkeypatch.setattr(notify, "send_pending", steal_first)
-    s = factory()
+    s = session_de_test(factory)
     s.execute(Notification.__table__.update().values(status="envoye"))   # l'autre worker l'a déjà traité
     s.commit(); s.close()
     assert notify.retry_failed(factory, settings, now=later) == 0

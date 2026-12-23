@@ -32,7 +32,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, boite_envoi, pki, projection, sortie_http
+from . import audit, boite_envoi, pki, portee, projection, sortie_http
 from .ids import as_utc, rfc3339, utcnow
 from .models import (
     Attachment,
@@ -211,7 +211,7 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
     portail se croisent, la saisie revient alors qu'elle est déjà rejouée. Chaque rejeu inscrit l'identifiant de la
     saisie dans `saisies_rejouees` (clé unique par client), dans la transaction qui applique la saisie ; une saisie
     déjà inscrite n'est pas rejouée, son accusé d'origine est rendu : ni commentaire, ni pièce, ni action en double."""
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         r = http.get("/sync/v1/saisies", params={"limite": SAISIES_PAR_CYCLE}, extensions=sni)
         r.raise_for_status()
@@ -375,7 +375,7 @@ def _lots(objets: list, settings) -> list[list]:
 
 
 def pousser(SessionLocal, settings, http, sni: dict, portail_id: str, accuses: list[dict], complet: bool) -> dict:
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         p = db.get(Portail, portail_id)
         tenant = db.get(Tenant, p.tenant_id)
@@ -446,7 +446,7 @@ def liberer_notifications(SessionLocal, settings, tickets_recus: set[str] | None
     """Notifications au client retenues jusqu'à l'accusé du portail (décision 1) : libérées pour les tickets reçus,
     et pour toutes celles qui attendent depuis plus de deux minutes (mention « portail en retard »). La libération
     est une mise à jour conditionnelle : deux synchronisations qui se croisent ne libèrent pas deux fois la même."""
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         limite = utcnow() - ATTENTE_ACCUSE
         prets = []
@@ -480,7 +480,7 @@ def rapatrier_audit(SessionLocal, box, http, sni: dict, portail_id: str) -> int:
     """Journal d'audit du portail (connexions et actions de ses comptes) : copié dans la console, scellement vérifié
     avec la clé de scellement du portail (`keryx portail cle-audit` sur le portail). Une rupture arrête la copie et
     reste signalée à l'Admin jusqu'à examen."""
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         p = db.get(Portail, portail_id)
         if p.audit_rompu_seq:
@@ -526,7 +526,7 @@ def synchroniser(app, SessionLocal, settings, box, portail_id: str,
                  ouvrir: Callable | None = None, complet: bool | None = None) -> dict:
     """Un cycle complet pour un portail. Les erreurs de réseau sont notées sur le portail, jamais propagées."""
     ouvrir = ouvrir or (lambda sp: ouvrir_tls(settings, sp))
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         p = db.get(Portail, portail_id)
         tenant = db.get(Tenant, p.tenant_id)
@@ -582,7 +582,7 @@ class SimpleP:
 
 
 def _tenant_id(SessionLocal, portail_id: str) -> str:
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         return db.get(Portail, portail_id).tenant_id
     finally:
@@ -591,7 +591,7 @@ def _tenant_id(SessionLocal, portail_id: str) -> str:
 
 def _noter_essai(SessionLocal, portail_id: str, resultat: dict) -> None:
     """Disponibilité du portail vue par la console (IV.5.1.e, g) : essais et réussites, heure par heure."""
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         p = db.get(Portail, portail_id)
         now = utcnow()
@@ -617,7 +617,7 @@ def _noter_essai(SessionLocal, portail_id: str, resultat: dict) -> None:
 def nettoyer_file(SessionLocal) -> None:
     """Retire de la file ce que tous les portails actifs ont vu. La dernière ligne vue reste : SQLite réutiliserait
     sinon les numéros d'une table vidée, et une ligne neuve passerait sous le curseur d'un portail sans être envoyée."""
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         curseurs = db.scalars(select(Portail.file_curseur).where(Portail.actif.is_(True))).all()
         bas = min((c or 0) for c in curseurs) if curseurs else db.scalar(select(func.max(SyncFile.id))) or 0
@@ -640,7 +640,7 @@ def demarrer(app, SessionLocal, settings, box) -> threading.Event:
 def cycle(app, SessionLocal, settings, box, arret: threading.Event | None = None) -> int:
     """Un passage de la tâche de synchronisation : chaque portail actif, puis le nettoyage de la file d'envoi.
     L'arrêt du processus est vu entre deux portails. Renvoie le nombre de portails synchronisés."""
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         ids = db.scalars(select(Portail.id).where(Portail.actif.is_(True))).all()
     finally:
@@ -658,7 +658,7 @@ def cycle(app, SessionLocal, settings, box, arret: threading.Event | None = None
 def tete_file(SessionLocal) -> int:
     """Plus grand numéro de la file d'envoi : il change dès qu'une transaction, de ce processus ou d'un autre, touche
     la projection d'un client. Sonde de la tâche de synchronisation quand elle tourne dans le worker."""
-    db = SessionLocal()
+    db = portee.session_systeme(SessionLocal, "tête de la file d'envoi des portails")
     try:
         tete = db.scalar(select(func.max(SyncFile.id))) or 0
         db.rollback()
@@ -700,8 +700,9 @@ def etat_portail(db: DbSession, p: Portail) -> dict:
     retard = None
     if p.dernier_succes_at:
         retard = int((utcnow() - as_utc(p.dernier_succes_at)).total_seconds())
-    attente = db.scalar(select(func.count()).select_from(Notification).where(
-        Notification.tenant_id == p.tenant_id, Notification.status == "attente_portail")) or 0
+    with portee.systeme(db, "état d'un portail : décompte des notifications en attente"):
+        attente = db.scalar(select(func.count()).select_from(Notification).where(
+            Notification.tenant_id == p.tenant_id, Notification.status == "attente_portail")) or 0
     return {"client": tenant.key, "nom": tenant.name, "url": p.url, "actif": p.actif,
             "nom_certificat": pki.nom_portail(tenant.key), "dernier_succes_at": rfc3339(p.dernier_succes_at),
             "dernier_echec_at": rfc3339(p.dernier_echec_at), "derniere_erreur": p.derniere_erreur,

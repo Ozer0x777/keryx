@@ -15,7 +15,7 @@ from keryx import ingest as keryx_ingest
 from keryx.api import create_app
 from keryx.models import TERMINAL_STATUSES, AnalyseLlm, AuditEntry, Comment, EvaluationLlm, Ticket, TicketEvent
 
-from .conftest import ALERT_NO_MITRE, ALERT_SSH_BRUTEFORCE, ingest, login
+from .conftest import ALERT_NO_MITRE, ALERT_SSH_BRUTEFORCE, ingest, login, session_de_test
 from .test_analyse_llm import faux_modele
 
 MOTIF = "Le client signale une reprise de l'activité suspecte."
@@ -63,7 +63,7 @@ def test_analyse_abandonnee_si_le_ticket_est_clos_pendant_l_appel_du_modele(app,
     reponse = faux_modele()
 
     def modele_lent(reglages, messages):
-        with app.state.SessionLocal() as autre:             # l'équipe clôt le ticket pendant l'appel du modèle
+        with session_de_test(app.state.SessionLocal) as autre:             # l'équipe clôt le ticket pendant l'appel du modèle
             autre.get(Ticket, ident).status = statut
             autre.commit()
         return reponse(reglages, messages)

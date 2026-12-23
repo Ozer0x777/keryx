@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import false, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, mitre_stix, retention
+from . import audit, mitre_stix, portee, retention
 from .ids import rfc3339, utcnow
 from .models import CRISIS_KINDS, AuditEntry, CrisisEntry, MitreMapping, MitreTechnique, SystemSetting, Tenant, Ticket, User
 
@@ -263,7 +263,13 @@ def register(app, ctx) -> None:
             q = q.where(Ticket.tenant_id.in_(tenant_ids))
         counts: dict[tuple[str, str], int] = {}
         label: dict[str, str] = {}
-        for rule_id, desc, mitre in db.execute(q.limit(20000)).all():
+        if is_admin:
+            # L'Admin reçoit un décompte par règle sur tous les clients, sans contenu de ticket : hors de sa portée.
+            with portee.systeme(db, "propositions MITRE : décompte par règle, pour l'Admin"):
+                lignes = db.execute(q.limit(20000)).all()
+        else:
+            lignes = db.execute(q.limit(20000)).all()
+        for rule_id, desc, mitre in lignes:
             label.setdefault(rule_id, desc)
             for m in mitre or []:
                 counts[(rule_id, m["id"])] = counts.get((rule_id, m["id"]), 0) + 1
@@ -306,7 +312,8 @@ def register(app, ctx) -> None:
     @app.post("/api/v1/admin/retention", dependencies=[Depends(ctx.admin_guard)])
     def retention_run(body: RetentionIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "admin")
-        report = retention.run(db, settings, utcnow(), actor=user.username, dry_run=body.dry_run)
+        with portee.systeme(db, "purge de rétention lancée par l'Admin", ecriture=True):
+            report = retention.run(db, settings, utcnow(), actor=user.username, dry_run=body.dry_run)
         if not body.dry_run:
             commit(db)
         return {"dry_run": body.dry_run, "items": report, "total": sum(r["alerts"] for r in report)}

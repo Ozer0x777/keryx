@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from . import audit
+from . import audit, portee
 from .config import Settings
 from .ids import as_utc, rfc3339, utcnow
 from .models import AuditEntry, AuditExport, AuditPortail, Tenant
@@ -347,7 +347,7 @@ class Exportateur:
         """Envoie tout ce qui attend. Renvoie False si un envoi a échoué (le curseur reste alors sur la dernière
         entrée acceptée). Ne lève jamais d'erreur de réseau : l'échec est compté, daté, journalisé et gardé en base."""
         with self._cycle:
-            db = self.SessionLocal()
+            db = portee.session_systeme(self.SessionLocal, "export du journal d'audit")
             try:
                 if self.transport.coupee():
                     self._noter_coupure()

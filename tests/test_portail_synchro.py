@@ -37,7 +37,7 @@ from keryx.models import (
 )
 from keryx.synchro_portail import create_sync_app
 
-from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, _pg_database, ingest, login
+from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, _pg_database, ingest, login, session_de_test
 
 REG = {"description": "journal du pare-feu", "collected_at": "2026-11-20T10:00:00Z", "method": "export de l'équipement"}
 
@@ -67,7 +67,7 @@ class Banc:
         self.ps = dataclasses.replace(settings, database_url=url, mode="portail", portail_client="ACME",
                                       attachments_dir=str(tmp_path / "pj-portail"))
         self.portail = create_app(self.ps)
-        self.pdb = make_session_factory(make_engine(url, immediate=False))()
+        self.pdb = session_de_test(make_session_factory(make_engine(url, immediate=False)))
         self.sync = create_sync_app(self.portail.state.settings, SessionLocal=self.portail.state.SessionLocal)
         self.cle_audit = audit.cle_scellement(settings.secret_key)
         acme = world["tenants"]["ACME"]
@@ -84,7 +84,7 @@ class Banc:
         self.pdb.close()
         self.ps = dataclasses.replace(self.ps, database_url=url)
         self.portail = create_app(self.ps)
-        self.pdb = make_session_factory(make_engine(url, immediate=False))()
+        self.pdb = session_de_test(make_session_factory(make_engine(url, immediate=False)))
         self.sync = create_sync_app(self.portail.state.settings, SessionLocal=self.portail.state.SessionLocal)
 
     def ouvrir(self, _p):
@@ -525,7 +525,7 @@ def test_portail_sqlite_copie_vers_postgresql_sans_perte(tmp_path, settings, db,
         nb.__dict__.update(b.__dict__)
         nb.ps = dataclasses.replace(b.ps, database_url=url)
         nb.portail = create_app(nb.ps)
-        nb.pdb = make_session_factory(make_engine(url, immediate=False))()
+        nb.pdb = session_de_test(make_session_factory(make_engine(url, immediate=False)))
         nb.sync = create_sync_app(nb.portail.state.settings, SessionLocal=nb.portail.state.SessionLocal)
         cl = TestClient(nb.portail)
         r = cl.post("/api/v1/auth/login", json={"username": "client_acme", "password": PASSWORD + "-portail"})

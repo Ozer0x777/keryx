@@ -14,7 +14,7 @@ from keryx import inbox, security, synchro
 from keryx.api import create_app
 from keryx.models import Attachment, InboxItem, Tenant, Ticket, User
 
-from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, ingest, login
+from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, ingest, login, session_de_test
 from .test_attachments import REGISTRY
 
 MO = 1024 * 1024
@@ -157,7 +157,7 @@ def test_limite_de_debit_des_depots_par_utilisateur_et_rejeu_du_portail(app_limi
                          "description": REGISTRY["description"], "collected_at": REGISTRY["collected_at"],
                          "method": REGISTRY["method"]}}
     for _ in range(5):
-        session = app.state.SessionLocal()
+        session = session_de_test(app.state.SessionLocal)
         try:
             vue = synchro.rejouer(app, session, saisie, piece)
         finally:

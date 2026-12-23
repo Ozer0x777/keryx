@@ -6,7 +6,7 @@ import pyotp
 import pytest
 from fastapi.testclient import TestClient
 
-from keryx import security
+from keryx import portee, security
 from keryx.api import create_app
 from keryx.config import Settings
 from keryx.db import make_engine, make_session_factory
@@ -118,10 +118,16 @@ def app(settings):
     return create_app(settings)
 
 
+def session_de_test(fabrique):
+    """Session ouverte par un test pour semer ou relire des données : elle s'annonce en portée système, comme une
+    commande en ligne (keryx/portee.py). Les sessions des requêtes, elles, portent la portée du compte."""
+    return portee.session_systeme(fabrique, "jeu de données et relectures des tests")
+
+
 @pytest.fixture
 def db(app, settings):
     # Session de test en BEGIN différé : ses lectures ne bloquent pas l'application.
-    s = make_session_factory(make_engine(settings.database_url, immediate=False))()
+    s = session_de_test(make_session_factory(make_engine(settings.database_url, immediate=False)))
     yield s
     s.close()
 

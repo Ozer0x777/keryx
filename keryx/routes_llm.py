@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm
+from . import analyse_llm, portee
 from .ids import rfc3339, utcnow
 from .models import AnalyseLlm, Comment, EvaluationLlm, LogAnalyse, Ticket, User
 from .sanitize import clean_html
@@ -124,16 +124,23 @@ def register(app, ctx) -> None:
     @app.post("/api/v1/analyses/{analyse_id}/evaluation")
     def evaluer(analyse_id: str, body: EvaluationIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         ctx.require_role(user, "analyst", "manager")
-        a = db.get(AnalyseLlm, analyse_id[:36]) if len(analyse_id) <= 36 else None
-        t = db.get(Ticket, a.ticket_id) if a else None
-        if a is None or t is None:
+        # L'analyse est désignée par son seul identifiant : la référence de son ticket se lit hors de la portée du
+        # compte, pour que le contrôle de client qui suit refuse et trace la tentative sur l'analyse d'un autre client
+        # (« ticket.access_denied »). Rien d'autre n'est lu ainsi : l'analyse et le ticket se chargent après, bornés.
+        with portee.systeme(db, "ticket d'une analyse désignée par son identifiant, contrôlé ensuite"):
+            ref_ticket = db.scalar(select(Ticket.ref).join(AnalyseLlm, AnalyseLlm.ticket_id == Ticket.id)
+                                   .where(AnalyseLlm.id == analyse_id[:36])) if len(analyse_id) <= 36 else None
+        if ref_ticket is None:
             raise HTTPException(404, "Analyse introuvable.")
         try:
-            t = ctx.load_ticket(db, user, t.ref)  # cloisonnement par client : 404 pour un autre client, 403 pour l'Admin
+            t = ctx.load_ticket(db, user, ref_ticket)  # cloisonnement par client : 404 pour un autre client, 403 pour l'Admin
         except HTTPException as exc:
             if exc.status_code == 404:           # même réponse que pour une analyse inexistante : rien ne révèle
                 raise HTTPException(404, "Analyse introuvable.") from None   # qu'elle existe chez un autre client
             raise
+        a = db.get(AnalyseLlm, analyse_id[:36])
+        if a is None:
+            raise HTTPException(404, "Analyse introuvable.")
         ctx.require_open(t)                      # ticket clos : plus aucun écrit, comme pour un commentaire ordinaire
         if a.statut not in EVALUABLES:
             raise HTTPException(409, "Cette analyse n'a pas produit de résultat à évaluer.")

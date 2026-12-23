@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, notify, projection, security, taches
+from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, notify, portee, projection, security, taches
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .config import mode_taches
@@ -292,7 +292,10 @@ def register(app, ctx) -> None:
         # le journal [PDIS IV.3.8.g ; PRIS IV.3.d ; ISO/IEC 27002:2022 5.18].
         retires = {t.id for t in u.tenants} - {t.id for t in tenants}
         if nature(role) != nature(u.role) or retires:
-            retrait = inbox.retirer_du_perimetre(db, u, user.username, None if nature(role) != nature(u.role) else retires)
+            # Seule écriture de l'Admin sur des tickets : la désaffectation, sans lecture de leur contenu.
+            with portee.systeme(db, "désaffectation des tickets d'un compte retiré d'un client", ecriture=True):
+                retrait = inbox.retirer_du_perimetre(db, u, user.username,
+                                                     None if nature(role) != nature(u.role) else retires)
             if retrait["tickets"]:
                 changes["tickets_desaffectes"] = len(retrait["tickets"])
             if retrait["cloche"]:
@@ -414,7 +417,8 @@ def register(app, ctx) -> None:
         if t.wazuh_api_url != previous_url:
             # Autre manager (ou plus aucun) : les numéros d'agent ne désignent plus les mêmes machines. L'état courant est
             # effacé ; l'historique reste, rattaché à son manager d'origine, et n'est plus mêlé au nouveau.
-            db.execute(delete(WazuhAgent).where(WazuhAgent.tenant_id == t.id))
+            with portee.systeme(db, "API Wazuh du client changée : état du parc effacé", ecriture=True):
+                db.execute(delete(WazuhAgent).where(WazuhAgent.tenant_id == t.id))
             t.wazuh_manager_version = t.wazuh_agents_polled_at = None
             t.wazuh_events_ok = False
         if t.wazuh_api_url != previous_url or t.wazuh_api_group != previous_group:
@@ -520,7 +524,9 @@ def register(app, ctx) -> None:
     @app.get("/api/v1/admin/clients", dependencies=[Depends(ctx.admin_guard)])
     def clients_list(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "admin")
-        counts = dict(db.execute(select(Ticket.tenant_id, func.count()).group_by(Ticket.tenant_id)).all())
+        # L'Admin ne lit aucun ticket : seul leur nombre par client est compté, hors de sa portée.
+        with portee.systeme(db, "nombre de tickets par client, pour l'Admin"):
+            counts = dict(db.execute(select(Ticket.tenant_id, func.count()).group_by(Ticket.tenant_id)).all())
         return {"items": [client_view(t, counts.get(t.id, 0)) for t in db.scalars(select(Tenant).order_by(Tenant.key))]}
 
     @app.post("/api/v1/admin/clients", status_code=201, dependencies=[Depends(ctx.admin_guard)])
@@ -770,8 +776,11 @@ def register(app, ctx) -> None:
         else:
             usage = None
         since = utcnow() - timedelta(hours=24)
-        failed = db.scalar(select(func.count()).select_from(Notification)
-                           .where(Notification.status == "echec", Notification.ts >= since)) or 0
+        # Décomptes d'exploitation sur tous les clients, sans contenu : hors de la portée de l'Admin.
+        with portee.systeme(db, "état du système : décompte des notifications"):
+            failed = db.scalar(select(func.count()).select_from(Notification)
+                               .where(Notification.status == "echec", Notification.ts >= since)) or 0
+            en_souffrance = boite_envoi.en_souffrance(db)
         silent = [k for k, t in db.execute(select(ApiKey, Tenant).join(Tenant, Tenant.id == ApiKey.tenant_id)).all()
                   if key_view(k, t)["silent"]]
         # Export syslog du journal d'audit : curseur, retard et dernière erreur lus dans la base, et non la seule
@@ -799,7 +808,7 @@ def register(app, ctx) -> None:
             "disk_total_mb": usage.total // (1024 * 1024) if usage else None,
             "notifications_failed_24h": failed,
             # Boîte d'envoi (ADR-0041) : notifications ni envoyées ni reprises depuis plus de dix minutes.
-            "notifications_en_souffrance": boite_envoi.en_souffrance(db),
+            "notifications_en_souffrance": en_souffrance,
             "taches": etat_taches,
             "silent_sources": len(silent),
             # PDIS IV.2.3.b : moyen secondaire de notification absent, ou pas essayé depuis six mois.

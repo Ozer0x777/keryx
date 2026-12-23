@@ -35,7 +35,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, boite_envoi, sortie_http
+from . import audit, boite_envoi, portee, sortie_http
 from .config import Settings
 from .ids import as_utc, rfc3339, utcnow
 from .models import OnCallChannel, Notification, Tenant, Ticket, TicketEvent
@@ -385,7 +385,7 @@ def _envoyer(session_factory, settings: Settings, box: SecretBox, notification_i
     prise = boite_envoi.prendre(session_factory, notification_id, canal=True, depuis=depuis, essais_vus=essais_vus)
     if prise is None:
         return False
-    db = session_factory()
+    db = portee.session_systeme(session_factory, "astreinte")
     try:
         channel = db.get(OnCallChannel, prise.canal_id)
         if channel is not None:
@@ -404,7 +404,7 @@ def _envoyer(session_factory, settings: Settings, box: SecretBox, notification_i
             statut, code, reason = "echec", exc.http_status, exc.reason
         except Exception as exc:  # noqa: BLE001 - toute erreur d'envoi finit en « echec », jamais en suspens
             statut, code, reason = "echec", None, type(exc).__name__
-    db = session_factory()
+    db = portee.session_systeme(session_factory, "astreinte")
     try:
         rendu = boite_envoi.rendre(db, prise, statut, http_status=code)
         audit.record(db, "keryx", "astreinte.envoi", "notification", prise.id, prise.tenant_id,
@@ -432,7 +432,7 @@ def tick(session_factory, settings: Settings, now=None) -> dict:
     reprise des messages qu'un arrêt a laissés « en_attente » ou « en_cours » (keryx/boite_envoi.py)."""
     now = as_utc(now) if now else utcnow()
     escalated, relances, reprises = [], [], []
-    db = session_factory()
+    db = portee.session_systeme(session_factory, "astreinte")
     try:
         rows = db.execute(select(Ticket, Tenant).join(Tenant, Tenant.id == Ticket.tenant_id).where(
             Ticket.status.in_(OPEN), Ticket.acquitted_at.is_(None), Ticket.astreinte_at.is_not(None),

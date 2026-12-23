@@ -15,7 +15,7 @@ from keryx.ids import utcnow
 from keryx.ingest import ingest_alert
 from keryx.models import AuditEntry, Notification, Tenant
 
-from .conftest import ALERT_CRITICAL, ALERT_SSH_BRUTEFORCE, ingest, login
+from .conftest import ALERT_CRITICAL, ALERT_SSH_BRUTEFORCE, ingest, login, session_de_test
 from .test_astreinte import FakeWebhook, _setup
 from .test_notifications import FakeSMTP, _contacts
 
@@ -62,7 +62,7 @@ def _audit(db, action):
 def test_la_transaction_metier_inscrit_sans_envoyer(smtp_app, db, world, alert, settings):
     _contacts(db, world)
     factory = smtp_app.state.SessionLocal
-    s = factory()
+    s = session_de_test(factory)
     try:
         tenant = s.get(Tenant, world["tenants"]["ACME"].id)
         res = ingest_alert(s, settings, tenant, alert(ALERT_SSH_BRUTEFORCE), actor="wazuh:test")
@@ -192,7 +192,7 @@ def test_prise_atomique(smtp_app, db, world, alert, settings, monkeypatch):
     assert reprise is not None and reprise.essai == 2
     assert boite_envoi.prendre(factory, n.id, canal=False, depuis="en_cours", essais_vus=1) is None
     # Le résultat de la première prise, arrivé trop tard, ne touche pas la ligne ; celui de la reprise l'emporte.
-    s = factory()
+    s = session_de_test(factory)
     try:
         assert boite_envoi.rendre(s, prise, "echec") is False
         assert boite_envoi.rendre(s, reprise, "envoye") is True
@@ -224,7 +224,7 @@ def test_relais_smtp_lent_ne_bloque_pas_les_ecritures(smtp_app, db, world, alert
     try:
         assert entre.wait(timeout=20)
         debut = time.monotonic()
-        s = factory()
+        s = session_de_test(factory)
         try:
             audit.record(s, "essai", "essai.ecriture", None, None, None, {})     # écriture sous le verrou du journal
             s.commit()
@@ -262,7 +262,7 @@ def test_webhook_lent_ne_bloque_pas_les_ecritures(app, db, world, alert, hook, s
     try:
         assert entre.wait(timeout=20)
         debut = time.monotonic()
-        s = factory()
+        s = session_de_test(factory)
         try:
             audit.record(s, "essai", "essai.ecriture", None, None, None, {})
             s.commit()
@@ -299,7 +299,7 @@ def test_astreinte_message_repris_apres_un_arret(app, db, world, alert, hook, se
     assert out["reprises"] == 1 and out["relances"] == 0
     assert _relire(db, m).status == "envoye" and m.attempts == 2 and len(hook.requests) == 2
     # Prise abandonnée le nombre maximal de fois : échec inscrit, sans nouvel envoi.
-    s = factory()
+    s = session_de_test(factory)
     try:
         s.execute(Notification.__table__.update().where(Notification.id == m.id)
                   .values(status="en_cours", attempts=astreinte.MAX_ATTEMPTS, pris_at=utcnow() - timedelta(hours=1)))

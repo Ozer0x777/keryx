@@ -34,7 +34,7 @@ from starlette.background import BackgroundTask
 
 from . import attachments as att
 from . import audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
-from . import analyse_llm, export_audit, modes, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, taches, timestamping, wazuh_context
+from . import analyse_llm, export_audit, modes, portee, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, taches, timestamping, wazuh_context
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
 from .config import Settings, mode_taches
@@ -421,13 +421,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(401, "Compte inactif.")
         if user.locked_until and as_utc(user.locked_until) > utcnow():
             raise HTTPException(401, "Compte verrouillé.")
+        # Portée de la session : les clients du compte. Toute requête de l'ORM y est bornée, même si une route
+        # oublie son filtre (keryx/portee.py, ADR-0044).
+        portee.declarer_utilisateur(db, user)
         return user
 
     def visible_tenant_ids(user: User) -> list[str]:
         """Cloisonnement par client [PDIS IV.3.8.g]. L'admin ne voit aucun ticket [PDIS IV.3.9]."""
-        if user.role == "admin":
-            return []
-        return [t.id for t in user.tenants]
+        return portee.clients_visibles(user)
 
     def load_ticket(db: DbSession, user: User, ref: str, verrou: bool = True) -> Ticket:
         """Ticket de cette référence, s'il est dans le périmètre de l'utilisateur. Pour une écriture (toute requête
@@ -757,7 +758,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # ---------------------------------------------------------------- ingestion Wazuh
     def _auth_ingest_key(authorization: str | None, ip: str) -> tuple[str, str, str]:
-        db = SessionLocal()
+        db = portee.session_systeme(SessionLocal, "authentification de la clé d'ingestion")
         try:
             key = None
             if authorization and authorization.startswith("Bearer ") and len(authorization) < 200:
@@ -783,7 +784,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             alert = json.loads(raw, parse_constant=_reject_constant)
         except (ValueError, UnicodeDecodeError, RecursionError):
             raise HTTPException(400, "Le corps n'est pas un JSON valide.")
-        db = SessionLocal()
+        db = portee.session_systeme(SessionLocal, "ingestion")
         try:
             tenant = db.get(Tenant, tenant_id)
             try:
