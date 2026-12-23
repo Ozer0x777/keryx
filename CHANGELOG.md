@@ -4,6 +4,42 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.18.0] : 2026-12-23
+
+**À lire avant la mise à jour** : migrations 0042 (tâches de fond) et 0043 (points de contrôle du journal d'audit), additives, appliquées par l'image au démarrage. Architecture issue de l'audit de la 0.16.0 (ADR-0041, ADR-0043, ADR-0044).
+- **Console (`KERYX_MODE=console`) : le déploiement change.** Les tâches de fond (notifications, astreinte, synchronisation des portails, analyse par le modèle, export et contrôle du journal) tournent dans le nouveau service `worker`, plus dans l'API. Avant la mise à jour, ajouter `worker` à `COMPOSE_PROFILES` dans `deploy/docker/.env`, puis lancer `./install.sh` (il refuse de continuer tant que le profil manque). Sans worker, aucune notification ne part et aucun portail n'est synchronisé ; « État du système » le montre. Les certificats de `synchro/` et le réseau `synchro-sortie` passent au worker ; `keryx synchroniser` se lance dans le worker. Le code d'activation d'un compte n'est plus envoyé par courriel : il est rendu une fois à l'Admin, qui le transmet hors bande.
+- **Tout-en-un et portail** : rien à faire, les tâches restent dans l'API ; le worker est en option (profil `worker`).
+- **Contrôle automatique du journal d'audit** activé par défaut (toutes les 24 h, `KERYX_AUDIT_CONTROLE_S`) : une rupture de la chaîne apparaît dans « État du système ». Un changement de `KERYX_SECRET_KEY` est vu comme une rupture.
+- Les conteneurs `keryx` et `worker` ont 40 secondes pour s'arrêter, le temps que les tâches en cours se terminent.
+
+### Sécurité
+
+- Cloisonnement : seconde barrière sous les routes (ADR-0044 ; PDIS IV.3.8.g, PRIS IV.3.d, OWASP ASVS 5.0.0 8.2.2, 8.3.1, 8.4.1). Chaque session de base annonce sa portée (clients du compte, Admin, ou système avec un motif) ; toute requête de l'ORM sur une des 27 tables à client est bornée à cette portée : lectures, comptages, sous-requêtes, relations, UPDATE et DELETE en masse. Une route qui oublierait son contrôle de client ne rend plus l'objet d'un autre client. Une session sans portée déclarée ne lit aucune table à client (`PorteeAbsente`), et une écriture hors portée est refusée (`HorsPortee`). Les lectures voulues sur tous les clients sont déclarées une à une, avec leur motif. Contrôle par mutation : la fonction d'accès des routes privée de son filtre, la matrice de cloisonnement passe encore.
+- Mode worker (défaut en console ; ADR-0041 décision 5, PDIS IV.3.8.d) : l'API exposée à l'équipe n'ouvre plus de connexion vers le relais de messagerie, les portails ni le modèle.
+- Réseau Docker dédié au modèle de langage (`keryx-modele`, interne) : le worker seul y joint un serveur de modèle conteneurisé, sans que la sortie de Keryx soit ouverte, et ce serveur n'a aucune route vers l'extérieur (ADR-0039, complément du 23/12/2026).
+- Journal d'audit : vérification et point de contrôle automatiques (ADR-0007, complément du 23/12/2026 ; PDIS IV.3.9.c). Vérification incrémentale depuis le dernier point vérifié, complète tous les 7 jours (`KERYX_AUDIT_VERIF_COMPLETE_S`) ; point de contrôle inscrit au journal, conservé en base, exporté en syslog, en option écrit dans un fichier d'un répertoire monté (`KERYX_AUDIT_CONTROLE_DIR`) et horodaté RFC 3161. Rupture (entrée modifiée, supprimée, sceau faux, fin du journal supprimée) signalée par une entrée `audit.controle_rompu`, l'état « rompu » et un bandeau de l'administration, avec le numéro de la première entrée en défaut.
+
+### Ajouté
+
+- Registre des tâches de fond (`keryx/taches.py`, ADR-0043) : dix tâches déclarées une fois, un bail par tâche en base (une tâche ne tourne jamais deux fois en même temps, même entre plusieurs processus ; bail repris après `KERYX_TACHES_BAIL_S`, 120 s), arrêt propre (`KERYX_TACHES_ARRET_S`, 25 s). « État du système » : dernier passage, durée, processus, dernière erreur de chaque tâche.
+- Commande `keryx worker` (`--une-fois`, `--seulement TACHE`, `--etat`) et réglage `KERYX_TACHES` (`api`, `worker`, `aucune`). Kit Docker : service `worker` (profil `worker`, imposé pour une console).
+- Commande `keryx controle-journal` (un passage à la demande ; `--reprendre NUMÉRO` après examen d'une rupture).
+- Réglages `KERYX_AUDIT_CONTROLE_S`, `KERYX_AUDIT_CONTROLE_DIR`, `KERYX_AUDIT_VERIF_COMPLETE_S`, `KERYX_TACHES`, `KERYX_TACHES_BAIL_S`, `KERYX_TACHES_ARRET_S`, `KERYX_NOTIFY_ENVOI_S`, `KERYX_MODELE_RESEAU`.
+- ADR-0043 (tâches de fond et worker), ADR-0044 (portée de session et filtre de l'ORM).
+
+### Modifié
+
+- Construire l'application ne démarre plus aucun fil : les tâches démarrent avec le serveur. `keryx travailleur-llm` équivaut à `keryx worker --seulement analyse-llm`.
+- « Synchroniser maintenant », la réinitialisation d'un portail et `keryx synchroniser` prennent le bail de la tâche de synchronisation : un seul cycle à la fois.
+- Avec plusieurs processus, il n'est plus nécessaire de couper les intervalles des tâches sur tous sauf un : le bail les départage.
+- `keryx verify-audit`, « Vérifier la chaîne » et `keryx restore` relisent le journal par lots ; sur une entrée supprimée, le numéro signalé est celui de l'entrée manquante.
+- Kit Docker : `KERYX_WAZUH_AGENTS_POLL_S` est transmis aux conteneurs (il était documenté mais pas transmis).
+
+### Limites connues
+
+- Le filtre de l'ORM ne couvre ni le SQL brut ni les tables filles sans `tenant_id` (commentaires, événements du ticket, chaîne de possession) : c'est l'objet de la Row-Level Security, prévue après la séparation des rôles PostgreSQL (ADR-0041, décision 4).
+- Keryx ne notifie pas l'Admin d'une rupture du journal (ni courriel ni webhook) : l'alerte hors de Keryx passe par l'entrée exportée en syslog.
+
 ## [0.17.0] : 2026-12-23
 
 **À lire avant la mise à jour** : migrations 0040 (boîte d'envoi des notifications, saisies rejouées des portails) et 0041 (curseur de l'export du journal d'audit), additives et réversibles, appliquées par l'image au démarrage. Fiabilité issue de l'audit de la 0.16.0 (ADR-0041, ADR-0042). Quatre changements à connaître :

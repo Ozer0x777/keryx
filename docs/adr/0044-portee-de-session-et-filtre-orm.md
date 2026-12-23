@@ -1,6 +1,6 @@
 # ADR-0044 : Portée de session et filtre de l'ORM
 
-- **Statut** : proposé le 23/12/2026 pour la 0.18.0 ; met en œuvre la première étape de la décision 4 de l'ADR-0041
+- **Statut** : accepté le 23/12/2026, publié dans la 0.18.0 ; met en œuvre la première étape de la décision 4 de l'ADR-0041
   (« portée de session et filtre de l'ORM, puis séparation des rôles PostgreSQL, puis Row-Level Security »).
 - **Contexte** : le cloisonnement par client est écrit à la main dans chaque route, par une dizaine de fonctions
   d'accès (`load_ticket`, `load_attachment`, `visible_tenant_ids` et leurs équivalentes par famille). L'audit de
