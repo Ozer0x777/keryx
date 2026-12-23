@@ -23,7 +23,7 @@ Vue d'ensemble. Les choix et leurs raisons sont dans les ADR (`docs/adr/`), le s
 
 | Composant | Rôle | Code |
 |---|---|---|
-| API | Routes REST `/api/v1/*`, sessions, contrôle d'accès, description OpenAPI sur `/api/openapi.json` | `keryx/api.py`, `keryx/routes_*.py` |
+| API | Routes REST `/api/v1/*`, sessions, contrôle d'accès, description OpenAPI sur `/api/openapi.json` | `keryx/api.py` (construction et socle commun), `keryx/routes_*.py` (voir « Modules de l'API ») |
 | Interface | Application React construite par Vite, servie par l'API, sans ressource externe (CSP stricte) | `web/src/` |
 | Ingestion | Alerte Wazuh vers ticket pré-rempli, ou rattachement à un ticket ouvert (déduplication) | `keryx/ingest.py`, `integrations/wazuh/` |
 | Modèle et base | SQLAlchemy 2, migrations Alembic versionnées | `keryx/models.py`, `keryx/db.py`, `migrations/` |
@@ -36,9 +36,64 @@ Vue d'ensemble. Les choix et leurs raisons sont dans les ADR (`docs/adr/`), le s
 | Boîte d'envoi | Notifications inscrites au registre par la transaction métier, envoyées ensuite : prise atomique, envoi hors transaction, reprise après un arrêt | `keryx/boite_envoi.py`, `keryx/notify.py`, `keryx/astreinte.py` |
 | Administration | Ligne de commande tracée au journal d'audit : comptes, clients, clés, sauvegarde | `keryx/cli.py`, `keryx/backup.py` |
 
+## Modules de l'API
+
+`keryx/api.py` ne contient plus de route métier (ADR-0041, complément du 23/12/2026). `create_app` y reste le point
+d'entrée (uvicorn, ligne de commande, tests, kit Docker) : il contrôle les réglages, ouvre la base, pose les
+gestionnaires d'erreurs (RFC 9457) et les intergiciels (en-têtes de sécurité, taille des corps, filtre du portail),
+définit les dépendances communes et inscrit les modules de routes. Les dépendances communes sont : la session de base
+(`get_db`, `commit`), la session de l'utilisateur (`current_user`, jeton CSRF, portée de l'ORM), le contrôle de rôle
+(`require_role`, `admin_guard`, `require_objets_communs`), l'accès à un ticket ou à une pièce dans le périmètre du
+compte (`load_ticket`, `verrouiller_ticket`, `load_attachment`) et l'inscription d'une action au registre du ticket
+et au journal d'audit (`event`).
+
+Chaque module de routes expose `register(app, ctx)` et reçoit ces dépendances par le contexte `ctx` : aucun
+n'importe `keryx.api`, il n'y a donc pas d'import circulaire. Les modules sont inscrits dans l'ordre du tableau, qui
+est l'ordre de résolution des routes : un chemin fixe (`/api/v1/tickets/counts`) est déclaré avant le chemin à
+paramètre qui le recouvre (`/api/v1/tickets/{ref}`), et la route de l'interface, qui attrape tout chemin restant,
+vient en dernier.
+
+| Ordre | Module | Routes |
+|---|---|---|
+| 1 | `keryx/api.py` | `/healthz` |
+| 2 | `keryx/routes_auth.py` | Connexion par mot de passe, enrôlement, code TOTP, déconnexion, profil de la session (`/api/v1/auth/*`, `/api/v1/me`) |
+| 3 | `keryx/routes_ingestion.py` | Ingestion des alertes Wazuh (`/api/v1/ingest/wazuh`) |
+| 4 | `keryx/routes_tickets.py` | File, compteurs et fiche des tickets, commentaires et historique plus anciens (lecture) |
+| 5 | `keryx/routes_traitement.py` | Qualification, statut, affectation, commentaires, description, synthèse, techniques MITRE, export IODEF |
+| 6 | `keryx/routes_pieces.py` | Pièces jointes et preuves : dépôt, preuve externe, téléchargement, chaîne de possession, cycle de vie |
+| 7 | `keryx/routes_admin.py` | Vérification de la chaîne d'audit, revue des comptes, comptes, clients, clés d'API, table MITRE, profil, état du système |
+| 8 | `keryx/routes_work.py` | Liens entre tickets, fusion, modèles de réponse, notifications, filtres, affectation en masse |
+| 9 | `keryx/routes_reports.py` | Tableau de bord, registre chronologique, rapport périodique |
+| 10 | `keryx/routes_ops.py` | Mode crise, visionneuse du journal d'audit, référentiel MITRE (STIX), rétention |
+| 11 | `keryx/routes_webauthn.py` | Clés de sécurité WebAuthn |
+| 12 | `keryx/routes_oidc.py` | Authentification unique OIDC |
+| 13 | `keryx/routes_timestamp.py` | Horodatage RFC 3161 des pièces et des points de contrôle |
+| 14 | `keryx/routes_isi.py` | Classification ETSI ISI et export IODEF recommandé par l'ETSI |
+| 15 | `keryx/routes_wazuh.py` | Contexte Wazuh d'un ticket |
+| 16 | `keryx/routes_parc.py` | Parc d'agents Wazuh |
+| 17 | `keryx/routes_virustotal.py` | Recherche d'empreinte sur VirusTotal |
+| 18 | `keryx/routes_llm.py` | Analyse assistée par le modèle local |
+| 19 | `keryx/routes_politique.py` | Politique du client (TLP plancher, criticité par règle, astreinte) |
+| 20 | `keryx/routes_regles.py` | Règles de détection Wazuh et leurs réglages |
+| 21 | `keryx/routes_astreinte.py` | Canaux d'astreinte |
+| 22 | `keryx/routes_suivi_client.py` | Suivi d'un ticket par le client |
+| 23 | `keryx/pris.py` | Réponse aux incidents (PRIS) |
+| 24 | `keryx/routes_pdf.py` | Rapports en PDF, après les routes JSON dont il reprend les réponses |
+| 25 | `keryx/routes_portails.py` | Portails des clients vus de la console |
+| 26 | `keryx/routes_interface.py` | Fichiers de l'interface web, icône, page d'accueil pour tout chemin restant |
+
+La limitation de débit (fenêtre glissante en mémoire ou en base) est dans `keryx/debit.py`.
+
+Ce que l'API expose est figé par `tests/data/openapi-reference.json` : description OpenAPI complète, liste ordonnée
+des routes, dépendances de chaque route, intergiciels, gestionnaires d'exceptions et cycle de vie, dans les trois
+modes de déploiement. `tests/test_openapi_reference.py` compare l'application à ce fichier, à l'octet près. Une
+route ajoutée ou modifiée demande donc deux gestes volontaires : régénérer la référence
+(`python scripts/reference_openapi.py --ecrire`, puis relire `git diff`) et déclarer la route dans
+`tests/cloisonnement_declarations.py`.
+
 ## Acteurs et actions
 
-Les droits sont vérifiés par le serveur, route par route (`require_role` dans `keryx/api.py` et `keryx/routes_*.py`),
+Les droits sont vérifiés par le serveur, route par route (`require_role`, défini dans `keryx/api.py` et appelé par chaque route de `keryx/routes_*.py`),
 et le cloisonnement par client deux fois : dans la route, par ses fonctions d'accès, puis sous elle par le filtre de
 l'ORM, qui borne toute requête aux clients du compte (`keryx/portee.py`, ADR-0044). Le détail du quotidien de chaque rôle est dans
 `docs/prise-en-main/`.
