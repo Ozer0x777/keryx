@@ -25,7 +25,8 @@ Pour essayer avant de brancher Wazuh : `keryx demo` (client DEMO, dix incidents 
 
 ## Au quotidien
 
-- **État du système** : antivirus, notifications en échec, sources Wazuh muettes, stockage, espace disque.
+- **État du système** : antivirus, notifications en échec, notifications en attente d'envoi depuis plus de
+  10 minutes (zéro en marche normale), sources Wazuh muettes, stockage, espace disque.
 - **Revue des comptes** : rôle, clients, dernière connexion et état de chaque compte, exportable ; à faire à
   intervalle régulier.
 - **Table MITRE** et **Journal d'audit** (consultation ; le détail des actions sur les tickets n'y est pas lisible

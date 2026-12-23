@@ -16,7 +16,7 @@ Chaque fonction de Keryx et les exigences auxquelles elle se rattache. La matric
 | Session cookie HttpOnly/Secure/SameSite, rotation, CSRF, inactivité 30 min | RFC 6265, ASVS chap. 7 |
 | HTML assaini (nh3, liste blanche) ; CSP sans source externe | ASVS chap. 1, 3 |
 | Pièces jointes 20 Mo, images ré-encodées, registre de collecte, ClamAV + quarantaine, chaîne de possession, preuves externes | PRIS VI.5.3.c, VI.2.4 ; ISO/IEC 27037 ; RFC 3227 ; ADR-0008 |
-| Notifications SMTP (référence + lien seulement) avec registre | PDIS IV.2.3.g, h, j ; ADR-0009 |
+| Notifications SMTP (référence + lien seulement) avec registre ; boîte d'envoi : envoi hors transaction, prise atomique, reprise après un arrêt | PDIS IV.2.3.a, b, g, h, j ; ADR-0009, ADR-0041 |
 | Journal d'audit scellé HMAC, point de contrôle externe, export syslog | PDIS IV.3.9.c, ISO 27002 8.15, RFC 5424 ; ADR-0007 |
 | Revue des comptes et des droits | PDIS IV.3.4.b |
 | Export IODEF JSON (sous-ensemble) | RFC 7970, RFC 8727 |

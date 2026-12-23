@@ -34,8 +34,8 @@ Toutes les variables d'environnement lues par Keryx. Le kit Docker (`deploy/dock
 | `KERYX_LOGIN_IP_LIMIT` | Tentatives de connexion par adresse IP et par 5 minutes | 30 |
 | `KERYX_RATE_LIMIT_BACKEND` | `memory` (par processus) ou `db` (partagée entre processus) | `db` si PostgreSQL |
 | `KERYX_RETENTION_MONTHS` | Rétention des alertes brutes des tickets clos (6 minimum) | 12 |
-| `KERYX_NOTIFY_RETRY_S` | Intervalle de relance des courriels en échec (0 = désactivée) | 300 |
-| `KERYX_ASTREINTE_TICK_S` | Période de la tâche d'astreinte : escalade des tickets non pris en charge, relance des envois en échec (0 = coupée) (ADR-0032) | 60 |
+| `KERYX_NOTIFY_RETRY_S` | Intervalle de la tâche de relance des courriels : nouvel essai des envois en échec et reprise des courriels restés `en_attente` (plus de 2 minutes) ou `en_cours` (plus de 5 minutes) après un arrêt, cinq prises au plus. Tourne aussi sans relais SMTP (la ligne oubliée finit en `non_envoye_smtp_absent` et le moyen secondaire est essayé). 0 = désactivée : une notification interrompue n'est alors jamais reprise (ADR-0041) | 300 |
+| `KERYX_ASTREINTE_TICK_S` | Période de la tâche d'astreinte : escalade des tickets non pris en charge, relance des envois en échec, reprise des messages restés `en_attente` ou `en_cours` après un arrêt (0 = coupée) (ADR-0032, ADR-0041) | 60 |
 | `KERYX_REGLAGES_SEUIL_S` | Période du réexamen des seuils de faux positifs de tous les clients, qui ouvre un réglage de règle « à examiner » (0 = coupé ; la qualification d'un ticket réexamine sa règle) (ADR-0040) | 3600 |
 | `KERYX_ASTREINTE_CA_FILE` | Autorité (PEM) des webhooks d'astreinte internes, à la place du magasin du système ; le fichier doit être monté dans le conteneur | aucun |
 | `KERYX_ASTREINTE_ALLOW_LOOPBACK` | Accepte un webhook en boucle locale : essais seulement | `false` |

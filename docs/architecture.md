@@ -32,7 +32,8 @@ Vue d'ensemble. Les choix et leurs raisons sont dans les ADR (`docs/adr/`), le s
 | Preuves | Pièces jointes, empreintes SHA-256, chaîne de possession, quarantaine, horodatage | `keryx/attachments.py`, `keryx/s3store.py`, `keryx/timestamping.py` |
 | Référentiels | Cycle de vie ISO/IEC 27035, MITRE ATT&CK, ETSI ISI, IODEF | `keryx/workflow.py`, `keryx/mitre*.py`, `keryx/isi.py`, `keryx/iodef.py` |
 | Connecteurs Wazuh | Contexte d'un ticket dans l'indexeur, parc d'agents dans l'API du manager, en lecture seule | `keryx/wazuh_context.py`, `keryx/wazuh_agents.py` |
-| Tâches de fond | Deux fils dans le processus : relance des notifications, relevé du parc d'agents | `keryx/api.py` (`notify-retry`, `parc-wazuh`) |
+| Tâches de fond | Fils dans le processus : relance et reprise des notifications, astreinte et escalade, seuil des réglages, relevé du parc d'agents, analyse par le modèle local, synchronisation des portails (console) | `keryx/api.py` (`notify-retry`, `astreinte`, `seuil-reglages`, `parc-wazuh`, `analyse-llm`), `keryx/synchro.py` (`synchro-portails`) |
+| Boîte d'envoi | Notifications inscrites au registre par la transaction métier, envoyées ensuite : prise atomique, envoi hors transaction, reprise après un arrêt | `keryx/boite_envoi.py`, `keryx/notify.py`, `keryx/astreinte.py` |
 | Administration | Ligne de commande tracée au journal d'audit : comptes, clients, clés, sauvegarde | `keryx/cli.py`, `keryx/backup.py` |
 
 ## Acteurs et actions
@@ -62,6 +63,36 @@ et le cloisonnement par client dans la couche d'accès aux données. Le détail 
 4. Le client suit ses tickets sur son portail, cloisonné : il ne voit que les données de son client marquées
    visibles.
 
+## Boîte d'envoi des notifications
+
+Depuis la 0.17.0 (ADR-0041), aucune notification n'est envoyée pendant une transaction (PDIS IV.2.3.a, b, h, j ; OWASP
+ASVS 5.0.0 15.4.2, 15.4.3, 16.5.2). Courriels au client, messages d'astreinte, d'escalade, de battement de cœur et
+moyen secondaire suivent le même chemin :
+
+1. La transaction métier (ingestion d'une alerte, escalade) inscrit la notification au registre, statut
+   `en_attente`, et n'ouvre aucune connexion vers le relais de messagerie ou un webhook. Règle inchangée : le message
+   ne contient que la référence du ticket et un lien (PDIS IV.2.3.g).
+2. Après la validation, l'envoi prend chaque ligne par une mise à jour conditionnelle (`en_attente` vers
+   `en_cours`, avec la date de prise `pris_at` et le nombre de prises `attempts`). Une seule tâche obtient la
+   ligne, sous SQLite comme sous PostgreSQL ; les autres ne modifient rien et passent.
+3. L'envoi se fait sans transaction ouverte ni verrou du journal d'audit : un relais lent ou injoignable ne retient
+   plus les autres écritures.
+4. Le résultat (`envoye`, `echec`, `canal_inactif`) est inscrit dans une transaction courte, avec son entrée au
+   journal d'audit, seulement si la ligne est encore la prise de cette tâche.
+
+Reprise après un arrêt. La tâche de relance des courriels (`KERYX_NOTIFY_RETRY_S`) et la tâche d'astreinte
+(`KERYX_ASTREINTE_TICK_S`) reprennent une ligne restée `en_attente` depuis plus de 2 minutes (arrêt avant l'envoi)
+ou `en_cours` depuis plus de 5 minutes (arrêt pendant l'envoi). Chaque prise compte : à la cinquième prise sans
+résultat, la ligne passe en `echec` (erreur « interrompu » au journal d'audit) et n'est plus reprise ; pour un
+courriel au client, le moyen secondaire prend alors le relais. Sans relais SMTP réglé, un courriel resté
+`en_attente` finit en `non_envoye_smtp_absent`, comme à l'envoi immédiat. La relance des envois en échec garde son
+délai croissant (2, 4, 8, 16 minutes) et son plafond de cinq essais.
+
+Garantie : au moins une fois. Un arrêt entre l'envoi et l'inscription du résultat peut produire un second message
+identique (référence et lien), jamais une notification perdue. « État du système » compte les notifications ni
+envoyées ni reprises depuis plus de 10 minutes : un nombre non nul signale une tâche de relance ou une
+synchronisation des portails arrêtée.
+
 ## Frontières de confiance
 
 | Frontière | Ce qui la traverse | Contrôle |
@@ -81,5 +112,5 @@ Keycloak (avec sa base), Garage (stockage objet) et sauvegarde planifiée. Conte
 seule, sans root. Image publiée et signée à chaque version (`docs/publication.md`).
 
 Limite : un seul processus Keryx. Les limites de débit sont partagées en base sous PostgreSQL (en mémoire sous
-SQLite, ADR-0010), mais les deux fils de fond tournent dans chaque processus ; plusieurs instances et la haute
+SQLite, ADR-0010), mais les fils de fond tournent dans chaque processus ; plusieurs instances et la haute
 disponibilité n'ont pas été conçues ni testées.
