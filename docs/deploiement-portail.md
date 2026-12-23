@@ -14,7 +14,7 @@ filtrage, chiffrement IP entre zones, annuaires, exploitation et organisation re
  ZONE D'ANALYSE                                      ZONE D'ÉCHANGE (une machine virtuelle par client)
  ┌───────────────────────────────────┐               ┌─────────────────────────────────────────────────┐
  │ Console Keryx (KERYX_MODE=console) │  TLS mutuel   │ Portail ACME (KERYX_MODE=portail)               │
- │  équipe seulement, tous les clients├──────────────▶│  :8443 interface de synchronisation             │
+ │  équipe seulement, tous les clients├──────────────▶│  :8443 relais-synchro ─▶ keryx (synchronisation)│
  │  PostgreSQL, ClamAV, Caddy + WAF   │  port 8443    │  :443  Caddy + Coraza/OWASP CRS ◀── navigateurs │
  │                                    │  à l'initiative│        PostgreSQL, ClamAV, comptes ACME         │
  │                                    │  de la console ├─────────────────────────────────────────────────┤
@@ -94,24 +94,39 @@ docker compose exec keryx python -m keryx.cli portail cle-audit      # clé de s
   (IV.3.13.g, ADR-0035).
 - Le port 8443 (interface de synchronisation) est publié à côté de 443. Le filtrage de la zone d'échange ne doit
   l'ouvrir qu'à l'adresse de la console. `KERYX_SYNC_ADRESSE` restreint l'interface d'écoute de la machine.
-- **Sortie réseau du conteneur `keryx`.** Pour publier le port 8443, le réseau Docker `synchro-entree` ne peut pas
-  être interne : il donne au conteneur `keryx` une route vers l'extérieur, même avec `KERYX_SORTIE_FERMEE=true`. Le
-  kit ne ferme donc pas à lui seul la sortie d'un portail, qui est la machine la plus exposée du dispositif. Fermer
-  cette sortie sur l'hôte, en plus du filtrage de la zone d'échange (IV.3.10) : la règle ci-dessous refuse toute
-  connexion ouverte par un conteneur depuis ce réseau, et laisse passer les réponses aux connexions de la console.
+- **Sortie réseau du conteneur `keryx`.** Sur un portail, le conteneur `keryx` n'est que sur des réseaux Docker
+  internes : il n'a aucune route vers l'extérieur (IV.3.10), et le réseau `keryx-sortie` y est interne quelle que
+  soit la valeur de `KERYX_SORTIE_FERMEE`. Docker ne publie un port que depuis un réseau non interne : le port 8443
+  est donc publié par le service `relais-synchro`, seul conteneur du réseau `synchro-entree`. Ce relais (même
+  image, commande `python -m keryx.relais`) recopie les octets vers `keryx:8443` par le réseau interne
+  `synchro-relais`. Il ne déchiffre rien : le TLS mutuel reste établi entre la console et `keryx`, qui seul détient
+  le certificat et la clé du portail. Il n'a ni secret, ni volume, ni accès à la base ou aux pièces, et le même
+  durcissement que les autres services (lecture seule, utilisateur non root, aucune capability, limites de mémoire,
+  de processeur et de processus). Conséquence : dans les journaux de `keryx`, les connexions de la console portent
+  l'adresse du relais ; l'adresse réelle de la console se lit dans les journaux du filtrage de la zone d'échange.
+  Vérification :
+
+  ```sh
+  docker compose exec keryx python -c "import socket; socket.create_connection(('192.0.2.1', 443), 3)"
+  ```
+
+  doit échouer aussitôt par « Network is unreachable ». Essai du 23/12/2026 (Docker 29.10, kit du portail installé
+  par `install.sh` sous un projet compose à part, supprimé ensuite) : avant le relais, cette connexion aboutissait
+  depuis le conteneur `keryx` ; avec le relais, elle échoue, la résolution de noms externe aussi, et un cycle
+  complet d'une console (`keryx synchroniser --complet`) passe par le port publié. Le relais ne résout ni
+  `postgres`, ni `caddy`, ni `clamav`.
+- **Défense en profondeur, facultative.** Le relais, lui, garde la route de sortie du réseau `synchro-entree`. Il
+  ne détient rien, mais on peut la lui fermer sur l'hôte : la règle ci-dessous refuse toute connexion ouverte depuis
+  ce réseau et laisse passer les réponses aux connexions de la console.
 
   ```sh
   PONT="br-$(docker network inspect -f '{{.Id}}' "$(docker compose config --format json | python3 -c \
     'import json,sys; print(json.load(sys.stdin)["networks"]["synchro-entree"]["name"])')" | cut -c1-12)"
   iptables -I DOCKER-USER -i "$PONT" -m conntrack --ctstate NEW -j DROP
-  iptables -I INPUT -i "$PONT" -m conntrack --ctstate NEW -j DROP        # vers l'hôte lui-même
   ```
 
   Le nom du pont suit l'identifiant du réseau : il change si le réseau est recréé (`docker compose down` puis
-  `up`). Rejouer alors ces commandes, et les inscrire dans le mécanisme qui rend le pare-feu de l'hôte persistant
-  (service au démarrage, `iptables-persistent`, équivalent nftables). Vérification, la règle posée :
-  `docker compose exec keryx python -c "import socket; socket.create_connection(('192.0.2.1', 443), 3)"` doit échouer
-  par délai dépassé depuis une machine qui a une route par défaut, et la console doit toujours synchroniser le portail.
+  `up`). La règle est alors à rejouer, et à inscrire dans le mécanisme qui rend le pare-feu de l'hôte persistant.
 
 Puis, dans la console, **Administration > Portails > Déclarer un portail** (ou
 `docker compose exec keryx python -m keryx.cli declarer-portail ACME https://<adresse>:8443 https://acme.portail.exemple.fr --cle-audit <clé>`) :
@@ -177,6 +192,20 @@ portail. Une désactivation ferme aussitôt ses sessions.
 - **Mises à jour.** Console et portails se mettent à jour avec la même version de Keryx. Mettre à jour la console en
   dernier : le protocole de synchronisation est versionné (`/sync/v1`). Une console et un portail de versions
   correctives différentes d'une même version mineure se parlent, dans les deux sens, le temps de la mise à jour.
+- **Portail installé avant le relais de synchronisation (0.19.0 et antérieures).** Le port 8443 passe du conteneur
+  `keryx` au conteneur `relais-synchro`. Après la mise à jour du kit et de `KERYX_VERSION`, relancer
+  `./install.sh`, ou à la main, dans cet ordre :
+
+  ```sh
+  docker compose build
+  docker compose up -d postgres keryx caddy    # keryx est recréé : il quitte le réseau publié et libère le port 8443
+  docker compose up -d                         # démarre relais-synchro, qui publie le port 8443
+  ```
+
+  La synchronisation est coupée entre les deux commandes ; la console la reprend seule au cycle suivant. Rien ne
+  change dans la console, ni dans `.env`, ni dans le filtrage de la zone d'échange (même adresse, même port). Si
+  une règle `DOCKER-USER` avait été posée sur l'ancien pont `synchro-entree`, la vérifier : le réseau n'est pas
+  recréé par cette mise à jour, mais il le serait par un `docker compose down`.
 - **Portail installé en 0.14.0 (base SQLite).** Depuis la 0.15.0, le portail utilise PostgreSQL (ADR-0038). Après la
   mise à jour du kit et de `KERYX_VERSION`, sur le portail, recopier l'ancienne base avant de redémarrer Keryx :
 
@@ -212,8 +241,8 @@ portail. Une désactivation ferme aussitôt ses sessions.
 
 Aucun flux ne part du portail vers la zone d'analyse. Aucun flux n'entre dans la console depuis un portail. Les flux
 du kit tout-en-un (`docs/deploiement-docker.md`, matrice des flux) restent valables pour la console. Sur un portail,
-Keryx n'ouvre aucune connexion sortante (`KERYX_SORTIE_FERMEE=true`, aucune tâche de fond) ; le réseau Docker qui
-publie le port 8443 laisse toutefois une route de sortie au conteneur, à fermer sur l'hôte (section 4).
+Keryx n'ouvre aucune connexion sortante (aucune tâche de fond) et son conteneur n'a aucune route de sortie : le port
+8443 est publié par le relais `relais-synchro`, qui ne joint que `keryx:8443` (section 4).
 
 ## 7. Ce qui reste à la charge du prestataire
 
