@@ -698,6 +698,10 @@ def rapatrier_audit(SessionLocal, box, http, sni: dict, portail_id: str) -> int:
             if not isinstance(e, dict):
                 raise ValueError("journal : entrée qui n'est pas un objet JSON")
             ok = e["seq"] == seq + 1 and e["prev_hash"] == prev
+            # Date et sceaux bien formés, même sans clé de vérification : une entrée qui porterait des caractères de
+            # contrôle ou une ligne syslog entière est refusée avant d'être copiée (revue M2).
+            ok = ok and audit.date_bien_formee(e.get("ts")) and audit.sceau_bien_forme(e.get("hash")) \
+                and audit.sceau_bien_forme(e.get("prev_hash"))
             if ok and cle is not None:
                 ok = audit.verifier_sceau(cle, e)
             if not ok:
