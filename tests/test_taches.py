@@ -130,9 +130,11 @@ def test_bail_expire_repris(app, db):
     lente = Lente()
     lente.liberer.set()
     ex = _executeur(app, lente)
-    assert taches.prendre(app.state.SessionLocal, "essai", "machine-morte:1:worker", 0.3) is not None
+    # Bail de 1,5 s : assez long pour que la seconde prise tombe avant l'échéance, même sur une machine de CI lente.
+    debut = time.monotonic()
+    assert taches.prendre(app.state.SessionLocal, "essai", "machine-morte:1:worker", 1.5) is not None
     assert ex.passe(ex.taches["essai"]) == ("occupee", None) and lente.executions == 0
-    time.sleep(0.35)
+    time.sleep(max(0.0, 1.6 - (time.monotonic() - debut)))
     assert ex.passe(ex.taches["essai"])[0] == "faite" and lente.executions == 1
     ligne = _ligne(db, "essai")
     assert ligne.reprises == 1 and ligne.dernier_detenteur == ex.instance and ligne.jeton is None
