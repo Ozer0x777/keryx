@@ -37,6 +37,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
 from . import audit, modes
+from . import portee as portee_orm
 from .config import Settings
 from .db import serialize_writes
 from .ids import as_utc, rfc3339, utcnow
@@ -207,7 +208,7 @@ def passe(SessionLocal, settings: Settings, maintenant: datetime | None = None) 
     """Un passage complet, sans condition d'échéance : vérification, puis point de contrôle si la chaîne est intègre
     et que le journal a avancé, puis sorties. Renvoie l'état enregistré."""
     now = maintenant or utcnow()
-    db = SessionLocal()
+    db = portee_orm.session_systeme(SessionLocal, "contrôle automatique du journal d'audit")
     try:
         etat = _lire(db)
         socle = etat.get("socle") or {}
@@ -313,7 +314,7 @@ def tache_controle_journal(SessionLocal, settings: Settings) -> dict | None:
     intervalle = settings.audit_controle_s
     if intervalle <= 0 or settings.mode == modes.PORTAIL:
         return None
-    db = SessionLocal()
+    db = portee_orm.session_systeme(SessionLocal, "contrôle automatique du journal d'audit")
     try:
         dernier = _date(_lire(db).get("passe_at"))
     finally:
