@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session as DbSession
 
+from .alerte_wazuh import corps
 from .models import Observable
 
 KINDS = ("ip", "hote", "compte", "hash", "domaine")
@@ -31,6 +32,13 @@ CHAMPS_HOTE = {"hostname", "host", "computer", "workstationname", "dhost", "shos
 CHAMPS_DOMAINE = {"domain", "dns_query", "queryname", "query", "url", "uri", "referer", "fqdn"}
 INDICES_HASH = ("md5", "sha1", "sha256", "hash", "checksum")
 VIDES = {"", "-", "n/a", "none", "null", "unknown"}
+# Wazuh 5 (ADR-0047) : dans le Wazuh Common Schema le nom du champ ne suffit plus (« name » désigne un compte sous
+# `user`, un hôte sous `host`) ; ces champs sont reconnus à leur chemin complet dans le finding.
+CHEMINS_COMPTE = {"user.name", "user.target.name", "user.effective.name", "user.changes.name", "source.user.name",
+                  "destination.user.name"}
+CHEMINS_HOTE = {"host.name", "host.hostname", "wazuh.agent.name", "wazuh.agent.host.hostname", "observer.hostname"}
+CHEMINS_DOMAINE = {"url.domain", "url.original", "url.full", "dns.question.name", "source.domain", "destination.domain",
+                   "tls.client.server_name"}
 
 
 def normaliser(kind: str, value: str) -> str | None:
@@ -68,16 +76,16 @@ def extraire(alert: dict) -> set[tuple[str, str]]:
             if n:
                 out.add((kind, n))
 
-    def parcourir(obj, cle: str, profondeur: int) -> None:
+    def parcourir(obj, cle: str, profondeur: int, chemin: str = "") -> None:
         if profondeur > 12 or len(out) >= MAX_PAR_ALERTE:
             return
         if isinstance(obj, dict):
             for k, v in list(obj.items())[:300]:
-                parcourir(v, str(k), profondeur + 1)
+                parcourir(v, str(k), profondeur + 1, f"{chemin}.{k}" if chemin else str(k))
             return
         if isinstance(obj, list):
             for v in obj[:200]:
-                parcourir(v, cle, profondeur + 1)
+                parcourir(v, cle, profondeur + 1, chemin)
             return
         if not isinstance(obj, (str, int)) or isinstance(obj, bool):
             return
@@ -87,15 +95,16 @@ def extraire(alert: dict) -> set[tuple[str, str]]:
             ajouter("ip", m.group(0))
         if ":" in texte and "ip" in nom:
             ajouter("ip", texte)                      # IPv6 dans un champ d'adresse
-        if nom in CHAMPS_COMPTE:
+        if nom in CHAMPS_COMPTE or chemin in CHEMINS_COMPTE:
             ajouter("compte", texte)
-        if nom in CHAMPS_HOTE:
+        if nom in CHAMPS_HOTE or chemin in CHEMINS_HOTE:
             ajouter("hote", texte)
-        if nom in CHAMPS_DOMAINE:
+        if nom in CHAMPS_DOMAINE or chemin in CHEMINS_DOMAINE:
             ajouter("domaine", texte)
         if any(i in nom for i in INDICES_HASH):
             ajouter("hash", texte)
 
+    alert = corps(alert)          # un finding conservé avec son enveloppe de recherche : seul le document est lu
     parcourir(alert, "", 0)
     agent = alert.get("agent") if isinstance(alert, dict) else None
     if isinstance(agent, dict) and agent.get("name"):

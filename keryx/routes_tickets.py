@@ -305,7 +305,9 @@ def register(app, ctx) -> None:
         out.update({
             "body_html": t.body_html, "verdict": t.verdict, "dommages": t.dommages, "importance": t.importance,
             "impact": t.impact, "risque": t.risque, "rex_required": t.rex_required,
-            "rule": {"id": t.rule_id, "level": t.rule_level, "description": t.rule_description, "groups": t.rule_groups,
+            # niveau : celui de l'alerte tel que Wazuh l'a donné (nombre en 4.x, mot en 5 ; ADR-0047).
+            "rule": {"id": t.rule_id, "level": t.rule_level, "niveau": t.rule_niveau or (str(t.rule_level) if t.rule_level is not None else None),
+                     "format": t.format_alerte or "4", "description": t.rule_description, "groups": t.rule_groups,
                      "version": t.rule_version},
             "niveau_classification": t.niveau_classification, "collecteur": collecteur(db, t),
             **routes_suivi_client.vue_suivi(db, t),

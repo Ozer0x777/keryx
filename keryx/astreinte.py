@@ -302,7 +302,7 @@ def essayer(session_factory, settings: Settings, box: SecretBox, canal_id: str, 
         return {"statut": "echec", "code": exc.http_status, "erreur": exc.reason}
 
 
-def est_battement(rule: dict) -> bool:
+def est_battement(rule: dict) -> bool:   # gardé pour les appelants externes ; l'ingestion lit keryx/alerte_wazuh.py
     """Alerte de la règle Wazuh fournie (integrations/wazuh/keryx-battement.xml), reconnue à son groupe."""
     groups = rule.get("groups")
     return isinstance(groups, list) and GROUPE_BATTEMENT in groups
@@ -337,12 +337,11 @@ def _queue_client(db: DbSession, tenant: Tenant, msg: dict) -> Notification | No
     return n
 
 
-def receive_heartbeat(db: DbSession, settings: Settings, tenant: Tenant, alert: dict) -> list[Notification]:
-    """Battement reçu : aucune création de ticket ; heure et source notées ; fin d'une absence signalée."""
+def receive_heartbeat(db: DbSession, settings: Settings, tenant: Tenant, source: str | None) -> list[Notification]:
+    """Battement reçu : aucune création de ticket ; heure et source notées ; fin d'une absence signalée. `source` :
+    le manager ou l'agent qui a émis l'alerte de battement (Wazuh 4.x), ou l'indexeur lu par Keryx (Wazuh 5, ADR-0047)."""
     now = utcnow()
-    manager = alert.get("manager") if isinstance(alert.get("manager"), dict) else {}
-    agent = alert.get("agent") if isinstance(alert.get("agent"), dict) else {}
-    source = str(manager.get("name") or agent.get("name") or "")[:200] or None
+    source = (source or "")[:200] or None
     precedent = tenant.battement_at or tenant.battement_depuis
     tenant.battement_at, tenant.battement_source = now, source
     out = []

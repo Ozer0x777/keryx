@@ -37,7 +37,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, portee, projection, sortie_http
+from . import alerte_wazuh, audit, portee, projection, sortie_http
 from .config import Settings
 from .db import serialize_writes, verrouiller_ligne
 from .ids import as_utc, utcnow
@@ -544,6 +544,9 @@ def _alerte_compacte(payload: str) -> str:
         a = json.loads(payload)
     except ValueError:
         return payload
+    if isinstance(a, dict) and alerte_wazuh.format_de(a) == alerte_wazuh.FORMAT_5:
+        # Finding Wazuh 5 (ADR-0047) : le document sans son enveloppe, sans les listes de conformité.
+        return json.dumps(alerte_wazuh.compacte_5(a), ensure_ascii=False)
     if not isinstance(a, dict) or "rule" not in a:
         return payload
     garde = {k: a.get(k) for k in ("timestamp", "rule", "agent", "data", "location", "full_log", "decoder") if k in a}
@@ -705,7 +708,7 @@ def construire_messages(db: DbSession, settings: Settings, t: Ticket, a: Analyse
 
     meta = [f"Ticket : {t.ref} (client {tenant.key})", f"Titre : {t.title}", f"Statut : {t.status}",
             f"Criticité initiale : {t.criticite_initiale}", f"Occurrences : {t.occurrences}",
-            f"Règle Wazuh : {t.rule_id} (niveau {t.rule_level}) {t.rule_description or ''}",
+            f"Règle Wazuh : {t.rule_id} (niveau {t.rule_niveau or t.rule_level}) {t.rule_description or ''}",
             f"Groupes de la règle : {', '.join(t.rule_groups or [])}",
             f"Agent : {t.agent_name or '?'} (id {t.agent_id or '?'}, ip {t.agent_ip or '?'})",
             f"Détecté : {t.detected_at.isoformat() if t.detected_at else '?'}"]
@@ -1412,7 +1415,7 @@ def contexte_ticket(db: DbSession, t: Ticket) -> list[str]:
     """Contexte établi par Keryx lui-même, sans le modèle : occurrences, règle, machine, alertes conservées."""
     alertes, total = _alertes_retenues(db, t)
     lignes = [f"{t.ref} : {t.title}",
-              f"{t.occurrences} occurrence(s) de l'alerte, règle {t.rule_id} (niveau {t.rule_level}), machine "
+              f"{t.occurrences} occurrence(s) de l'alerte, règle {t.rule_id} (niveau {t.rule_niveau or t.rule_level}), machine "
               f"{t.agent_name or '?'}."]
     if t.rule_description:
         lignes.append(f"Règle : {t.rule_description}" + (f" (groupes : {', '.join(t.rule_groups)})" if t.rule_groups else ""))
