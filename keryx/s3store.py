@@ -14,12 +14,15 @@ import hmac
 import os
 from urllib.parse import quote, urlparse
 
-import httpx
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-HTTP_TIMEOUT = 30.0
+from . import sortie_http
+
+HTTP_TIMEOUT = 30.0                    # connexion (TCP puis TLS)
+DELAI_TOTAL_S = 300.0                  # échange entier, envoi ou lecture d'une pièce compris
+REPONSE_MAX_OCTETS = 64 * 1024 * 1024  # un objet lu : au-delà de toute pièce admise (20 Mo), chiffrement compris
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 
 
@@ -55,13 +58,15 @@ def sign_v4(method: str, url: str, headers: dict, payload_hash: str, access_key:
 
 class S3Store:
     def __init__(self, endpoint: str, bucket: str, access_key: str, secret_key: str, region: str, master_key_b64: str,
-                 prefix: str = "", allow_http: bool = False, http: httpx.Client | None = None):
+                 prefix: str = "", allow_http: bool = False, http: sortie_http.ClientSortie | None = None):
         u = urlparse(endpoint)
         if u.scheme != "https" and not (allow_http and u.scheme == "http"):
             raise StorageError("L'adresse du stockage objet doit être en HTTPS.")
         self.endpoint, self.bucket, self.region = endpoint.rstrip("/"), bucket, region
         self.access_key, self.secret_key, self.prefix = access_key, secret_key, prefix.strip("/")
-        self.http = http or httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=False)
+        # Sortie commune (ADR-0042) : ni mandataire d'environnement, ni redirection, échange et réponse bornés.
+        self.http = http or sortie_http.ClientSortie(delai_s=DELAI_TOTAL_S, delai_connexion_s=HTTP_TIMEOUT,
+                                                     max_octets=REPONSE_MAX_OCTETS)
         self._aes = AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"keryx-object-store-v1")
                            .derive(base64.b64decode(master_key_b64)))
 
@@ -71,49 +76,51 @@ class S3Store:
     def _url(self, key: str = "") -> str:
         return f"{self.endpoint}/{quote(self.bucket)}" + (f"/{quote(key, safe='/-_.~')}" if key else "")
 
-    def _request(self, method: str, key: str, body: bytes = b"") -> httpx.Response:
+    def _request(self, method: str, key: str, body: bytes = b"") -> sortie_http.Reponse:
         url = self._url(key)
         headers = sign_v4(method, url, {}, hashlib.sha256(body).hexdigest() if body else EMPTY_SHA256,
                           self.access_key, self.secret_key, self.region)
         try:
-            return self.http.request(method, url, content=body or None, headers=headers)
-        except httpx.HTTPError as exc:
+            return self.http.requete(method, url, corps=body or None, en_tetes=headers)
+        except sortie_http.RedirectionRefusee as exc:     # jamais suivie : la signature ne vaut que pour l'adresse réglée
+            return sortie_http.Reponse(exc.statut, {}, b"")
+        except sortie_http.ErreurSortie as exc:
             raise StorageError("Stockage objet injoignable.") from exc
 
     def put(self, key: str, content: bytes) -> None:
         nonce = os.urandom(12)
         blob = nonce + self._aes.encrypt(nonce, content, key.encode())
         r = self._request("PUT", key, blob)
-        if r.status_code not in (200, 201):
-            raise StorageError(f"Écriture refusée par le stockage objet ({r.status_code}).")
+        if r.statut not in (200, 201):
+            raise StorageError(f"Écriture refusée par le stockage objet ({r.statut}).")
 
     def get(self, key: str) -> bytes:
         r = self._request("GET", key)
-        if r.status_code == 404:
+        if r.statut == 404:
             raise FileNotFoundError(key)
-        if r.status_code != 200:
-            raise StorageError(f"Lecture refusée par le stockage objet ({r.status_code}).")
+        if r.statut != 200:
+            raise StorageError(f"Lecture refusée par le stockage objet ({r.statut}).")
         try:
-            return self._aes.decrypt(r.content[:12], r.content[12:], key.encode())
+            return self._aes.decrypt(r.corps[:12], r.corps[12:], key.encode())
         except Exception as exc:  # InvalidTag : objet altéré ou déplacé
             raise StorageError("Objet corrompu ou déplacé : déchiffrement impossible.") from exc
 
     def exists(self, key: str) -> bool:
         """Présence de l'objet (HEAD), sans le lire ni le déchiffrer."""
         r = self._request("HEAD", key)
-        if r.status_code == 404:
+        if r.statut == 404:
             return False
-        if r.status_code != 200:
-            raise StorageError(f"Consultation refusée par le stockage objet ({r.status_code}).")
+        if r.statut != 200:
+            raise StorageError(f"Consultation refusée par le stockage objet ({r.statut}).")
         return True
 
     def delete(self, key: str) -> None:
         r = self._request("DELETE", key)
-        if r.status_code not in (200, 204, 404):
-            raise StorageError(f"Suppression refusée par le stockage objet ({r.status_code}).")
+        if r.statut not in (200, 204, 404):
+            raise StorageError(f"Suppression refusée par le stockage objet ({r.statut}).")
 
     def ping(self) -> bool:
         try:
-            return self._request("HEAD", "").status_code == 200
+            return self._request("HEAD", "").statut == 200
         except StorageError:
             return False

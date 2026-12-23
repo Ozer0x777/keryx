@@ -4,6 +4,7 @@ de KERYX_LLM_URL au démarrage et à chaque appel. Contre un faux serveur de mod
 import dataclasses
 import logging
 import time
+import urllib.error
 
 import pytest
 from sqlalchemy import select
@@ -81,7 +82,7 @@ def test_ouvreur_sans_gestionnaire_par_defaut():
     noms = {type(g).__name__ for g in analyse_llm._ouvreur([]).handlers}
     assert noms == {"_GestionnaireHttp", "_GestionnaireHttps", "HTTPDefaultErrorHandler", "HTTPErrorProcessor", "UnknownHandler"}
     for adresse in ("ftp://127.0.0.1:1/x", "file:///etc/hostname", "data:text/plain,x"):
-        with pytest.raises(analyse_llm.urllib.error.URLError):
+        with pytest.raises(urllib.error.URLError):
             analyse_llm._ouvreur([]).open(adresse, timeout=2)
 
 

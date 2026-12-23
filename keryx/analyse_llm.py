@@ -18,17 +18,12 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import html
-import http.client
 import ipaddress
 import json
 import logging
 import re
 import socket
-import ssl
-import threading
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime, timedelta
 from typing import Callable
 from urllib.parse import urlsplit
@@ -36,7 +31,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, projection
+from . import audit, projection, sortie_http
 from .config import Settings
 from .db import serialize_writes, verrouiller_ligne
 from .ids import as_utc, utcnow
@@ -605,7 +600,7 @@ def construire_messages(db: DbSession, settings: Settings, t: Ticket, a: Analyse
 # Règle de sortie du modèle (ADR-0039, complément du 22/12/2026 ; dérogation : ADR-0041). L'adresse est un réglage de
 # l'exploitant, contrôlé au démarrage et à chaque appel. [OWASP ASVS 5.0.0, 1.3.6 et 12.3.1, lus par extraits : à relire
 # avant inscription dans la matrice ; PDIS IV.3.8.e d'après docs/deploiement-docker.md]
-DELAI_CONNEXION_S = 5              # la connexion est courte ; KERYX_LLM_DELAI_S borne ensuite l'appel entier
+DELAI_CONNEXION_S = sortie_http.DELAI_CONNEXION_S   # la connexion est courte ; KERYX_LLM_DELAI_S borne ensuite l'appel entier
 REPONSE_MAX_OCTETS = 4_000_000
 PORTEES = ("locale", "privée", "publique")   # de la plus proche à la plus exposée
 REDIRECTION = "Le serveur du modèle a répondu par une redirection : Keryx ne la suit pas (vérifier KERYX_LLM_URL)."
@@ -721,75 +716,15 @@ def etat_reglage(settings: Settings) -> str:
 
 
 # ---------------------------------------------------------------------------------------------- appel du modèle
-class _ConnexionBornee:
-    """Connexion (TCP, puis TLS) bornée à DELAI_CONNEXION_S ; ensuite, délai par lecture égal au délai de l'analyse.
-    L'échéance totale est tenue par appeler_modele, qui reçoit la connexion ouverte dans « sockets »."""
-    sockets: list
-
-    def connect(self):
-        total = self.timeout
-        self.timeout = min(DELAI_CONNEXION_S, total)
-        try:
-            super().connect()
-        finally:
-            self.timeout = total
-        self.sock.settimeout(total)
-        self.sockets.append(self.sock)
-
-
-class _ConnexionHttp(_ConnexionBornee, http.client.HTTPConnection):
-    pass
-
-
-class _ConnexionHttps(_ConnexionBornee, http.client.HTTPSConnection):
-    pass
-
-
-class _GestionnaireHttp(urllib.request.HTTPHandler):
-    def __init__(self, sockets: list):
-        super().__init__()
-        self._sockets = sockets
-
-    def _connexion(self, hote, **kw):
-        c = _ConnexionHttp(hote, **kw)
-        c.sockets = self._sockets
-        return c
-
-    def http_open(self, req):
-        return self.do_open(self._connexion, req)
-
-
-class _GestionnaireHttps(urllib.request.HTTPSHandler):
-    def __init__(self, sockets: list, contexte: ssl.SSLContext):
-        super().__init__(context=contexte)
-        self._sockets, self._tls = sockets, contexte
-
-    def _connexion(self, hote, **kw):
-        c = _ConnexionHttps(hote, **kw)
-        c.sockets = self._sockets
-        return c
-
-    def https_open(self, req):
-        return self.do_open(self._connexion, req, context=self._tls)
-
-
-def _ouvreur(sockets: list) -> urllib.request.OpenerDirector:
-    """Ouvreur construit à la main, sans aucun gestionnaire par défaut : http et https seulement. Ni redirection (un
-    statut 3xx devient une erreur HTTP), ni mandataire (HTTP(S)_PROXY jamais lues), ni ftp, ni file. Sans
-    UnknownHandler, un schéma inconnu renverrait None sans erreur. [RFC 9110, section 15.4 : une redirection suivie ne
-    doit pas emporter Authorization ; Keryx n'en suit aucune]"""
-    contexte = ssl.create_default_context()        # autorités du système (ou SSL_CERT_FILE), nom d'hôte vérifié
-    contexte.minimum_version = ssl.TLSVersion.TLSv1_2
-    ouvreur = urllib.request.OpenerDirector()
-    for g in (_GestionnaireHttp(sockets), _GestionnaireHttps(sockets, contexte), urllib.request.HTTPDefaultErrorHandler(),
-              urllib.request.HTTPErrorProcessor(), urllib.request.UnknownHandler()):
-        ouvreur.add_handler(g)
-    return ouvreur
+# L'appel passe par la sortie HTTP commune (keryx/sortie_http.py, ADR-0042) : http et https seulement, aucune redirection
+# suivie, aucun mandataire, connexion coupée à l'échéance, réponse bornée.
+_ouvreur = sortie_http.ouvreur
 
 
 def appeler_modele(settings: Settings, messages: list[dict]) -> dict:
     """Appelle le serveur du modèle (API compatible OpenAI). Renvoie la réponse JSON du serveur. L'adresse est
-    recontrôlée à chaque appel ; KERYX_LLM_DELAI_S borne la durée complète de l'appel, pas chaque lecture."""
+    recontrôlée à chaque appel ; KERYX_LLM_DELAI_S borne la durée complète de l'appel, pas chaque lecture. Aucun outil
+    n'est déclaré au serveur : il ne peut rendre que du texte."""
     try:
         destination = controler_url(settings.llm_url, settings.llm_autoriser_public)
     except AdresseModeleRefusee as exc:
@@ -799,61 +734,36 @@ def appeler_modele(settings: Settings, messages: list[dict]) -> dict:
     corps = {"model": settings.llm_modele, "messages": messages, "temperature": settings.llm_temperature,
              "max_tokens": settings.llm_sortie_max, "stream": False,
              "response_format": {"type": "json_schema", "json_schema": {"name": "analyse", "schema": SCHEMA_REPONSE}}}
-    req = urllib.request.Request(destination.base + "/v1/chat/completions", data=json.dumps(corps).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"}, method="POST")
-    if settings.llm_cle_api:   # facultative : serveur protégé par une clé d'API ; jamais reprise hors de cette requête
-        req.add_unredirected_header("Authorization", "Bearer " + settings.llm_cle_api)
-    delai = max(1, settings.llm_delai_s)
-    echeance = time.monotonic() + delai
-    sockets: list = []
-    echu = threading.Event()
-
-    def couper() -> None:
-        """À l'échéance, la connexion est coupée : une lecture en attente rend la main, même au goutte à goutte."""
-        echu.set()
-        for s in list(sockets):
-            try:
-                s.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-
-    garde = threading.Timer(delai, couper)
-    garde.daemon = True
-    garde.start()
+    en_tetes = {"Content-Type": "application/json"}
+    if settings.llm_cle_api:   # facultative : serveur protégé par une clé d'API ; ne part que vers l'adresse réglée
+        en_tetes["Authorization"] = "Bearer " + settings.llm_cle_api
     trop_lent = RuntimeError("Délai dépassé : le modèle n'a pas répondu à temps (KERYX_LLM_DELAI_S).")
     try:
-        brut = bytearray()
-        with _ouvreur(sockets).open(req, timeout=delai) as r:
-            while len(brut) <= REPONSE_MAX_OCTETS:
-                if echu.is_set() or time.monotonic() >= echeance:
-                    raise TimeoutError
-                morceau = r.read1(min(65536, REPONSE_MAX_OCTETS + 1 - len(brut)))
-                if not morceau:
-                    break
-                brut += morceau
-        if echu.is_set():
-            raise TimeoutError
-        if len(brut) > REPONSE_MAX_OCTETS:
-            raise RuntimeError("Réponse du serveur du modèle trop volumineuse.")
-        return json.loads(brut.decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        exc.close()
-        if 300 <= exc.code < 400:   # jamais suivie : la clé et le texte du ticket ne vont qu'à l'adresse réglée
-            raise RuntimeError(REDIRECTION) from None
-        if exc.code in (408, 429, 502, 503, 504):   # serveur occupé ou en cours de chargement : on réessaiera
-            raise ModeleInjoignable(f"Serveur du modèle indisponible ({exc.code}).") from None
-        raise RuntimeError(f"Le serveur du modèle a répondu {exc.code}.") from None
+        rep = sortie_http.requete("POST", destination.base + "/v1/chat/completions", en_tetes=en_tetes,
+                                  corps=json.dumps(corps).encode("utf-8"), delai_s=max(1, settings.llm_delai_s),
+                                  delai_connexion_s=DELAI_CONNEXION_S, max_octets=REPONSE_MAX_OCTETS,
+                                  fabrique_ouvreur=lambda sockets: _ouvreur(sockets))
+    except sortie_http.RedirectionRefusee:   # jamais suivie : la clé et le texte du ticket ne vont qu'à l'adresse réglée
+        raise RuntimeError(REDIRECTION) from None
+    except sortie_http.DelaiDepasse:         # trop lent : pas une panne, inutile de rejouer sans fin
+        raise trop_lent from None
+    except sortie_http.ReponseTropGrande:
+        raise RuntimeError("Réponse du serveur du modèle trop volumineuse.") from None
+    except sortie_http.Injoignable as exc:
+        raise ModeleInjoignable(f"Serveur du modèle injoignable ({exc.cause}).") from None
+    except sortie_http.ErreurSortie as exc:
+        raise RuntimeError(f"Appel du serveur du modèle impossible ({exc}).") from None
+    if rep.statut in (408, 429, 502, 503, 504):   # serveur occupé ou en cours de chargement : on réessaiera
+        raise ModeleInjoignable(f"Serveur du modèle indisponible ({rep.statut}).")
+    if rep.statut >= 400:
+        raise RuntimeError(f"Le serveur du modèle a répondu {rep.statut}.")
+    try:
+        d = rep.json()
     except ValueError:
-        if echu.is_set():
-            raise trop_lent from None
         raise RuntimeError("Réponse du serveur du modèle illisible.") from None
-    except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
-        # trop lent : pas une panne, inutile de rejouer sans fin
-        if echu.is_set() or isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError):
-            raise trop_lent from None
-        raise ModeleInjoignable(f"Serveur du modèle injoignable ({type(exc).__name__}).") from None
-    finally:
-        garde.cancel()
+    if not isinstance(d, dict):
+        raise RuntimeError("Réponse du serveur du modèle illisible.")
+    return d
 
 
 def _entier(v, bas: int, haut: int, defaut: int) -> int:

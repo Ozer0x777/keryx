@@ -25,6 +25,7 @@ from urllib.parse import quote, urlencode
 from sqlalchemy import and_, delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
+from . import sortie_http
 from . import wazuh_context as wz
 from .ids import as_utc, utcnow
 from .models import Tenant, WazuhAgent, WazuhAgentEvent
@@ -88,25 +89,15 @@ def _api_message(exc: wz.IndexerError) -> ApiError:
 def _exchange(sock: ssl.SSLSocket, endpoint: wz.Endpoint, method: str, path: str, headers: dict, payload: bytes | None,
               deadline: float) -> tuple[int, bytes, bool]:
     """Une requête HTTP/1.1 écrite à la main sur la connexion contrôlée (aucune redirection, aucun mandataire)."""
-    host = f"[{endpoint.host}]" if ":" in endpoint.host else endpoint.host
-    if endpoint.port != 443:
-        host += f":{endpoint.port}"
-    body = payload or b""
-    lines = [f"{method} {endpoint.base_path}{path} HTTP/1.1", f"Host: {host}", "Accept: application/json",
-             "Accept-Encoding: identity", "User-Agent: keryx", f"Content-Length: {len(body)}"]
-    lines += [f"{k}: {v}" for k, v in headers.items()]
-    sock.settimeout(max(0.1, deadline - time.monotonic()))
-    sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii") + body)
-    resp = http.client.HTTPResponse(sock, method=method)
     try:
-        resp.begin()
-        if 300 <= resp.status < 400:
-            raise ApiError("L'API du manager Wazuh a répondu par une redirection : Keryx ne la suit pas "
-                           "(vérifier l'adresse configurée).", "redirection")
-        data = wz._read_bounded(sock, resp, deadline)
-        return resp.status, data, not resp.will_close
-    finally:
-        resp.close()
+        return sortie_http.echanger(sock, method, f"{endpoint.base_path}{path}", endpoint.host, endpoint.port,
+                                    {"Accept": "application/json", "User-Agent": "keryx", **headers}, payload, deadline,
+                                    wz.MAX_RESPONSE_BYTES)
+    except sortie_http.RedirectionRefusee:
+        raise ApiError("L'API du manager Wazuh a répondu par une redirection : Keryx ne la suit pas "
+                       "(vérifier l'adresse configurée).", "redirection") from None
+    except sortie_http.ReponseTropGrande:
+        raise wz._trop_grande() from None
 
 
 def _json(data: bytes, what: str) -> dict:

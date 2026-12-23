@@ -37,6 +37,7 @@ from cryptography.hazmat.primitives.serialization import Encoding
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
+from . import sortie_http
 from .ids import as_utc, parse_timestamp_strict, rfc3339
 from .models import RawAlert, Tenant, Ticket
 
@@ -471,50 +472,33 @@ def resolve(endpoint: Endpoint, allow_loopback: bool) -> list[str]:
 
 
 def _connect(cfg: IndexerConfig, deadline: float) -> ssl.SSLSocket:
-    """Ouvre la connexion TLS vers une adresse contrôlée. Le connecteur reste entre les mains de Keryx : aucune
-    bibliothèque HTTP ne résout de nom, ne se reconnecte ni ne suit de redirection à sa place."""
+    """Ouvre la connexion TLS vers une adresse contrôlée, par la sortie commune (sortie_http.connecter). Le connecteur
+    reste entre les mains de Keryx : aucune bibliothèque HTTP ne résout de nom, ne se reconnecte ni ne suit de
+    redirection à sa place."""
     ctx = _tls_context(cfg)
-    last: Exception | None = None
-    for address in resolve(cfg.endpoint, cfg.allow_loopback):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            break
-        sock = None
-        try:
-            sock = socket.create_connection((address.split("%", 1)[0], cfg.endpoint.port), timeout=min(CONNECT_TIMEOUT_S, remaining))
-            return ctx.wrap_socket(sock, server_hostname=cfg.endpoint.host)
-        except ssl.SSLCertVerificationError as exc:
-            sock.close()
-            raise IndexerError(502, "Le certificat TLS de l'indexeur Wazuh n'est pas valide pour Keryx "
-                                    "(autorité inconnue, nom différent ou certificat expiré).", "certificat_refuse") from exc
-        except ssl.SSLError as exc:
-            sock.close()
-            raise IndexerError(502, "La négociation TLS avec l'indexeur Wazuh a échoué.", "tls") from exc
-        except OSError as exc:      # refus de connexion, délai dépassé, réseau injoignable : adresse suivante
-            if sock is not None:
-                sock.close()
-            last = exc
-    if isinstance(last, TimeoutError):
-        raise IndexerError(503, "L'indexeur Wazuh n'a pas répondu dans le délai imparti.", "delai") from last
-    raise IndexerError(503, "L'indexeur Wazuh est injoignable.", "injoignable") from last
+    adresses = resolve(cfg.endpoint, cfg.allow_loopback)
+    try:
+        return sortie_http.connecter(cfg.endpoint.host, cfg.endpoint.port, adresses, deadline, ctx, CONNECT_TIMEOUT_S)
+    except ssl.SSLCertVerificationError as exc:
+        raise IndexerError(502, "Le certificat TLS de l'indexeur Wazuh n'est pas valide pour Keryx "
+                                "(autorité inconnue, nom différent ou certificat expiré).", "certificat_refuse") from exc
+    except ssl.SSLError as exc:
+        raise IndexerError(502, "La négociation TLS avec l'indexeur Wazuh a échoué.", "tls") from exc
+    except TimeoutError as exc:
+        raise IndexerError(503, "L'indexeur Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
+    except OSError as exc:
+        raise IndexerError(503, "L'indexeur Wazuh est injoignable.", "injoignable") from exc
+
+
+def _trop_grande() -> IndexerError:
+    return IndexerError(502, "La réponse de l'indexeur Wazuh dépasse la taille admise.", "reponse_trop_grande")
 
 
 def _read_bounded(sock: socket.socket, resp: http.client.HTTPResponse, deadline: float) -> bytes:
-    declared = resp.getheader("Content-Length")
-    if declared and declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
-        raise IndexerError(502, "La réponse de l'indexeur Wazuh dépasse la taille admise.", "reponse_trop_grande")
-    buf = bytearray()
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError
-        sock.settimeout(remaining)
-        chunk = resp.read1(65536)
-        if not chunk:
-            return bytes(buf)
-        buf += chunk
-        if len(buf) > MAX_RESPONSE_BYTES:
-            raise IndexerError(502, "La réponse de l'indexeur Wazuh dépasse la taille admise.", "reponse_trop_grande")
+    try:
+        return sortie_http.lire_borne(sock, resp, deadline, MAX_RESPONSE_BYTES)
+    except sortie_http.ReponseTropGrande:
+        raise _trop_grande() from None
 
 
 def search_body(cfg: IndexerConfig, agent_id: str, pivot: str, direction: str, size: int) -> dict:
@@ -538,31 +522,23 @@ def _search(sock: ssl.SSLSocket, cfg: IndexerConfig, body: dict, deadline: float
     """Une recherche `_search` sur la connexion ouverte. Renvoie (résultats, connexion réutilisable)."""
     path = (f"{cfg.endpoint.base_path}/{quote(cfg.index_pattern, safe='*._-')}/_search"
             "?ignore_unavailable=true&allow_no_indices=true")
-    host = f"[{cfg.endpoint.host}]" if ":" in cfg.endpoint.host else cfg.endpoint.host
-    if cfg.endpoint.port != 443:
-        host += f":{cfg.endpoint.port}"
     credentials = base64.b64encode(f"{cfg.username}:{cfg.password}".encode("utf-8")).decode("ascii")
     payload = json.dumps(body).encode("utf-8")
-    # Requête écrite ici (chaque valeur est validée ou encodée) et réponse lue par l'analyseur de http.client, sans son
-    # connecteur : pas de reconnexion automatique, pas de redirection, pas de mandataire d'environnement.
-    head = (f"POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Basic {credentials}\r\n"
-            "Content-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\n"
-            f"User-Agent: keryx\r\nContent-Length: {len(payload)}\r\n\r\n").encode("ascii")
-    sock.settimeout(max(0.1, deadline - time.monotonic()))
-    sock.sendall(head + payload)
-    resp = http.client.HTTPResponse(sock, method="POST")
+    # Requête écrite par la sortie commune (chaque valeur est validée ou encodée) et réponse lue par l'analyseur de
+    # http.client, sans son connecteur : pas de reconnexion automatique, pas de redirection, pas de mandataire.
     try:
-        resp.begin()
-        if 300 <= resp.status < 400:
-            raise IndexerError(502, "L'indexeur Wazuh a répondu par une redirection : Keryx ne la suit pas "
-                                    "(vérifier l'adresse configurée).", "redirection")
-        if resp.status in (401, 403):
-            raise IndexerError(502, "L'indexeur Wazuh refuse le compte de lecture configuré (identifiants ou droits).",
-                               "authentification")
-        data = _read_bounded(sock, resp, deadline)
-        status, reusable = resp.status, not resp.will_close
-    finally:
-        resp.close()
+        status, data, reusable = sortie_http.echanger(
+            sock, "POST", path, cfg.endpoint.host, cfg.endpoint.port,
+            {"Authorization": f"Basic {credentials}", "Content-Type": "application/json", "Accept": "application/json",
+             "User-Agent": "keryx"}, payload, deadline, MAX_RESPONSE_BYTES, statuts_sans_lecture=(401, 403))
+    except sortie_http.RedirectionRefusee:
+        raise IndexerError(502, "L'indexeur Wazuh a répondu par une redirection : Keryx ne la suit pas "
+                                "(vérifier l'adresse configurée).", "redirection") from None
+    except sortie_http.ReponseTropGrande:
+        raise _trop_grande() from None
+    if status in (401, 403):
+        raise IndexerError(502, "L'indexeur Wazuh refuse le compte de lecture configuré (identifiants ou droits).",
+                           "authentification")
     if status != 200:
         raise IndexerError(502, f"L'indexeur Wazuh a répondu par une erreur ({status}).", f"statut_{status}")
     try:

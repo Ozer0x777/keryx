@@ -32,7 +32,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, boite_envoi, pki, projection
+from . import audit, boite_envoi, pki, projection, sortie_http
 from .ids import as_utc, rfc3339, utcnow
 from .models import (
     Attachment,
@@ -518,7 +518,8 @@ def ouvrir_tls(settings, p) -> httpx.Client:
     if not (settings.sync_ca and settings.sync_cert and settings.sync_key):
         raise RuntimeError("Certificats de synchronisation absents (KERYX_SYNC_CA, KERYX_SYNC_CERT, KERYX_SYNC_KEY).")
     ctx = pki.contexte_console(settings.sync_ca, settings.sync_cert, settings.sync_key)
-    return httpx.Client(base_url=p.url, verify=ctx, timeout=60, trust_env=False, follow_redirects=False)
+    # Sortie commune (ADR-0042) : ni mandataire d'environnement, ni redirection suivie.
+    return sortie_http.client_httpx(delai_s=60, contexte=ctx, base_url=p.url)
 
 
 def synchroniser(app, SessionLocal, settings, box, portail_id: str,

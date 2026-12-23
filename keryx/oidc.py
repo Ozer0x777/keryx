@@ -16,12 +16,15 @@ import time
 from dataclasses import dataclass
 from urllib.parse import urlencode, urlparse
 
-import httpx
 import jwt
 from jwt.algorithms import ECAlgorithm, RSAAlgorithm
 
+from . import sortie_http
+
 ALLOWED_ALGS = ("RS256", "RS384", "RS512", "ES256", "ES384", "PS256")
-HTTP_TIMEOUT = 8.0
+HTTP_TIMEOUT = 8.0                   # connexion (TCP puis TLS)
+DELAI_TOTAL_S = 15.0                 # échange entier avec le fournisseur d'identité
+REPONSE_MAX_OCTETS = 1024 * 1024     # métadonnées, clés publiques ou jeton : quelques kilo-octets en pratique
 KNOWN_ROLES = ("admin", "manager", "analyst", "client")
 DEFAULT_SSO_ROLES = ("manager", "analyst", "client")
 
@@ -78,20 +81,40 @@ def pkce_pair() -> tuple[str, str]:
 class Discovery:
     """Métadonnées de l'émetteur et clés publiques, mises en cache quelques minutes."""
 
-    def __init__(self, provider: Provider, http: httpx.Client | None = None):
-        self.p, self.http = provider, http or httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=False)
+    def __init__(self, provider: Provider, http: sortie_http.ClientSortie | None = None):
+        # Sortie commune (ADR-0042) : ni mandataire d'environnement, ni redirection, échange et réponse bornés.
+        self.p = provider
+        self.http = http or sortie_http.ClientSortie(delai_s=DELAI_TOTAL_S, delai_connexion_s=HTTP_TIMEOUT,
+                                                     max_octets=REPONSE_MAX_OCTETS)
         self._meta: dict | None = None
         self._meta_at = 0.0
         self._jwks: dict | None = None
         self._jwks_at = 0.0
 
+    def _adresse(self, meta: dict, cle: str) -> str:
+        """Adresse lue dans les métadonnées de l'émetteur : en https, sauf si l'émetteur lui-même est admis en http
+        (KERYX_OIDC_ALLOW_HTTP, essais locaux). Le secret du client ne part pas en clair sur la foi d'un document."""
+        adresse = meta[cle]
+        if not isinstance(adresse, str):
+            raise ValueError(cle)
+        if urlparse(adresse).scheme != "https" and urlparse(self.p.issuer).scheme == "https":
+            raise ValueError(cle)
+        return adresse
+
+    def _json(self, methode: str, url: str, **kw) -> tuple[int, dict]:
+        r = self.http.requete(methode, url, en_tetes={"Accept": "application/json", **kw.pop("en_tetes", {})}, **kw)
+        doc = r.json()
+        if not isinstance(doc, dict):
+            raise ValueError("réponse sans objet")
+        return r.statut, doc
+
     def meta(self) -> dict:
         if self._meta is None or time.monotonic() - self._meta_at > 600:
             try:
-                r = self.http.get(f"{self.p.issuer}/.well-known/openid-configuration")
-                r.raise_for_status()
-                m = r.json()
-            except (httpx.HTTPError, ValueError) as exc:
+                statut, m = self._json("GET", f"{self.p.issuer}/.well-known/openid-configuration")
+                if statut != 200:
+                    raise ValueError(statut)
+            except (sortie_http.ErreurSortie, ValueError) as exc:
                 raise OidcError("Le fournisseur d'identité est injoignable.") from exc
             if str(m.get("issuer", "")).rstrip("/") != self.p.issuer:  # RFC 8414 §3.3 : l'émetteur annoncé doit correspondre
                 raise OidcError("Réponse du fournisseur d'identité incohérente.")
@@ -101,13 +124,15 @@ class Discovery:
     def keys(self, force: bool = False) -> list[dict]:
         if force or self._jwks is None or time.monotonic() - self._jwks_at > 600:
             try:
-                r = self.http.get(self.meta()["jwks_uri"])
-                r.raise_for_status()
-                self._jwks = r.json()
-            except (httpx.HTTPError, ValueError, KeyError) as exc:
+                statut, jwks = self._json("GET", self._adresse(self.meta(), "jwks_uri"))
+                if statut != 200:
+                    raise ValueError(statut)
+                self._jwks = jwks
+            except (sortie_http.ErreurSortie, ValueError, KeyError) as exc:
                 raise OidcError("Clés de signature du fournisseur indisponibles.") from exc
             self._jwks_at = time.monotonic()
-        return self._jwks.get("keys", [])
+        cles = self._jwks.get("keys", [])
+        return cles if isinstance(cles, list) else []
 
     def authorization_url(self, redirect_uri: str, state: str, nonce: str, challenge: str) -> str:
         q = urlencode({"response_type": "code", "client_id": self.p.client_id, "redirect_uri": redirect_uri,
@@ -129,13 +154,16 @@ class Discovery:
     def exchange(self, code: str, redirect_uri: str, verifier: str) -> str:
         data = {"grant_type": "authorization_code", "code": code, "redirect_uri": redirect_uri,
                 "client_id": self.p.client_id, "code_verifier": verifier}
-        auth = (self.p.client_id, self.p.client_secret) if self.p.client_secret else None
+        en_tetes = {"Content-Type": "application/x-www-form-urlencoded"}
+        if self.p.client_secret:
+            jeton = base64.b64encode(f"{self.p.client_id}:{self.p.client_secret}".encode("utf-8")).decode("ascii")
+            en_tetes["Authorization"] = f"Basic {jeton}"
         try:
-            r = self.http.post(self.meta()["token_endpoint"], data=data, auth=auth)
-            body = r.json()
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            statut, body = self._json("POST", self._adresse(self.meta(), "token_endpoint"), en_tetes=en_tetes,
+                                      corps=urlencode(data).encode("utf-8"))
+        except (sortie_http.ErreurSortie, ValueError, KeyError) as exc:
             raise OidcError("Échange du code d'autorisation impossible.") from exc
-        if r.status_code != 200 or not body.get("id_token"):
+        if statut != 200 or not body.get("id_token"):
             raise OidcError("Le fournisseur d'identité a refusé la connexion.")
         return body["id_token"]
 

@@ -5,6 +5,7 @@ serveur n'est nécessaire."""
 import copy
 import dataclasses
 import json
+import urllib.error
 from datetime import timedelta
 
 import pytest
@@ -718,7 +719,7 @@ def test_alerte_imprevue_ne_bloque_pas_la_file_et_le_delai_n_est_pas_une_panne(m
 
     class Occupe:
         def open(self, req, timeout=None):
-            raise analyse_llm.urllib.error.HTTPError("u", 503, "occupé", {}, None)
+            raise urllib.error.HTTPError("u", 503, "occupé", {}, None)
 
     monkeypatch.setattr(analyse_llm, "_ouvreur", lambda *a: Occupe())
     with pytest.raises(analyse_llm.ModeleInjoignable):
