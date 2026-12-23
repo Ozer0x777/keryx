@@ -31,7 +31,7 @@ export default function TicketReport() {
         <dl className="kv">
           <dt>{tr("Détecté le")}</dt><dd>{formatUtc(t.detected_at)}</dd>
           <dt>{tr("Niveau de classification")}</dt><dd>{tr(t.niveau_classification)}</dd>
-          <dt>{tr("Règle Wazuh")}</dt><dd>{t.rule.id} ({tr('niveau {level}', { level: t.rule.level })}{t.rule.version ? `, ${tr('version {v}', { v: t.rule.version })}` : ''}) — {t.rule.description}</dd>
+          <dt>{tr("Règle Wazuh")}</dt><dd>{t.rule.id} ({tr('niveau {level}', { level: t.rule.niveau ?? t.rule.level })}{t.rule.version ? `, ${tr('version {v}', { v: t.rule.version })}` : ''}) — {t.rule.description}</dd>
           <dt>{tr("Équipement")}</dt><dd>{t.agent.name} {t.agent.ip || ''}</dd>
           <dt>{tr("Collecteur")}</dt><dd>{t.collecteur || '—'}</dd>
           <dt>{tr("Criticité initiale")}</dt><dd><Severity value={t.criticite_initiale} /></dd>

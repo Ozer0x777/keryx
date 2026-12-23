@@ -26,6 +26,7 @@ function Client({ c, canaux, onSaved, onDirty }) {
   const [bat, setBat] = useState({ active: c.battement.active, periode_min: c.battement.periode_min, delai_min: c.battement.delai_min })
   const [seuil, setSeuil] = useState(c.seuil_reglage)
   const [dedie, setDedie] = useState(Boolean(c.wazuh_manager_dedie))
+  const [versionWazuh, setVersionWazuh] = useState(c.wazuh_version_forcee || '')
   const [status, track, setStatus] = useActionStatus()
   const changed = plancher !== (c.tlp_plancher || '') || rapport !== Boolean(c.acquittement_rapport)
     || niveau !== c.niveau_classification_defaut || versionRegles !== (c.version_regles || '')
@@ -33,6 +34,7 @@ function Client({ c, canaux, onSaved, onDirty }) {
     || JSON.stringify(ast) !== JSON.stringify(c.astreinte)
     || bat.active !== c.battement.active || bat.periode_min !== c.battement.periode_min || bat.delai_min !== c.battement.delai_min
     || JSON.stringify(seuil) !== JSON.stringify(c.seuil_reglage) || dedie !== Boolean(c.wazuh_manager_dedie)
+    || versionWazuh !== (c.wazuh_version_forcee || '')
   useEffect(() => { onDirty?.(changed) }, [changed, onDirty])
   const set = (patch) => setAst((a) => ({ ...a, ...patch }))
   const crit = (x, on) => set({ criticites: CRITICITES.filter((k) => (k === x ? on : ast.criticites.includes(k))) })
@@ -44,7 +46,7 @@ function Client({ c, canaux, onSaved, onDirty }) {
       astreinte_active: ast.active, astreinte_criticites: ast.criticites, astreinte_delais: ast.delais,
       astreinte_canal_id: ast.canal_id || null, escalade_canal_id: ast.escalade_canal_id || null,
       battement_active: bat.active, battement_periode_min: bat.periode_min, battement_delai_min: bat.delai_min,
-      seuil_reglage: seuil, wazuh_manager_dedie: dedie,
+      seuil_reglage: seuil, wazuh_manager_dedie: dedie, wazuh_version_forcee: versionWazuh || null,
     }
     const r = await track(() => api(`/politique/${encodeURIComponent(c.key)}`, { method: 'PUT', json }))
     if (!r) return
@@ -54,6 +56,7 @@ function Client({ c, canaux, onSaved, onDirty }) {
     setBat({ active: r.battement.active, periode_min: r.battement.periode_min, delai_min: r.battement.delai_min })
     setSeuil(r.seuil_reglage)
     setDedie(Boolean(r.wazuh_manager_dedie))
+    setVersionWazuh(r.wazuh_version_forcee || '')
     const msgs = []
     if (r.tickets_releves.length) msgs.push(tr('{n} ticket(s) ouvert(s) relevé(s) au plancher.', { n: r.tickets_releves.length }))
     if (r.reglages_ouverts?.length) msgs.push(tr('{n} réglage(s) de règle ouvert(s) par le seuil : {refs}.', { n: r.reglages_ouverts.length, refs: r.reglages_ouverts.join(', ') }))
@@ -152,6 +155,23 @@ function Client({ c, canaux, onSaved, onDirty }) {
             {c.battement.manquant_depuis
               ? tr('Chaîne muette : aucun battement depuis {d}.', { d: formatUtc(c.battement.dernier || c.battement.manquant_depuis) })
               : c.battement.dernier ? tr('Dernier battement : {d} ({s}).', { d: formatUtc(c.battement.dernier), s: c.battement.source || '?' }) : tr('Aucun battement reçu pour l’instant.')}
+          </p>
+        )}
+
+        <h3>{tr('Version de Wazuh')}</h3>
+        <label>{tr('Version de Wazuh de ce client')}
+          <select value={versionWazuh} aria-describedby={id('version-wazuh')} onChange={(e) => setVersionWazuh(e.target.value)}>
+            <option value="">{tr('Automatique (actuellement : Wazuh {v})', { v: c.wazuh_version_forcee ? '?' : c.wazuh_version })}</option>
+            <option value="4">{tr('Wazuh 4')}</option>
+            <option value="5">{tr('Wazuh 5')}</option>
+          </select>
+        </label>
+        <p className="field-hint" id={id('version-wazuh')}>{tr("Automatique : la version lue sur le manager du client ({m}), sinon le format des dernières alertes reçues. Elle décide du générateur de règles, des index lus pour le parc et du contrôle des réglages. Chaque alerte reste lue dans son propre format, quelle que soit la version choisie.", { m: c.wazuh_manager_version || tr('non relevée') })}</p>
+        {c.wazuh5?.active && (
+          <p className={c.wazuh5.erreur ? 'banner danger' : 'muted small'} role={c.wazuh5.erreur ? 'alert' : undefined}>
+            {c.wazuh5.erreur
+              ? tr('Lecture des alertes de Wazuh 5 en échec : {e}', { e: c.wazuh5.erreur })
+              : c.wazuh5.lu_le ? tr('Alertes de Wazuh 5 lues dans l’indexeur du client. Dernière lecture : {d}.', { d: formatUtc(c.wazuh5.lu_le) }) : tr('Alertes de Wazuh 5 : première lecture en attente.')}
           </p>
         )}
 

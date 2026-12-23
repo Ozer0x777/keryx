@@ -2,7 +2,7 @@ import { t as tr } from '../../i18n.js'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import { ActionStatus, useActionStatus } from '../../components/ActionStatus.jsx'
-import { DOMMAGES, IMPORTANCES } from '../../labels.js'
+import { DOMMAGES, IMPORTANCES, formatUtc } from '../../labels.js'
 
 const SEVS = ['Faible', 'Moyenne', 'Élevée', 'Critique']
 const DEFAULT_GRID = {
@@ -44,6 +44,7 @@ function WazuhSettings({ client, v, set }) {
           <select value={v.sourceKind} aria-describedby={`${id}-source`} onChange={(e) => set({ sourceKind: e.target.value })}>
             <option value="manager">{tr("Manager (champ manager.name)")}</option>
             <option value="cluster">{tr("Cluster (champ cluster.name)")}</option>
+            <option value="groupe">{tr("Groupe d'agents (Wazuh 5, champ wazuh.agent.groups)")}</option>
           </select>
         </label>
         <label>{tr("Source Wazuh : nom du manager ou du cluster de ce client")}
@@ -52,6 +53,7 @@ function WazuhSettings({ client, v, set }) {
         </label>
       </div>
       <p className="field-hint wz-hint" id={`${id}-source`}>{tr("Obligatoire dès qu'un autre client lit un indexeur Wazuh avec un motif d'index qui peut recouvrir celui-ci : seuls les événements dont le champ choisi porte ce nom sont lus. Ces clients doivent utiliser le même type de source, avec des noms différents. Deux clusters laissés à leur nom par défaut, « wazuh », ne se distinguent pas : renommer l'un d'eux dans Wazuh, ou donner à chaque client un motif d'index distinct.")}</p>
+      <p className="field-hint wz-hint">{tr("Wazuh 5 : la source est le cluster (wazuh.cluster.name) ou un groupe d'agents ; une source de type manager ne borne rien. Un agent qui porte aussi le groupe d'un autre client n'est rattaché à aucun des deux.")}</p>
       <div className="grid2">
         <label>{tr("Compte en lecture seule : identifiant")}
           <input value={v.user} maxLength={128} autoComplete="off" spellCheck={false} disabled={v.dropCredentials}
@@ -75,6 +77,12 @@ function WazuhSettings({ client, v, set }) {
       <label>{tr("Autorité de certification de l'indexeur (certificat PEM, facultatif)")}
         <textarea className="mono" rows={4} value={v.ca} maxLength={20000} spellCheck={false} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => set({ ca: e.target.value })} />
       </label>
+      <h3>{tr('Alertes de Wazuh 5')} <span className="muted small">({client.wazuh5?.active ? (client.wazuh5.erreur ? tr('lecture en échec') : client.wazuh5.lu_le ? tr('lecture active') : tr('en attente de la première lecture')) : tr('lecture coupée')})</span></h3>
+      <label className="check"><input type="checkbox" checked={v.wazuh5} aria-describedby={`${id}-w5`} onChange={(e) => set({ wazuh5: e.target.checked })} />{' '}
+        {tr("Lire les alertes de Wazuh 5 (findings) de ce client dans son indexeur")}</label>
+      <p className="field-hint wz-hint" id={`${id}-w5`}>{tr("Wazuh 5 n'envoie plus ses alertes : Keryx les lit dans wazuh-findings-v5-* avec le compte de lecture ci-dessus, qui doit pouvoir lire wazuh-findings-v5-* et wazuh-events-v5-*. La lecture commence à l'activation. Sur un indexeur partagé, elle est refusée tant que chaque client n'a pas sa source (cluster ou groupe d'agents). Les alertes de Wazuh 4.x continuent d'arriver par la clé d'API du client.")}</p>
+      {client.wazuh5?.active && client.wazuh5.erreur && <p className="banner danger" role="alert">{client.wazuh5.erreur}</p>}
+      {client.wazuh5?.active && !client.wazuh5.erreur && client.wazuh5.lu_le && <p className="muted small">{tr('Dernière lecture : {d}.', { d: formatUtc(client.wazuh5.lu_le) })}{client.wazuh5.en_reprise ? ` ${tr('Rattrapage en cours.')}` : ''}</p>}
     </>
   )
 }
@@ -167,8 +175,9 @@ function ClientEditor({ client, onSaved }) {
   const [sla, setSla] = useState(client.sla || {})
   const [wz, setWz] = useState({
     dashboard: client.wazuh_dashboard_url || '', indexer: client.wazuh_indexer_url || '', pattern: client.wazuh_index_pattern || '',
-    sourceKind: (client.wazuh_indexer_source || '').startsWith('cluster:') ? 'cluster' : 'manager',
-    sourceName: (client.wazuh_indexer_source || '').replace(/^(manager|cluster):/, ''),
+    sourceKind: (client.wazuh_indexer_source || 'manager:').split(':')[0],
+    sourceName: (client.wazuh_indexer_source || '').replace(/^(manager|cluster|groupe):/, ''),
+    wazuh5: Boolean(client.wazuh5?.active),
     user: '', password: '', dropCredentials: false, verify: client.wazuh_tls_verify !== false, ca: client.wazuh_ca_pem || '',
     apiUrl: client.wazuh_api_url || '', apiGroup: client.wazuh_api_group || '', apiUser: '', apiPassword: '', apiDrop: false,
     accord: client.wazuh_regles_accord || '', regUser: '', regPassword: '', regDrop: false,
@@ -200,6 +209,7 @@ function ClientEditor({ client, onSaved }) {
       wazuh_index_pattern: wz.pattern.trim() || null, wazuh_indexer_source: wz.sourceName.trim() ? `${wz.sourceKind}:${wz.sourceName.trim()}` : null, wazuh_tls_verify: wz.verify, wazuh_ca_pem: wz.ca.trim() || null,
       wazuh_api_url: wz.apiUrl.trim() || null, wazuh_api_group: wz.apiGroup.trim() || null,
       wazuh_regles_accord: wz.accord.trim() || null,
+      ...(wz.wazuh5 !== Boolean(client.wazuh5?.active) ? { wazuh5_ingestion: wz.wazuh5 } : {}),
       ...credentials, ...apiCredentials, ...regCredentials } }))
     if (!ok) return
     setWz((x) => ({ ...x, user: '', password: '', dropCredentials: false, apiUser: '', apiPassword: '', apiDrop: false, regUser: '', regPassword: '', regDrop: false }))   // un secret saisi ne reste pas dans le formulaire
