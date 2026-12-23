@@ -739,6 +739,20 @@ class AuditEntry(Base):
     hash: Mapped[str] = mapped_column(String(64))
 
 
+class AuditExport(Base):
+    """Curseur de l'export syslog du journal d'audit : dernier numéro remis au récepteur, par journal exporté.
+    `cible` : « console » (table audit_log) ou « portail:<client>:<installation> » (table audit_portails). L'état
+    de l'envoi (échecs, dernière erreur) est porté par la ligne « console ».
+    [PDIS IV.3.9.c ; ADR-0007, complément du 23/12/2026]"""
+    __tablename__ = "audit_export"
+    cible: Mapped[str] = mapped_column(String(80), primary_key=True)
+    seq_exporte: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    exporte_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    echecs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    derniere_erreur: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    derniere_erreur_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 LINK_KINDS = ("parent", "lie", "doublon")
 INBOX_KINDS_EQUIPE = ("assignation", "mention", "echeance", "reponse_client")
 # Portail client (C13) : décision attendue de lui, réponse du SOC, incident résolu ; chacun désactivable dans son profil.

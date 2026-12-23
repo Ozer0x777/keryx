@@ -34,7 +34,7 @@ from starlette.background import BackgroundTask
 
 from . import attachments as att
 from . import astreinte, audit, inbox, routes_admin, routes_astreinte, routes_oidc, routes_ops, routes_isi, routes_parc, pris, routes_pdf, routes_politique, routes_reports, routes_suivi_client, routes_timestamp, routes_virustotal, routes_wazuh, routes_webauthn, routes_work, security
-from . import analyse_llm, modes, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, timestamping, wazuh_context
+from . import analyse_llm, export_audit, modes, projection, recherche, reglages, routes_llm, routes_portails, routes_regles, synchro, synchro_portail, timestamping, wazuh_context
 from .oidc import load_providers
 from .bodylimit import BodyLimitMiddleware
 from .config import Settings
@@ -253,6 +253,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         settings = dataclasses.replace(settings, smtp_host=None, astreinte_tick_s=0, wazuh_agents_poll_s=0, reglages_seuil_s=0,
                                        virustotal_enabled=False, oidc_providers=None, oidc_enforce=False)
     # Adresses de sortie réglées par l'exploitant : refus au démarrage plutôt qu'au premier appel.
+    try:
+        export_audit.verifier_reglage(settings)
+    except export_audit.ReglageExportRefuse as exc:
+        raise RuntimeError(str(exc)) from None
     if settings.llm_actif:
         try:
             analyse_llm.verifier_reglage(settings)
@@ -348,18 +352,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             db.close()
 
-    # Export syslog du journal d'audit : UDP, sans garantie ni rattrapage (voir audit.ExportSyslog). Un échec
-    # d'envoi n'interrompt jamais la requête, mais il est compté, journalisé et visible dans « État du système ».
-    export_audit = (audit.ExportSyslog(settings.syslog_host, settings.syslog_port, settings.hostname,
-                                       settings.syslog_max_octets) if settings.syslog_host else None)
-    app.state.export_audit = export_audit
+    # Export syslog du journal d'audit : exportateur à curseur (keryx/export_audit.py). Rien n'est envoyé dans la
+    # requête : la tâche relit la table, donc aussi ce qu'écrivent la ligne de commande, les tâches de fond et la
+    # synchronisation. Sans intervalle de relève (commande en ligne), l'objet ne sert qu'à lire l'état.
+    try:
+        exportateur = export_audit.Exportateur(settings, SessionLocal) if settings.syslog_host else None
+    except export_audit.ReglageExportRefuse as exc:
+        raise RuntimeError(str(exc)) from None
+    app.state.export_audit = exportateur
+    if exportateur is not None:
+        exportateur.demarrer()
 
     def commit(db: DbSession) -> None:
-        new_entries = db.info.pop("audit_new", [])
+        ecrit = db.info.pop("audit_ecrit", False)
         db.commit()
-        if export_audit is not None:
-            for e in new_entries:
-                export_audit.envoyer(e)
+        if ecrit and exportateur is not None:
+            exportateur.reveiller()
 
     def _session_from_cookie(request: Request, db: DbSession) -> Session | None:
         token = request.cookies.get(SESSION_COOKIE)

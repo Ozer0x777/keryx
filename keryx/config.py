@@ -120,9 +120,21 @@ class Settings:
     s3_allow_http: bool = field(default_factory=lambda: _bool("KERYX_S3_ALLOW_HTTP", False))
     # Sans ClamAV : les fichiers sont acceptés mais marqués « non analysé » (jamais présentés comme sains).
 
-    # Journal d'audit vers Wazuh (RFC 5424)
-    syslog_host: str | None = field(default_factory=lambda: os.environ.get("KERYX_SYSLOG_HOST"))
-    syslog_port: int = field(default_factory=lambda: _int("KERYX_SYSLOG_PORT", 514))
+    # Journal d'audit vers Wazuh (RFC 5424), par l'exportateur à curseur (keryx/export_audit.py)
+    syslog_host: str | None = field(default_factory=lambda: os.environ.get("KERYX_SYSLOG_HOST") or None)
+    # Transport : udp (RFC 5426, valeur par défaut pour la compatibilité), tcp (RFC 6587) ou tls (RFC 5425).
+    syslog_transport: str = field(default_factory=lambda: (os.environ.get("KERYX_SYSLOG_TRANSPORT") or "udp").strip().lower())
+    # Port : 514 par défaut, 6514 en tls (RFC 5425 §4.1).
+    syslog_port: int = field(default_factory=lambda: _int(
+        "KERYX_SYSLOG_PORT", 6514 if (os.environ.get("KERYX_SYSLOG_TRANSPORT") or "").strip().lower() == "tls" else 514))
+    # tls : fichier PEM des autorités admises pour le certificat du récepteur (défaut : autorités du système).
+    syslog_ca: str | None = field(default_factory=lambda: os.environ.get("KERYX_SYSLOG_CA") or None)
+    # tcp : cadrage « octets » (RFC 6587 §3.4.1) ou « lf » (§3.4.2). tls : toujours « octets » (RFC 5425 §4.3).
+    syslog_cadrage: str = field(default_factory=lambda: (os.environ.get("KERYX_SYSLOG_CADRAGE") or "octets").strip().lower())
+    # Détails des entrées : « masques » (empreinte seule, ADR-0041 décision 1) ou « complets » (tls seulement).
+    syslog_details: str = field(default_factory=lambda: (os.environ.get("KERYX_SYSLOG_DETAILS") or "masques").strip().lower())
+    # Intervalle de relève du journal par l'exportateur, en secondes (0 : ce processus n'exporte pas).
+    syslog_poll_s: int = field(default_factory=lambda: _int("KERYX_SYSLOG_POLL_S", 2))
     # Taille maximale d'une ligne exportée, en octets (RFC 5424 §6.1, RFC 5426 §3.2) ; plancher 480.
     syslog_max_octets: int = field(default_factory=lambda: _int("KERYX_SYSLOG_MAX_OCTETS", 1024))
     hostname: str = field(default_factory=lambda: os.environ.get("KERYX_HOSTNAME", "keryx"))
@@ -223,7 +235,7 @@ class Settings:
 # Intervalles des tâches de fond que create_app démarre (keryx/api.py, keryx/synchro.py). Toute nouvelle tâche de fond
 # y ajoute le sien : tests/test_cli_sans_tache.py échoue si une application « sans tâche » démarre un fil.
 INTERVALLES_TACHES = ("sync_interval_s", "notify_retry_interval_s", "astreinte_tick_s", "reglages_seuil_s",
-                      "wazuh_agents_poll_s", "llm_poll_s")
+                      "wazuh_agents_poll_s", "llm_poll_s", "syslog_poll_s")
 
 
 def sans_taches_de_fond(settings: Settings) -> Settings:

@@ -10,7 +10,7 @@ from keryx.config import INTERVALLES_TACHES, sans_taches_de_fond
 
 from .conftest import SECRET_KEY
 
-TACHES = {"notify-retry", "astreinte", "seuil-reglages", "parc-wazuh", "analyse-llm", "synchro-portails"}
+TACHES = {"notify-retry", "astreinte", "seuil-reglages", "parc-wazuh", "analyse-llm", "synchro-portails", "export-audit"}
 
 
 def _nouveaux(avant: set) -> set[str]:
@@ -28,6 +28,8 @@ def test_synchroniser_ne_demarre_aucune_tache(app, settings, monkeypatch, capsys
     monkeypatch.setenv("KERYX_MODE", "console")
     monkeypatch.setenv("KERYX_LLM_ACTIF", "true")
     monkeypatch.setenv("KERYX_SMTP_HOST", "127.0.0.1")
+    monkeypatch.setenv("KERYX_SYSLOG_HOST", "127.0.0.1")
+    monkeypatch.setenv("KERYX_SYSLOG_POLL_S", "3600")
     for nom in ("KERYX_LLM_POLL_S", "KERYX_SYNC_INTERVAL_S", "KERYX_NOTIFY_RETRY_S", "KERYX_ASTREINTE_TICK_S",
                 "KERYX_REGLAGES_SEUIL_S", "KERYX_WAZUH_AGENTS_POLL_S"):
         monkeypatch.setenv(nom, "3600")
@@ -38,7 +40,7 @@ def test_synchroniser_ne_demarre_aucune_tache(app, settings, monkeypatch, capsys
 
 def test_application_sans_tache_de_fond(settings):
     """Tout est activé, chaque intervalle est non nul : la copie « sans tâche » ne démarre aucun fil."""
-    actif = dataclasses.replace(settings, mode="console", llm_actif=True, smtp_host="127.0.0.1",
+    actif = dataclasses.replace(settings, mode="console", llm_actif=True, smtp_host="127.0.0.1", syslog_host="127.0.0.1",
                                 **dict.fromkeys(INTERVALLES_TACHES, 3600))
     sans = sans_taches_de_fond(actif)
     assert all(getattr(sans, k) == 0 for k in INTERVALLES_TACHES) and sans.llm_actif and sans.mode == "console"

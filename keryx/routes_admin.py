@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, boite_envoi, inbox, notify, projection, security
+from . import analyse_llm, audit, boite_envoi, export_audit, inbox, notify, projection, security
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
 from .ids import as_utc, rfc3339, utcnow
@@ -771,9 +771,9 @@ def register(app, ctx) -> None:
                            .where(Notification.status == "echec", Notification.ts >= since)) or 0
         silent = [k for k, t in db.execute(select(ApiKey, Tenant).join(Tenant, Tenant.id == ApiKey.tenant_id)).all()
                   if key_view(k, t)["silent"]]
-        # Export syslog du journal d'audit : état réel de l'envoi depuis le démarrage de ce processus, et non
-        # la seule présence d'un réglage [ASVS 5.0 16.3.4]. UDP : « à jour » ne garantit pas la réception.
-        export = audit.etat_export(app.state.export_audit)
+        # Export syslog du journal d'audit : curseur, retard et dernière erreur lus dans la base, et non la seule
+        # présence d'un réglage [ASVS 5.0 16.3.4]. UDP : « à jour » ne garantit pas la réception.
+        export = export_audit.etat(app.state.export_audit, db)
         return {
             "generated_at": rfc3339(utcnow()),
             "database": "ok" if db.scalar(select(1)) == 1 else "erreur",
