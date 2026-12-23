@@ -175,10 +175,23 @@ class BudgetDecompression:
         return self.lus <= self.octets
 
 
+def est_archive(content: bytes) -> bool:
+    """Une archive ZIP se lit par son répertoire central, en fin de fichier : ses premiers octets ne décident pas.
+    Vrai aussi pour ce qui commence comme une archive sans en être une (il sera dit illisible)."""
+    return content.startswith(ZIP_MAGIC) or zipfile.is_zipfile(io.BytesIO(content))
+
+
+PRECEDEE = "archive précédée de données"
+
+
 def non_analysable(content: bytes, kind: str, profondeur: int = 0, budget: BudgetDecompression | None = None) -> str | None:
     """Motif pour lequel une pièce ne peut pas être analysée, ou None. Ne lit que les archives ZIP. budget : celui du
-    dépôt, transmis tel quel aux archives imbriquées (créé ici pour l'archive déposée)."""
-    if kind != "fichier" or not content.startswith(b"PK\x03\x04"):
+    dépôt, transmis tel quel aux archives imbriquées (créé ici pour l'archive déposée). Une archive est reconnue à son
+    répertoire central, pour la pièce comme pour chacune de ses entrées : quelques octets placés devant une archive
+    chiffrée ne la font plus passer pour un fichier ordinaire. Une archive qui a des entrées mais ne commence pas par
+    une entrée (octets placés devant, exécutable auto-extractible) est isolée : les outils ne la lisent pas tous de la
+    même façon."""
+    if kind != "fichier" or not est_archive(content):
         return None                       # seules les archives ZIP sont ouvertes ; le reste va à l'antivirus seul
     budget = budget or BudgetDecompression()
     # Avant toute décompression : une archive (ou une archive imbriquée) au-delà des plafonds n'est pas lue.
@@ -189,26 +202,27 @@ def non_analysable(content: bytes, kind: str, profondeur: int = 0, budget: Budge
             infos = z.infolist()
             if any(i.flag_bits & 0x1 for i in infos):
                 return "archive chiffrée"
+            if infos and not content.startswith(b"PK\x03\x04"):
+                return PRECEDEE
             if not budget.annoncer(infos):   # cumul du dépôt, sur les tailles déclarées : rien n'est encore lu
                 return TROP_VOLUMINEUSE
             for i in infos:
                 # Une seule lecture par entrée : elle vérifie son intégrité (CRC) et, si c'est une archive, la garde
                 # pour l'ouvrir à son tour. Chaque bloc décompressé est compté dans le budget du dépôt.
                 ouvrir = profondeur + 1 < PROFONDEUR_MAX and i.file_size <= MAX_IMBRIQUEE
-                blocs: list[bytes] | None = None
+                blocs: list[bytes] = []
                 try:
                     with z.open(i) as f:
                         while bloc := f.read(BLOC_LECTURE):
                             if not budget.lire(len(bloc)):
                                 return TROP_VOLUMINEUSE
-                            if blocs is None:
-                                blocs = [bloc] if ouvrir and bloc.startswith(b"PK\x03\x04") else []
-                            elif blocs:
+                            if ouvrir:       # gardée entière : c'est sa fin qui dit si l'entrée est une archive
                                 blocs.append(bloc)
                 except (zipfile.BadZipFile, zlib.error):
                     return "archive endommagée"
-                if blocs:
-                    motif = non_analysable(b"".join(blocs), "fichier", profondeur + 1, budget)
+                interne = b"".join(blocs) if blocs else b""
+                if interne and est_archive(interne):
+                    motif = non_analysable(interne, "fichier", profondeur + 1, budget)
                     if motif:
                         return f"{motif} (dans « {i.filename[:80]} »)"
     except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError, ValueError, OSError):
