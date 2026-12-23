@@ -1,8 +1,8 @@
 """export du journal d'audit à curseur (ADR-0007, complément du 23/12/2026) : table audit_export, un curseur par
 journal exporté, placé sur la dernière entrée présente pour ne pas renvoyer tout l'historique à la mise à jour
 
-Revision ID: 0040
-Revises: 0039
+Revision ID: 0041
+Revises: 0040
 Create Date: 2026-12-23 08:00:00
 """
 from typing import Sequence, Union
@@ -10,8 +10,8 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-revision: str = '0040'
-down_revision: Union[str, Sequence[str], None] = '0039'
+revision: str = '0041'
+down_revision: Union[str, Sequence[str], None] = '0040'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
