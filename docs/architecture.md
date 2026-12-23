@@ -39,7 +39,8 @@ Vue d'ensemble. Les choix et leurs raisons sont dans les ADR (`docs/adr/`), le s
 ## Acteurs et actions
 
 Les droits sont vérifiés par le serveur, route par route (`require_role` dans `keryx/api.py` et `keryx/routes_*.py`),
-et le cloisonnement par client dans la couche d'accès aux données. Le détail du quotidien de chaque rôle est dans
+et le cloisonnement par client deux fois : dans la route, par ses fonctions d'accès, puis sous elle par le filtre de
+l'ORM, qui borne toute requête aux clients du compte (`keryx/portee.py`, ADR-0044). Le détail du quotidien de chaque rôle est dans
 `docs/prise-en-main/`.
 
 | Acteur | Comment il agit | Ce qu'il peut faire | Ce qu'il ne peut pas faire |
@@ -140,7 +141,7 @@ ou en échec.
 |---|---|---|
 | Internet ou réseau client vers Caddy | Navigateurs, alertes Wazuh | TLS 1.2 minimum, 1.3 préféré |
 | Caddy vers Keryx | Requêtes HTTP | Adresse du proxy seule de confiance (`FORWARDED_ALLOW_IPS`), taille des corps bornée avant l'application |
-| Utilisateur vers données | Lecture et écriture des tickets | Session, double authentification, rôle, cloisonnement par client dans la couche d'accès |
+| Utilisateur vers données | Lecture et écriture des tickets | Session, double authentification, rôle, cloisonnement par client dans la route puis par le filtre de l'ORM (ADR-0044) |
 | Keryx vers services externes | Requêtes sortantes | TLS vérifié par défaut, aucune redirection suivie, délais bornés, secrets chiffrés au repos |
 | Contenu fourni (alertes, pièces, HTML) | Données non fiables | HTML assaini côté serveur, images ré-encodées, archives jamais extraites sur disque (lues en mémoire avec un budget de décompression), antivirus, échappement à l'affichage |
 
