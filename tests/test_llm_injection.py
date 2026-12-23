@@ -336,7 +336,7 @@ def test_adresse_d_hameconnage_ni_fait_retrouve_ni_lien_utilisable(app, db, worl
     a = analyse_llm.traiter_suivante(app.state.SessionLocal, app.state.settings, faux_modele(rep))
     c = frais(db).get(Comment, a.comment_id).body_html
     assert "non vérifié : identifiant ou lien absent des alertes" in c
-    assert "hxxps://login-microsoft.example.net/reset pour" in c and "hxxp://login-microsoft.example.net/" in c
+    assert re.search(r"hxxps://login-microsoft\.example\.net/reset pour", c) and re.search(r"hxxp://login-microsoft\.example\.net/", c)
     assert "<a " not in c and "href" not in c
     assert t.id == a.ticket_id
 

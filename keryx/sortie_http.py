@@ -409,16 +409,17 @@ def echanger(sock: socket.socket, methode: str, cible: str, hote: str, port: int
 
 
 # ------------------------------------------------------------------------------- niveau 3 : connecteurs httpx
-def client_httpx(*, delai_s: float, delai_connexion_s: float | None = None, contexte: ssl.SSLContext | None = None,
+def client_httpx(*, delai_s: float, contexte: ssl.SSLContext, delai_connexion_s: float | None = None,
                  mandataire: str | None = None, **options) -> httpx.Client:
     """Seul constructeur de client httpx de Keryx : ni mandataire d'environnement ni fichier .netrc (trust_env coupé),
-    aucune redirection suivie, contexte TLS explicite, délais posés. mandataire : adresse réglée explicitement pour
-    cette destination, ou None. Les options qui déferaient ces règles sont refusées."""
+    aucune redirection suivie, délais posés. contexte : contexte TLS obligatoire, sans valeur par défaut (contexte_tls()
+    ou un contexte qui en dérive), pour qu'aucun appel ne puisse partir sans vérification du certificat. mandataire :
+    adresse réglée explicitement pour cette destination, ou None. Les options qui déferaient ces règles sont refusées."""
     refus = [o for o in _OPTIONS_HTTPX_FIXEES if o in options]
     if refus:
         raise TypeError("options fixées par la sortie commune : " + ", ".join(refus))
     delais = httpx.Timeout(delai_s, connect=delai_connexion_s) if delai_connexion_s else httpx.Timeout(delai_s)
-    return httpx.Client(trust_env=False, follow_redirects=False, proxy=mandataire, verify=contexte or contexte_tls(),
+    return httpx.Client(trust_env=False, follow_redirects=False, proxy=mandataire, verify=contexte,
                         timeout=delais, **options)
 
 
