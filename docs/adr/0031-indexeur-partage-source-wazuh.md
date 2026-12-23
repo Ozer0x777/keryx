@@ -36,3 +36,9 @@
   types de source, filtre par manager et par cluster, événements d'un autre manager écartés même quand l'indexeur les
   renvoie, réglage antérieur refusé puis réparé client par client),
   `tests/test_parc.py` (`test_silencieux_ne_lit_que_la_source_du_client`).
+- **Complément du 23/12/2026 (ADR-0047)** : les index de Wazuh 5 (`wazuh-findings-v5-*`, `wazuh-events-v5-*`) ont un
+  nom fixe : deux clients en Wazuh 5 sur le même indexeur se recouvrent toujours, quel que soit leur motif d'index
+  4.x, et doivent avoir chacun leur source. En Wazuh 5 la source est `cluster:<nom>` (champ
+  `wazuh.cluster.name`) ou `groupe:<nom>` (champ `wazuh.agent.groups`, nouveau type) ; `manager:<nom>` ne
+  borne rien et la lecture est alors refusée. Un événement dont l'agent porte aussi le groupe d'un autre client
+  n'est lu pour aucun des deux. Tests : `tests/test_wazuh5_findings.py`.

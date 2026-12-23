@@ -41,8 +41,8 @@ portent ses alertes (`wazuh.rule.id`). Keryx reconnaît les deux.
 
 ## Préparer l'indexeur du client
 
-Le client est tenu pour « en Wazuh 5 » quand le relevé du parc a lu une version 5 sur l'API de son manager. Le relevé
-des agents échoue encore sur un manager 5 (voir les limites) ; la version, elle, est gardée.
+Le client est tenu pour « en Wazuh 5 » quand le manager d'équipe l'a choisi dans la Politique, sinon quand le relevé
+du parc a lu une version 5 sur l'API de son manager, sinon quand sa dernière alerte reçue est un finding (ADR-0047).
 
 **Compte de lecture** (celui du contexte Wazuh, ADR-0021). Son rôle doit aussi lire les règles :
 
@@ -104,13 +104,13 @@ l'envoi est à annuler.
 
 ## Limites
 
-- Keryx ne reçoit pas encore les alertes de Wazuh 5 (`docs/memo-wazuh5.md`). Il n'a donc aucun événement Wazuh 5 à
-  rejouer : l'essai avant mise en service se réduit à la relecture des règles écrites, et chaque réglage est signalé
-  « sans alerte à rejouer ».
-- Le relevé du parc échoue sur un manager 5 (champ `node_name` disparu). Ce point vient des sources de Wazuh 5.0.0 et
-  n'a pas été essayé sur un vrai manager.
-- Le catalogue des règles de Keryx ne connaît pas encore les règles Wazuh 5. Un réglage s'ouvre depuis l'onglet
-  « Fichier Wazuh » du client (« Régler une règle Wazuh 5 »), avec l'identifiant de la règle, que Keryx vérifie dans
-  l'indexeur du client. Les indicateurs par règle (taux de faux positifs) et les tickets en preuve manquent tant que
-  l'ingestion Wazuh 5 n'existe pas.
+- Depuis l'ADR-0047 (23/12/2026), Keryx lit les alertes de Wazuh 5 dans l'indexeur du client. Les findings conservés
+  d'une règle servent à l'essai avant mise en service ; tant qu'aucun n'a été reçu pour la règle, l'essai se réduit
+  à la relecture des règles écrites et le réglage est signalé « sans alerte à rejouer ». Le rejeu de findings lus
+  par cette voie n'a pas été essayé sur un vrai indexeur.
+- Le relevé du parc réussit sur un manager 5 (essayé le 23/12/2026 : le champ `node_name` n'est plus demandé).
+- Une règle Wazuh 5 entre au catalogue de Keryx à sa première alerte reçue, sous l'identifiant que porte l'alerte
+  (`wazuh.rule.id`), avec ses indicateurs et ses tickets en preuve. Pour une règle qui n'a encore produit aucune
+  alerte, un réglage s'ouvre depuis l'onglet « Fichier Wazuh » du client (« Régler une règle Wazuh 5 »), avec
+  l'identifiant de la règle, que Keryx vérifie dans l'indexeur du client.
 - L'import du fichier par le tableau de bord de Wazuh n'a pas été étudié.

@@ -17,6 +17,9 @@ et exploitation, PDIS IV.3.9).
    L'équipe et le client voient alors l'état des agents ; vous voyez seulement si le relevé réussit.
 4. **Clés d'API** : une clé d'ingestion par client, affichée une seule fois, à coller dans le bloc `<integration>`
    du manager Wazuh (voir `integrations/wazuh/README.md` ; en cluster, sur chaque nœud qui analyse des agents).
+   **Client en Wazuh 5** : pas de bloc `<integration>` ; régler l'indexeur du client, sa source (cluster ou groupe
+   d'agents) et un compte de lecture, puis cocher « Lire les alertes de Wazuh 5 » (même fichier, section
+   « Wazuh 5 »). L'écran affiche la dernière lecture ou la raison d'un échec.
 5. **Comptes** : créer les analystes et managers (rattachés aux clients qu'ils suivent) et les comptes clients
    (rattachés à un seul client). Chacun reçoit un code d'activation et enregistre lui-même sa double
    authentification.

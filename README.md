@@ -176,6 +176,8 @@ curl -X POST http://localhost:8000/api/v1/ingest/wazuh \
   -d @exemple-alerte.json
 ```
 
+Une alerte de Wazuh 5 (finding) s'envoie de la même façon : `-d @exemple-finding-wazuh5.json`.
+
 Brancher un vrai Wazuh : voir `integrations/wazuh/README.md` (script d'intégration avec file d'attente locale si Keryx est injoignable).
 
 ## Tests
