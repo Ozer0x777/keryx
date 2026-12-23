@@ -162,6 +162,22 @@ class Tenant(Base):
     wazuh_agents_error: Mapped[str | None] = mapped_column(String(300), nullable=True)   # dernier échec du relevé, vide si réussi
     # Le dernier relevé a pu lire le dernier événement de chaque agent dans l'indexeur (sinon « silencieux » n'a pas de sens).
     wazuh_events_ok: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Wazuh 4 et 5 en même temps (ADR-0047). Version de Wazuh du client : choix du manager d'équipe dans la Politique
+    # (« 4 » ou « 5 », vide : détection), qui prime sur la version lue par le relevé du parc, puis sur le format de la
+    # dernière alerte reçue (`wazuh_format_vu`, tenu par l'ingestion).
+    wazuh_version_forcee: Mapped[str | None] = mapped_column(String(1), nullable=True)
+    wazuh_format_vu: Mapped[str | None] = mapped_column(String(1), nullable=True)
+    # Réception des alertes de Wazuh 5 (ADR-0047) : Keryx lit lui-même les findings dans l'indexeur du client, avec le
+    # compte de lecture. Activée par l'Admin. Curseur : date du dernier finding traité (la lecture repart un peu
+    # avant) ; reprise : position exacte d'un passage interrompu ; dernière lecture réussie ; dernier échec.
+    wazuh5_ingestion: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    wazuh5_curseur: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    wazuh5_reprise: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    wazuh5_lu_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    wazuh5_erreur: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Importance des équipements tenue dans Keryx (ADR-0047, remplace le label d'agent de l'ADR-0003 quand elle est
+    # réglée) : nom de l'agent -> standard | sensible | vital, réglée par le manager sur la fiche de l'agent.
+    importance_equipements: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -275,8 +291,13 @@ class Ticket(Base):
     impact: Mapped[str | None] = mapped_column(Text, nullable=True)
     risque: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Règles déclenchées
-    rule_id: Mapped[str] = mapped_column(String(32), index=True)
+    # 64 caractères : un identifiant de règle Wazuh 5 est un UUID de 36 caractères (ADR-0047).
+    rule_id: Mapped[str] = mapped_column(String(64), index=True)
+    # Niveau numérique (Wazuh 4.x : 0 à 16 ; Wazuh 5 : équivalent de la correspondance officielle) et niveau d'origine
+    # tel que Wazuh l'a écrit (« 10 », « high »). Format de l'alerte d'origine : « 4 » ou « 5 ».
     rule_level: Mapped[int] = mapped_column(Integer)
+    rule_niveau: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    format_alerte: Mapped[str] = mapped_column(String(1), default="4", server_default="4")
     rule_description: Mapped[str] = mapped_column(String(500))
     rule_groups: Mapped[list] = mapped_column(JSON, default=list)
     # Équipements
@@ -473,7 +494,7 @@ class MitreMapping(Base):
     """Table de correspondance Keryx (2e niveau de la cascade MITRE)."""
     __tablename__ = "mitre_mappings"
     id: Mapped[str] = _id()
-    rule_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    rule_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     rule_group: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     technique_id: Mapped[str] = mapped_column(String(16))
     technique_name: Mapped[str] = mapped_column(String(200), default="")
@@ -583,10 +604,17 @@ class RegleClient(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "rule_id", name="uq_regle_client"),)
     id: Mapped[str] = _id()
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
-    rule_id: Mapped[str] = mapped_column(String(32))
+    # Clé : l'identifiant de règle tel qu'il arrive dans l'alerte (`rule.id` en 4.x, `wazuh.rule.id` en 5 ; ADR-0047).
+    rule_id: Mapped[str] = mapped_column(String(64))
     # Description, niveau et groupes de la dernière alerte reçue (une mise à jour de Wazuh peut les changer).
     description: Mapped[str] = mapped_column(String(500), default="")
     niveau: Mapped[int] = mapped_column(Integer, default=0)
+    niveau_texte: Mapped[str | None] = mapped_column(String(16), nullable=True)   # niveau d'origine (« 10 », « high »)
+    # Wazuh 5 : espace de la règle (standard, custom) et identifiant de la règle dans l'API Content Manager, qui est
+    # aussi l'identifiant de son document Sigma. Pour une règle standard c'est la clé ; pour une règle personnalisée
+    # la clé est l'identifiant de sa copie dans Security Analytics, et cette colonne donne la correspondance.
+    espace: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    cm_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     groupes: Mapped[list] = mapped_column(JSON, default=list)
     # alerte : connue par les alertes reçues ; api : lue dans l'API du manager (lot ultérieur, ADR-0040).
     source: Mapped[str] = mapped_column(String(8), default="alerte", server_default="alerte")
@@ -660,7 +688,7 @@ class AlerteEcartee(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     payload: Mapped[str] = mapped_column(Text)
-    rule_id: Mapped[str] = mapped_column(String(32))
+    rule_id: Mapped[str] = mapped_column(String(64))
     agent_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     criticite: Mapped[str] = mapped_column(String(16))
     ticket_id: Mapped[str | None] = mapped_column(ForeignKey("tickets.id"), nullable=True)   # ticket ouvert ensuite
