@@ -418,6 +418,54 @@ def test_f11_import_stix_bien_forme_inchange():
                                      "T1078": {"name": "Sans phase", "tactics": []}}
 
 
+# ------------------------------------------------------------------------------------------------ F12 : réponses de Wazuh
+class _Session:
+    compte = "de lecture"
+
+    def __init__(self, *reponses):
+        self.reponses = list(reponses)
+
+    def call(self, *a, **kw):
+        return self.reponses.pop(0)
+
+
+UID = "11111111-2222-3333-4444-555555555555"
+
+
+def test_f12_reponses_mal_formees_du_manager_wazuh_4():
+    for corps in (b'{"data": "x"}', b'{"data": ["x"]}', b'{"data": {"failed_items": "x"}}', b'{"data": {"failed_items": 3}}',
+                  b'{"data": {"failed_items": ["x", {"error": "y"}]}}'):
+        with pytest.raises(wazuh_agents.ApiError):
+            wazuh_regles.lire(_Session((200, corps)), "keryx_ACME.xml")
+    for corps in (b'{"data": ["x"]}', b'{"data": "x"}', b'{"data": {"affected_items": "x"}}', b'{"data": {"affected_items": 3}}'):
+        with pytest.raises(wazuh_agents.ApiError) as exc:
+            wazuh_regles.recharger(_Session((200, corps)))
+        assert exc.value.reason == "reponse_invalide"
+    with pytest.raises(wazuh_agents.ApiError):
+        wazuh_regles.supprimer(_Session((200, b'{"data": "x", "error": 1}')), "keryx_ACME.xml")
+    # réponses bien formées : inchangées
+    assert wazuh_regles.lire(_Session((200, b"<group/>")), "keryx_ACME.xml") == "<group/>"
+    assert wazuh_regles.lire(_Session((200, b'{"data": {"failed_items": [{"error": {"code": 1415}}]}}')), "keryx_ACME.xml") is None
+    assert wazuh_regles.recharger(_Session((200, b'{"data": {"affected_items": [{"msg": "ok"}]}, "error": 0}'))) == "ok"
+    assert wazuh_regles.recharger(_Session((200, b'{"error": 0}'))) == ""
+
+
+def test_f12_reponses_mal_formees_de_l_indexeur_wazuh_5():
+    def recherche(*sources):
+        return 200, {"hits": {"hits": [{"_source": s} for s in sources]}}
+
+    regle = {"id": UID, "name": "x"}
+    # « space » ou « hash » d'un autre type qu'objet : le document est écarté, sans exception
+    for source in ({"document": regle, "space": "custom"}, {"document": regle, "space": ["custom"]},
+                   {"document": regle, "space": 5}):
+        assert wazuh_regles5._documents(_Session(recherche(source)), [UID]) == {}
+        assert wazuh_regles5.lire(_Session(recherche(source), (200, {"hits": {"hits": ["x", {"_id": [UID]}]}})), [UID]) == {}
+    lu = wazuh_regles5._documents(_Session(recherche({"document": regle, "space": {"name": "custom"}, "hash": "abc"})), [UID])
+    assert lu == {UID: {"id": UID, "espaces": {"custom": regle}, "empreintes": {"custom": None}}}
+    lu = wazuh_regles5._documents(_Session(recherche({"document": regle, "space": {"name": "custom"}, "hash": {"sha256": "ab"}})), [UID])
+    assert lu[UID]["empreintes"] == {"custom": "ab"}
+
+
 # ------------------------------------------------------------------------------------------------ F13 : webhook non ASCII
 def test_f13_webhook_non_ascii_refuse_a_l_enregistrement():
     for url in ("https://chat.exemple.fr/hooks/€abc", "https://chat.exemple.fr/hooks/abc?jeton=é"):
