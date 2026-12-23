@@ -75,3 +75,30 @@ test('liste locale : recherche sans casse, page bornée, découpe par 50', () =>
   assert.equal(cherche.total, 60); assert.equal(cherche.info.page, 2); assert.equal(cherche.rows.length, 10)
   assert.equal(localPage(null, texte, '', 1).total, 0)
 })
+
+test('dernière file : oubliée à la déconnexion et quand un autre compte arrive dans le même onglet', async () => {
+  const { claimQueue, forgetQueue, queuePath, rememberQueue } = await import('../src/queue.js')
+  const store = new Map()
+  globalThis.sessionStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)) },
+    removeItem: (k) => { store.delete(k) },
+  }
+  try {
+    claimQueue('analyste_a')
+    rememberQueue('?q=serveur-paie&client=ACME')
+    assert.equal(queuePath(), '/tickets?q=serveur-paie&client=ACME')
+    claimQueue('analyste_a')                                   // même compte après une session expirée : file gardée
+    assert.equal(queuePath(), '/tickets?q=serveur-paie&client=ACME')
+    claimQueue('analyste_b')                                   // autre compte, sans déconnexion entre les deux
+    assert.equal(queuePath(), '/tickets')
+    rememberQueue('?q=autre')
+    forgetQueue()                                              // déconnexion explicite
+    assert.equal(queuePath(), '/tickets')
+    assert.equal(store.size, 0)
+    claimQueue('analyste_b')
+    assert.equal(queuePath(), '/tickets')
+  } finally {
+    delete globalThis.sessionStorage
+  }
+})

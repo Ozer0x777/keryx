@@ -24,7 +24,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from sqlalchemy import event, false, or_, text
+from sqlalchemy import event, false, or_, select, text
 from sqlalchemy.orm import Session, with_loader_criteria
 from sqlalchemy.sql import visitors
 from sqlalchemy.sql.expression import TableClause
@@ -235,6 +235,7 @@ class Filtre:
     def __init__(self, base) -> None:
         self._base = base
         self._classes: dict[str, type] | None = None
+        self._filles: dict[str, tuple] = {}
         self._atteintes: dict[str, frozenset[str]] = {}
 
     def classes(self) -> dict[str, type]:
@@ -243,10 +244,20 @@ class Filtre:
             self._recenser()
         return self._classes
 
+    def filles(self) -> dict[str, tuple]:
+        """Tables filles filtrées, par nom : (classe, colonne qui désigne la ligne parente, table parente)."""
+        self.classes()
+        return self._filles
+
     def _recenser(self) -> None:
+        from . import rls       # import tardif : rls importe ce module
         mappers = list(self._base.registry.mappers)
         classes = {m.local_table.name: m.class_ for m in mappers
                    if "tenant_id" in m.local_table.c and m.local_table.name not in HORS_FILTRE}
+        # Tables filles (sans tenant_id) : le client est celui de la ligne parente, comme pour la Row-Level Security.
+        filles = {m.local_table.name: (m.class_, m.local_table.c[rls.FILLES[m.local_table.name][1]],
+                                       classes[rls.FILLES[m.local_table.name][0]].__table__)
+                  for m in mappers if m.local_table.name in rls.FILLES and rls.FILLES[m.local_table.name][0] in classes}
         # Pour chaque table du modèle : les tables à client qu'une requête sur elle peut charger, elle-même et celles
         # de ses relations, de proche en proche. Un chargement joint (joinedload) n'écrit la table de la relation
         # dans la requête qu'à la compilation : il faut la connaître avant.
@@ -259,13 +270,13 @@ class Filtre:
                     if suivante not in vues:
                         vues.add(suivante)
                         a_voir.append(suivante)
-            atteintes[table] = frozenset(vues & set(classes))
+            atteintes[table] = frozenset(vues & (set(classes) | set(filles)))
         # Posés ensemble, les relations d'abord : un autre fil ne voit jamais un recensement à moitié fait.
-        self._atteintes, self._classes = atteintes, classes
+        self._atteintes, self._filles, self._classes = atteintes, filles, classes
 
     def tables_de(self, statement) -> set[str]:
-        """Tables à client que la requête lit ou modifie : celles qu'elle nomme, sous-requêtes comprises, et celles
-        des relations de ses classes."""
+        """Tables à client, et leurs tables filles, que la requête lit ou modifie : celles qu'elle nomme,
+        sous-requêtes comprises, et celles des relations de ses classes."""
         self.classes()
         atteintes, tables = self._atteintes, set()
         for element in visitors.iterate(statement):
@@ -276,7 +287,21 @@ class Filtre:
     @staticmethod
     def critere(classe, table: str, portee: Portee):
         """Condition « client dans la portée » d'une table, ou None si la portée admet tous ses clients."""
-        col = classe.tenant_id
+        return Filtre.critere_colonne(classe.tenant_id, table, portee)
+
+    @staticmethod
+    def critere_fille(colonne, parente, portee: Portee | None):
+        """Condition d'une table fille : sa ligne parente est dans la portée. Sans portée : aucune ligne, comme
+        sous la Row-Level Security. None si la portée admet tous les clients de la table parente."""
+        if portee is None:
+            return false()
+        critere = Filtre.critere_colonne(parente.c.tenant_id, parente.name, portee)
+        if critere is None:
+            return None
+        return colonne.in_(select(parente.c.id).where(critere))
+
+    @staticmethod
+    def critere_colonne(col, table: str, portee: Portee):
         if portee.genre == ADMIN:
             if table in ADMIN_TOUS_CLIENTS:
                 return None
@@ -294,6 +319,22 @@ class Filtre:
         if etat.is_column_load:
             return      # relecture d'un objet déjà dans la session : il a passé le filtre à son chargement
         tables = self.tables_de(etat.statement)
+        if not tables:
+            return
+        # Tables filles (commentaires, événements d'un ticket, chaîne de possession...) : une requête de l'ORM qui
+        # les lit sans leur table parente reçoit le critère « ligne parente dans la portée ». Hors de l'ORM
+        # (SQL brut), rien ne peut être ajouté ici : seule la Row-Level Security de PostgreSQL les borne alors.
+        filles = self._filles
+        if etat.is_orm_statement and not etat.is_insert:
+            options = []
+            for table in sorted(tables & set(filles)):
+                classe, colonne, parente = filles[table]
+                critere = self.critere_fille(colonne, parente, portee)
+                if critere is not None:
+                    options.append(with_loader_criteria(classe, critere, include_aliases=True))
+            if options:
+                etat.statement = etat.statement.options(*options)
+        tables -= set(filles)
         if not tables:
             return
         noms = ", ".join(sorted(tables))

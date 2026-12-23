@@ -902,7 +902,20 @@ def _roles_base(settings: Settings, etat_seul: bool) -> int:
     if not settings.database_url_migrations:
         print("Rôles séparés : KERYX_DATABASE_URL_MIGRATIONS absent, un seul rôle sert les migrations et "
               "l'application (docs/exploitation.md, « Rôles PostgreSQL »).")
-        return 0
+        # Un seul rôle : la Row-Level Security ne le borne que s'il n'est ni superutilisateur ni BYPASSRLS.
+        try:
+            engine = make_engine(settings.database_url)
+            try:
+                with engine.connect() as c:
+                    attributs = roles_pg.contournement(c)
+            finally:
+                engine.dispose()
+        except SQLAlchemyError as exc:
+            print(f"Base injoignable ({type(exc).__name__}).", file=sys.stderr)
+            return 2 if etat_seul else 0
+        if attributs:
+            print(f"DÉFAUT : {roles_pg.message_contournement(attributs)}.", file=sys.stderr)
+        return 1 if (attributs and etat_seul) else 0
     try:
         if etat_seul:
             role, cree = roles_pg.nom_du_role(settings.database_url), False

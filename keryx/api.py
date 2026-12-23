@@ -100,6 +100,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.auto_create_schema:
         Base.metadata.create_all(engine)  # tests uniquement ; sinon `alembic upgrade head`
     SessionLocal = make_session_factory(engine)
+    if engine.dialect.name == "postgresql":
+        # Un rôle superutilisateur ou BYPASSRLS contourne la Row-Level Security sans aucune erreur : le dire au
+        # démarrage, clairement. Le démarrage continue (installation existante) ; « keryx roles-base --etat » le relève.
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from . import roles_pg
+        try:
+            with engine.connect() as connexion:
+                attributs = roles_pg.contournement(connexion)
+        except SQLAlchemyError:
+            attributs = []          # base injoignable : signalée par ailleurs, ce contrôle ne change pas le démarrage
+        if attributs:
+            log.error("CLOISONNEMENT AFFAIBLI : %s.", roles_pg.message_contournement(attributs))
     oidc_providers = load_providers(settings.oidc_providers, settings.oidc_allow_http)
     shared = (settings.rate_limit_backend or ("db" if settings.database_url.startswith("postgresql") else "memory")) == "db"
 
