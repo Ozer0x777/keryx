@@ -7,6 +7,7 @@ import { utcClock } from '../../dates.js'
 import { formatUtc } from '../../labels.js'
 import { exportDetail, exportTone } from '../../exportAudit.js'
 import { tacheTone, tachesVue } from '../../taches.js'
+import { controleDetail, controleTone } from '../../controleAudit.js'
 
 export default function System() {
   const [s, setS] = useState(null)
@@ -46,6 +47,8 @@ export default function System() {
   const ex = s ? exportDetail(s.audit_export) : null
   // Tâches de fond (ADR-0043) : bail, dernier passage, durée et dernière erreur de chacune, lus en base.
   const tf = s ? tachesVue(s.taches) : null
+  // Contrôle automatique du journal d'audit : vérification, rupture, dernier point de contrôle.
+  const ct = s ? controleDetail(s.audit_controle) : null
   return (
     <section className="card section" aria-label={tr("État du système")}>
       <header className="section-head"><h2>{tr("État du système")}</h2><button type="button" onClick={load}>{tr("Actualiser")}</button></header>
@@ -55,6 +58,7 @@ export default function System() {
         <dl className="status-list">
           {rows.map(([k, v]) => <div key={k}><dt>{tr(k)}</dt><dd><span className={`pill ${tone(v)}`}>{tr(v)}</span></dd></div>)}
           <div><dt>{tr("Export syslog")}</dt><dd><span className={`pill ${exportTone(s.syslog)}`}>{tr(s.syslog)}</span>{ex && ` · ${ex.fiable ? tr('{p}, rattrapage après panne', { p: ex.protocole }) : tr('{p}, livraison non garantie', { p: ex.protocole })}`}{ex && ex.retard > 0 && ` · ${tr('{n} entrée(s) en attente', { n: ex.retard })}`}</dd></div>
+          {ct && <div><dt>{tr("Contrôle du journal d'audit")}</dt><dd><span className={`pill ${controleTone(ct.etat)}`} data-testid="controle-journal">{tr(ct.etat)}</span>{ct.rompu && ct.seqDefaut != null && ` · ${tr('première entrée en défaut : {seq}', { seq: ct.seqDefaut })}`}{!ct.rompu && ct.point && ` · ${tr('dernier point de contrôle : entrée {seq}', { seq: ct.point.seq })}`}</dd></div>}
           <div><dt>{tr("Stockage des pièces")}</dt><dd><span className={`pill ${s.storage.includes('injoignable') ? 'danger' : 'ok'}`}>{tr(s.storage)}</span>{s.disk_free_mb != null && ` · ${tr('{free} Mo libres sur {total} Mo', { free: s.disk_free_mb, total: s.disk_total_mb })}`}</dd></div>
           <div><dt>{tr("Notifications en échec (24 h)")}</dt><dd><span className={`pill ${s.notifications_failed_24h ? 'danger' : 'ok'}`}>{s.notifications_failed_24h}</span></dd></div>
           <div><dt>{tr("Notifications en attente d'envoi depuis plus de 10 min")}</dt><dd><span className={`pill ${s.notifications_en_souffrance ? 'danger' : 'ok'}`}>{s.notifications_en_souffrance ?? 0}</span></dd></div>
@@ -102,6 +106,22 @@ export default function System() {
           )}
         </>}
       </>}
+      {ct && (
+        <p className="muted small">
+          {tr("Contrôle automatique du journal d'audit : la chaîne et les sceaux sont revérifiés depuis le dernier point de contrôle vérifié, puis un point de contrôle est posé, conservé et exporté avec le journal.")}{' '}
+          {ct.rompu && <><strong>{tr("Chaîne ROMPUE à l'entrée {seq} ({motif}), constatée le {d}. Prévenir le RSSI ; aucun point de contrôle n'est posé tant que la rupture n'est pas traitée.", { seq: ct.seqDefaut, motif: tr(ct.motif || ''), d: formatUtc(ct.rompuDepuis) })}</strong>{' '}</>}
+          {ct.verifieAt ? tr('Dernière vérification : {d} ({p}).', { d: formatUtc(ct.verifieAt), p: tr(ct.portee || '') }) : tr('Aucune vérification automatique pour le moment.')}{' '}
+          {ct.completeAt && <>{tr('Dernière vérification complète : {d}.', { d: formatUtc(ct.completeAt) })}{' '}</>}
+          {ct.point && <>{tr('Dernier point de contrôle ({d}) :', { d: formatUtc(ct.point.date) })} <span className="mono">{ct.point.valeur}</span>{'. '}</>}
+          {ct.point?.horodatage && <>{tr('Horodaté (RFC 3161) : {d}.', { d: formatUtc(ct.point.horodatage) })}{' '}</>}
+          {ct.fichier && <>{tr('Fichier externe : {f}.', { f: ct.fichier })}{' '}</>}
+          {ct.erreurFichier && <>{tr('Écriture du fichier externe en échec :')} <span className="mono">{ct.erreurFichier}</span>{'. '}</>}
+          {ct.erreurHorodatage && <>{tr("Horodatage du dernier point en échec :")} <span className="mono">{ct.erreurHorodatage}</span>{'. '}</>}
+          {ct.reprise && <>{tr("Reprise décidée le {d} après la rupture de l'entrée {seq} : ce qui précède n'est plus relu par la tâche.", { d: formatUtc(ct.reprise.date), seq: ct.reprise.seq })}{' '}</>}
+          {ct.portailsRompus.length > 0 && <><strong>{tr('Journal de portail rompu : {c}.', { c: ct.portailsRompus.map((p) => tr('{c} (entrée {seq})', { c: p.client, seq: p.seq })).join(', ') })}</strong>{' '}</>}
+          {ct.tache ? tr('Passage toutes les {h} h.', { h: ct.heures }) : tr("Ce processus ne lance pas le contrôle (KERYX_AUDIT_CONTROLE_S=0) : un autre processus doit le faire, ou la commande keryx controle-journal.")}
+        </p>
+      )}
       <h3>{tr("Rétention des alertes brutes")}</h3>
       <p className="muted small">{tr("Seules les alertes brutes des tickets clos, plus anciennes que la durée du client, sont supprimées. Les tickets, le registre des actions et les pièces sont conservés. La durée d'un client se règle dans sa fiche ; sans valeur propre, la durée par défaut ci-dessous s'applique.")}</p>
       {rs && (
