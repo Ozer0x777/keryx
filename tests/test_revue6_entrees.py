@@ -267,3 +267,78 @@ def test_f5_collecteur_d_un_ticket_ancien_relu_dans_l_alerte(app, db, world, ale
     db.commit()
     assert login(app, db, "analyst_acme").get("/api/v1/tickets/ACME-1").json()["collecteur"] == "wazuh-manager-01"
 
+
+# ------------------------------------------------------------------------------------------------ F6 : adresse du modèle
+def _dns_qui_change(monkeypatch, nom: str, premiere: str, suivantes: str) -> list:
+    """Le nom donne « premiere » à la première résolution, puis « suivantes » ; une adresse littérale reste elle-même."""
+    vrai, appels = socket.getaddrinfo, []
+
+    def faux(hote, port, *a, **kw):
+        if hote != nom:
+            return vrai(hote, port, *a, **kw)
+        appels.append(hote)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (premiere if len(appels) == 1 else suivantes, port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", faux)
+    return appels
+
+
+def test_f6_connexion_a_l_adresse_controlee_et_a_elle_seule(monkeypatch, settings):
+    """Le nom donne une adresse privée au contrôle puis une adresse publique : la connexion part vers l'adresse
+    contrôlée, le nom n'est résolu qu'une fois."""
+    appels = _dns_qui_change(monkeypatch, "modele.interne.test", "10.0.0.5", "8.8.8.8")
+    connexions = []
+
+    def faux_connect(self, adresse):
+        connexions.append(adresse)
+        raise ConnectionRefusedError("rien ne sort pendant l'essai")
+
+    monkeypatch.setattr(socket.socket, "connect", faux_connect)
+    s = dataclasses.replace(settings, llm_url="http://modele.interne.test:8080", llm_autoriser_public=False,
+                            llm_cle_api="cle-secrete-du-modele")
+    with pytest.raises(analyse_llm.ModeleInjoignable):
+        analyse_llm.appeler_modele(s, [{"role": "user", "content": "texte du ticket"}])
+    assert appels == ["modele.interne.test"]
+    assert connexions == [("10.0.0.5", 8080)]
+
+
+def test_f6_cle_et_texte_remis_a_l_adresse_controlee_sous_le_nom_regle(monkeypatch, settings):
+    """Le faux serveur du modèle écoute sur l'adresse jugée (127.0.0.1) : il reçoit l'appel, avec le nom réglé dans
+    l'en-tête Host, alors qu'une seconde résolution donnerait une autre adresse."""
+    modele = FakeLlm().start()
+    try:
+        appels = _dns_qui_change(monkeypatch, "modele.interne.test", "127.0.0.1", "8.8.8.8")
+        s = dataclasses.replace(settings, llm_url=f"http://modele.interne.test:{modele.port}", llm_cle_api=CLE, llm_delai_s=5)
+        rep = analyse_llm.appeler_modele(s, [{"role": "user", "content": "texte du ticket ACME-1"}])
+        assert rep["choices"][0]["message"]["content"].startswith("{")
+        recu = modele.requests[0]
+        assert recu["authorization"] == "Bearer " + CLE
+        assert {k.lower(): v for k, v in recu["headers"].items()}["host"] == f"modele.interne.test:{modele.port}"
+        assert appels == ["modele.interne.test"]
+    finally:
+        modele.stop()
+
+
+def _refuse_les_noms(vrai):
+    def faux(hote, port, *a, **kw):
+        if hote == "nom.inconnu.test":
+            raise AssertionError("le nom ne doit pas être résolu")
+        return vrai(hote, port, *a, **kw)
+    return faux
+
+
+def test_f6_sortie_commune_adresses_imposees(monkeypatch):
+    """requete(adresses=...) : la connexion ne part que vers ces adresses, dans l'ordre, sans résoudre le nom."""
+    modele = FakeLlm().start()
+    try:
+        monkeypatch.setattr(socket, "getaddrinfo", _refuse_les_noms(socket.getaddrinfo))
+        rep = sortie_http.requete("POST", f"http://nom.inconnu.test:{modele.port}/v1/chat/completions", corps=b"{}",
+                                  en_tetes={"Content-Type": "application/json"}, delai_s=5, max_octets=1_000_000,
+                                  contexte=sortie_http.contexte_tls(), adresses=["127.0.0.1"])
+        assert rep.statut == 200 and len(modele.requests) == 1
+        with pytest.raises(sortie_http.Injoignable):
+            sortie_http.requete("POST", f"http://nom.inconnu.test:{modele.port}/x", corps=b"{}", delai_s=5,
+                                max_octets=1000, contexte=sortie_http.contexte_tls(), adresses=[])
+    finally:
+        modele.stop()
+

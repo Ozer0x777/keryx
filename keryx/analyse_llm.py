@@ -803,6 +803,7 @@ class Destination:
     base: str             # schéma://hôte[:port][/préfixe], sans barre finale
     hote: str
     portee: str | None    # « locale », « privée » ou « publique » ; None : le nom d'hôte ne se résout pas
+    adresses: tuple[str, ...] = ()    # adresses jugées : la connexion ne part que vers elles (pas de seconde résolution)
 
 
 def _portee(adresse: str) -> str:
@@ -873,7 +874,7 @@ def controler_url(valeur: str | None, autoriser_public: bool = False) -> Destina
                 f"KERYX_LLM_URL désigne une adresse publique ({hote}) : https obligatoire, le texte des tickets et la "
                 "clé du serveur partiraient en clair.")
     nom = f"[{hote}]" if ":" in hote else hote
-    return Destination(f"{u.scheme}://{nom}{'' if port is None else f':{port}'}{chemin}", hote, portee)
+    return Destination(f"{u.scheme}://{nom}{'' if port is None else f':{port}'}{chemin}", hote, portee, tuple(adresses))
 
 
 def verifier_reglage(settings: Settings) -> Destination:
@@ -903,7 +904,9 @@ def etat_reglage(settings: Settings) -> str:
 
 # ---------------------------------------------------------------------------------------------- appel du modèle
 # L'appel passe par la sortie HTTP commune (keryx/sortie_http.py, ADR-0042) : http et https seulement, aucune redirection
-# suivie, aucun mandataire, connexion coupée à l'échéance, réponse bornée.
+# suivie, aucun mandataire, connexion coupée à l'échéance, réponse bornée. La connexion part vers les adresses que
+# controler_url vient de juger, sans seconde résolution du nom : un nom qui change d'adresse entre le contrôle et la
+# connexion (rebinding, DNS empoisonné) ne fait pas sortir le texte des tickets ni la clé du serveur.
 _ouvreur = sortie_http.ouvreur
 
 
@@ -925,10 +928,13 @@ def appeler_modele(settings: Settings, messages: list[dict]) -> dict:
         en_tetes["Authorization"] = "Bearer " + settings.llm_cle_api
     trop_lent = RuntimeError("Délai dépassé : le modèle n'a pas répondu à temps (KERYX_LLM_DELAI_S).")
     try:
+        contexte = sortie_http.contexte_tls()
         rep = sortie_http.requete("POST", destination.base + "/v1/chat/completions", en_tetes=en_tetes,
                                   corps=json.dumps(corps).encode("utf-8"), delai_s=max(1, settings.llm_delai_s),
                                   delai_connexion_s=DELAI_CONNEXION_S, max_octets=REPONSE_MAX_OCTETS,
-                                  fabrique_ouvreur=lambda sockets: _ouvreur(sockets))
+                                  contexte=contexte, adresses=destination.adresses,
+                                  fabrique_ouvreur=lambda sockets: _ouvreur(sockets, contexte, DELAI_CONNEXION_S,
+                                                                            destination.adresses))
     except sortie_http.RedirectionRefusee:   # jamais suivie : la clé et le texte du ticket ne vont qu'à l'adresse réglée
         raise RuntimeError(REDIRECTION) from None
     except sortie_http.DelaiDepasse:         # trop lent : pas une panne, inutile de rejouer sans fin

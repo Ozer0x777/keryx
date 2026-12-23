@@ -49,7 +49,9 @@ avec le motif) et de nouveau à chaque appel :
 - adresses de lien local (dont les services de métadonnées), non spécifiées, de multidiffusion ou réservées : toujours
   refusées ;
 - un nom d'hôte est jugé sur toutes ses adresses résolues. S'il ne se résout pas au démarrage, Keryx démarre, l'écrit
-  au journal, et l'analyse attend en file tant que le nom ne se résout pas.
+  au journal, et l'analyse attend en file tant que le nom ne se résout pas ;
+- la connexion part vers les adresses qui viennent d'être jugées, et vers elles seules : le nom n'est pas résolu une
+  seconde fois entre le contrôle et la connexion. Le nom réglé reste celui de l'en-tête `Host` et du certificat.
 
 Keryx ne suit aucune redirection du serveur du modèle : l'analyse passe en erreur (« Le serveur du modèle a répondu par
 une redirection »), et la clé n'est envoyée qu'à l'adresse réglée. Si un mandataire inverse devant le modèle redirige

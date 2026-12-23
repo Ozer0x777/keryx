@@ -144,6 +144,10 @@
   serveur de modèle désigné par l'exploitant, et vers lui seul ; il ne reste sur la machine que si ce serveur y est.
   Limites connues : entre le contrôle de l'adresse et la connexion, le nom d'hôte est résolu une seconde fois (un
   serveur de noms hostile pourrait répondre différemment) ; `http` en clair reste admis vers une adresse privée.
+  La première limite est levée par la revue de la 0.19.0 (constat F6, 23/12/2026) : `controler_url` rend les adresses
+  qu'il a jugées, et la sortie commune (`sortie_http.requete(adresses=...)`) ne se connecte qu'à elles, sans seconde
+  résolution ; le nom réglé reste celui de l'en-tête `Host` et de la vérification du certificat. Tests :
+  `tests/test_revue6_entrees.py`.
   Exigences rattachées, lues par extraits et à relire avant inscription dans la matrice : RFC 9110, section 15.4
   (une redirection suivie ne doit pas emporter `Authorization`) ; OWASP ASVS 5.0.0, 1.3.6 (requêtes forgées côté
   serveur) et 12.3.1 (protocole chiffré pour les connexions sortantes) ; PDIS IV.3.8.e, d'après

@@ -27,7 +27,9 @@
      `Authorization` » aurait été du code de sécurité que rien n'exerce.
   3. **Trois niveaux dans le module**, parce que les connecteurs n'ont pas les mêmes besoins :
      - `requete()` et `ClientSortie` : une requête, une réponse bornée ; la connexion est coupée à l'échéance par
-       un minuteur, en-têtes au goutte à goutte compris. Modèle de langage, horodatage RFC 3161, OIDC, stockage S3 ;
+       un minuteur, en-têtes au goutte à goutte compris. Modèle de langage, horodatage RFC 3161, OIDC, stockage S3.
+       Depuis la revue de la 0.19.0, `requete(adresses=...)` impose les adresses de connexion : le connecteur du
+       modèle de langage, qui juge chaque adresse résolue, ne se connecte qu'aux adresses jugées ;
      - `connecter()`, `echanger()`, `lire_borne()` : la connexion reste entre les mains du connecteur, qui a résolu
        et contrôlé chaque adresse lui-même, sans seconde résolution de nom. Indexeur et API Wazuh, envoi des règles,
        astreinte ;
