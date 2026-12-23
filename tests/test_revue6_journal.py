@@ -118,23 +118,25 @@ def test_m2_ligne_syslog_date_et_sceau_neutralises():
 
 
 def test_m2_portail_sans_cle_aucune_ligne_forgee_dans_le_flux(app, db, world, settings):
-    """Portail sans clé de scellement déclarée (entrées non vérifiées) : ce qu'il renvoie est copié, puis exporté
-    sur une seule ligne, avec son origine."""
+    """Portail sans clé de scellement déclarée (entrées non vérifiées) : une entrée dont la date porte une ligne
+    syslog est refusée au rapatriement (rupture signalée), et rien de forgé ne sort dans le flux."""
     p = _portail(app, db, world, None)
     ts = "2026-12-23T09:00:00Z\n<110>1 x"
     entree = _entree_scellee(b"x" * 32, 1, audit.GENESIS, ts)
-    assert synchro.rapatrier_audit(app.state.SessionLocal, app.state.box, _Http([entree]), {}, p.id) == 1
+    assert synchro.rapatrier_audit(app.state.SessionLocal, app.state.box, _Http([entree]), {}, p.id) == 0
+    db.expire_all()
+    assert db.get(type(p), p.id).audit_rompu_seq == 1
     with RecepteurFlux(cadrage="lf") as r:
         ex = export_audit.Exportateur(dataclasses.replace(settings, syslog_host=r.hote, syslog_port=r.port,
                                                           syslog_transport="tcp", syslog_cadrage="lf", syslog_poll_s=0),
                                       app.state.SessionLocal)
         try:
             assert ex.cycle() is True
-            lignes = r.attendre(lambda x: 'origine="portail:ACME:1"' in x, delai=5)
+            lignes = r.attendre(lambda x: "portail.audit_rompu" in x, delai=5)
         finally:
             ex.arreter()
     assert all(x.startswith("<110>1 ") and "AUDIT [keryx@32473 " in x for x in lignes), lignes
-    assert [x for x in lignes if 'origine="portail:ACME:1"' in x][0].startswith("<110>1 - ")
+    assert not [x for x in lignes if 'origine="portail:ACME:1"' in x]
 
 
 # ---------------------------------------------------------------------------------------------- M3
