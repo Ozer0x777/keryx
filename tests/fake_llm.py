@@ -3,7 +3,8 @@ externe.
 
 Serveur HTTP sur la boucle locale qui imite le seul appel que Keryx émet : `POST /v1/chat/completions` (API compatible
 OpenAI). Ce n'est PAS un modèle : il vérifie la tenue de Keryx face à un serveur défaillant ou malveillant
-(redirections, réponse au goutte à goutte, réponse géante), pas la qualité d'une analyse.
+(redirections, réponse au goutte à goutte, réponse géante, réponse hostile réglée par le test), pas la qualité d'une
+analyse.
 
 Trois pièces : `FakeLlm` (le serveur du modèle), `Temoin` (un second serveur, d'une autre origine, qui enregistre tout
 ce qu'il reçoit : cible des redirections, ou faux mandataire) et `FauxFtp` (une prise en écoute qui compte les
@@ -28,6 +29,14 @@ def reponse_modele(fait: str = "Échecs d'authentification SSH pour root.") -> b
                               "raisonnement": "Le fait 1 montre des échecs répétés."}],
                "confiance": "moyenne", "elements_manquants": [], "demande_logs": None}
     return json.dumps({"choices": [{"message": {"content": json.dumps(contenu, ensure_ascii=False)}, "finish_reason": "stop"}],
+                       "usage": {"prompt_tokens": 1200}}).encode()
+
+
+def enveloppe(contenu, **message) -> bytes:
+    """Réponse d'un serveur compatible OpenAI autour d'un contenu choisi par le test (objet, liste ou texte brut).
+    message : clés ajoutées au message (tool_calls, function_call…), comme le ferait un modèle hostile."""
+    texte = contenu if isinstance(contenu, str) else json.dumps(contenu, ensure_ascii=False)
+    return json.dumps({"choices": [{"message": {"role": "assistant", "content": texte, **message}, "finish_reason": "stop"}],
                        "usage": {"prompt_tokens": 1200}}).encode()
 
 
@@ -120,10 +129,14 @@ class FauxFtp:
 class FakeLlm(_Serveur):
     """Modes : ok | redirect_301 | redirect_302 | redirect_303 | redirect_307 | redirect_308 | redirect_ftp | lent
     (corps au goutte à goutte) | lent_entetes (en-têtes au goutte à goutte) | geant (plus de 4 Mo) | junk | 503.
-    `cible` : adresse envoyée dans Location par les modes de redirection. `requests` garde chaque requête reçue."""
+    `cible` : adresse envoyée dans Location par les modes de redirection. `requests` garde chaque requête reçue ;
+    `corps_recus` garde le JSON de chaque requête. `reponse` : corps renvoyé à la place de l'analyse valide, en mode
+    ok (réponse hostile du modèle : voir `enveloppe`)."""
 
     def __init__(self, port: int = 0, cible: str = "http://localhost:9/vol"):
         self.mode, self.cible, self.requests = "ok", cible, []
+        self.reponse: bytes | None = None
+        self.corps_recus: list = []
         self.goutte_s, self.duree_lente_s = 0.2, 8.0
         outer = self
 
@@ -162,6 +175,10 @@ class FakeLlm(_Serveur):
                 corps = self.rfile.read(n) if n else b""
                 outer.requests.append({"method": "POST", "path": self.path, "headers": dict(self.headers),
                                        "authorization": self.headers.get("Authorization"), "octets": len(corps)})
+                try:
+                    outer.corps_recus.append(json.loads(corps))
+                except ValueError:
+                    outer.corps_recus.append(None)
                 mode = outer.mode
                 if mode.startswith("redirect_"):
                     ftp = mode == "redirect_ftp"
@@ -181,7 +198,7 @@ class FakeLlm(_Serveur):
                 if mode == "lent_entetes":
                     self.wfile.write(b"HTTP/1.1 200 OK\r\n")
                     return self._goutte(b"X-Attente: 1\r\n")
-                self._send(200, reponse_modele())
+                self._send(200, outer.reponse if outer.reponse is not None else reponse_modele())
 
             def do_GET(self):
                 outer.requests.append({"method": "GET", "path": self.path, "headers": dict(self.headers),
