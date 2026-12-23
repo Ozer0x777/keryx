@@ -27,7 +27,7 @@ export default function Audit() {
           {chain && (chain.chain_ok
             ? <p className="banner ok">{tr('Chaîne intègre : {n} entrées vérifiées (scellement HMAC).', { n: chain.entries })}</p>
             : <p className="banner danger">{tr("Chaîne ROMPUE à l'entrée {seq}. Prévenir le RSSI.", { seq: chain.first_broken_seq })}</p>)}
-          <p className="muted small">{tr("Pour détecter une suppression des dernières entrées, comparer avec un point de contrôle archivé hors de Keryx (")}<span className="mono">{tr("keryx checkpoint")}</span>{tr("). L'export syslog vers Wazuh, en UDP et sans garantie de livraison, n'est qu'un complément : il ne remplace pas ce point de contrôle.")}</p>
+          <p className="muted small">{tr("Pour détecter une suppression des dernières entrées, comparer avec un point de contrôle archivé hors de Keryx (")}<span className="mono">{tr("keryx checkpoint")}</span>{tr("). L'export syslog vers Wazuh n'est qu'un complément, le récepteur n'accusant pas réception : il ne remplace pas ce point de contrôle.")}</p>
         </div>
       </section>
       <section className="card section" aria-label={tr("Point de contrôle")}>
