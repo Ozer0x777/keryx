@@ -3,6 +3,11 @@
 Source de vérité : `keryx/models.py` ; évolutions uniquement par migration Alembic (ADR-0005).
 Identifiants UUIDv7 (RFC 9562), dates en UTC (RFC 3339).
 
+Toute table qui porte un `tenant_id` est bornée aux clients de la session par le filtre de l'ORM
+(`keryx/portee.py`, ADR-0044), sauf `user_tenants`, la table des droits. Une table nouvelle à `tenant_id` est
+filtrée d'office et s'inscrit dans `tests/test_portee_orm.py` ; les tables filles sans `tenant_id` (commentaires,
+événements) restent protégées par le chargement de leur ticket.
+
 | Table | Rôle | Exigences |
 |---|---|---|
 | `tenants` | Client / commanditaire, compteur des références (`ACME-12`, incrément atomique), grille de gravité, contacts de notification | PDIS IV.3.8.g, IV.2.1.bb, IV.2.1.e/r/s, IV.2.3.g |
