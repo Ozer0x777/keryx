@@ -20,6 +20,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus.doctemplate import LayoutError
 from reportlab.platypus import (KeepTogether, ListFlowable, ListItem, Paragraph, SimpleDocTemplate, Spacer, Table,
                                 TableStyle)
 
@@ -76,48 +77,59 @@ INK, MUTED, LINE, SOFT = colors.HexColor("#16191F"), colors.HexColor("#5B6472"),
 class _Html(HTMLParser):
     """HTML assaini des tickets réduit à des blocs (paragraphes, titres, listes, code) en balisage reportlab."""
     BLOCKS = {"p", "div", "h1", "h2", "h3", "h4", "li", "pre", "blockquote", "tr"}
+    INLINE = {"b": "b", "strong": "b", "i": "i", "em": "i", "code": "font"}
 
     def __init__(self, mono: str):
         super().__init__(convert_charrefs=True)
         self.mono, self.blocks, self.cur, self.kind, self.pre = mono, [], [], "p", 0
+        # Balises en ligne ouvertes (nom reportlab, balise d'ouverture). Un bloc dans du gras (<b><p>…</p></b>) est du
+        # HTML que l'assainissement garde : chaque bloc devient un paragraphe reportlab, qui doit se suffire. Elles sont
+        # donc refermées à la fin de chaque bloc et rouvertes au début du suivant.
+        self.ouvertes: list[tuple[str, str]] = []
+        self.contenu = False             # le bloc en cours porte autre chose que des balises en ligne
 
     def flush(self):
         text = "".join(self.cur).strip()
-        if text:
-            self.blocks.append((self.kind, text))
-        self.cur, self.kind = [], "p"
+        if text and self.contenu:
+            self.blocks.append((self.kind, text + "".join(f"</{nom}>" for nom, _ in reversed(self.ouvertes))))
+        self.cur, self.kind, self.contenu = [ouverture for _, ouverture in self.ouvertes], "p", False
 
     def handle_starttag(self, tag, attrs):
         if tag in self.BLOCKS:
             self.flush()
             self.kind = {"h1": "h", "h2": "h", "h3": "h", "h4": "h", "li": "li", "pre": "pre"}.get(tag, "p")
             self.pre += tag == "pre"
-        elif tag in ("b", "strong"):
-            self.cur.append("<b>")
-        elif tag in ("i", "em"):
-            self.cur.append("<i>")
-        elif tag == "code":
-            self.cur.append(f'<font name="{self.mono}">')
+        elif tag in self.INLINE:
+            nom = self.INLINE[tag]
+            ouverture = f'<font name="{self.mono}">' if nom == "font" else f"<{nom}>"
+            self.cur.append(ouverture)
+            self.ouvertes.append((nom, ouverture))
         elif tag == "br":
             self.cur.append("<br/>")
+            self.contenu = True
         elif tag == "img":
             self.cur.append("[image]")
+            self.contenu = True
         elif tag in ("td", "th"):
-            self.cur.append(" | " if self.cur else "")
+            self.cur.append(" | " if self.contenu else "")
 
     def handle_endtag(self, tag):
         if tag in self.BLOCKS:
-            self.pre -= tag == "pre"
+            self.pre = max(0, self.pre - (tag == "pre"))
             self.flush()
-        elif tag in ("b", "strong"):
-            self.cur.append("</b>")
-        elif tag in ("i", "em"):
-            self.cur.append("</i>")
-        elif tag == "code":
-            self.cur.append("</font>")
+        elif tag in self.INLINE:
+            nom = self.INLINE[tag]
+            if all(n != nom for n, _ in self.ouvertes):
+                return                   # fermeture sans ouverture : ignorée
+            while True:                  # balises mal emboîtées : tout ce qui a été ouvert depuis est refermé avec elle
+                ouverte, _ = self.ouvertes.pop()
+                self.cur.append(f"</{ouverte}>")
+                if ouverte == nom:
+                    break
 
     def handle_data(self, data):
         t = txt(data)
+        self.contenu = self.contenu or bool(t.strip())
         self.cur.append(t.replace("\n", "<br/>") if self.pre else t)
 
     def close(self):
@@ -132,6 +144,20 @@ def _balance(markup: str) -> str:
         markup += close * max(0, markup.count(tag) - markup.count(close))
     markup += "</font>" * max(0, markup.count("<font ") - markup.count("</font>"))
     return markup
+
+
+# Une ligne de tableau ne se coupe pas d'une page à l'autre : une cellule plus haute que la page fait échouer la mise en
+# page (LayoutError). Une cellule est donc répartie sur plusieurs lignes dès qu'elle dépasse cette hauteur, prise bien
+# en dessous de la hauteur utile d'une page (266 mm) pour laisser la place de l'en-tête répété et des marges de cellule.
+HAUTEUR_CELLULE = 200 * mm
+MARGES_CELLULE = 12                      # marges gauche et droite d'une cellule de tableau reportlab (6 points chacune)
+LARGEUR_UTILE = 180 * mm
+LARGEUR_CLE = 55 * mm
+CELLULE_COURTE = 150                     # caractères : en dessous, et sans retour à la ligne, une cellule tient toujours
+
+
+class MiseEnPageImpossible(Exception):
+    """Le document n'a pas pu être mis en page (contenu que reportlab refuse malgré les précautions prises ici)."""
 
 
 class Pdf:
@@ -170,11 +196,33 @@ class Pdf:
             muted = True
         self.story.append(Paragraph(txt(t).replace("\n", "<br/>"), self.st["muted" if muted else "p"]))
 
+    def _cellule(self, markup: str, largeur: float) -> list:
+        """Paragraphe d'une cellule, réparti en plusieurs paragraphes si sa hauteur dépasse HAUTEUR_CELLULE. Rien
+        n'est retiré du texte : la suite va dans les lignes suivantes du tableau."""
+        para = Paragraph(markup, self.st["cell"])
+        if len(markup) <= CELLULE_COURTE and "<br/>" not in markup:
+            return [para]
+        largeur = max(20.0, largeur - MARGES_CELLULE)
+        morceaux = []
+        for _ in range(1000):
+            if para.wrap(largeur, HAUTEUR_CELLULE)[1] <= HAUTEUR_CELLULE:
+                break
+            coupe = para.split(largeur, HAUTEUR_CELLULE)
+            if len(coupe) != 2:
+                break
+            morceaux.append(coupe[0])
+            para = coupe[1]
+        return morceaux + [para]
+
     def kv(self, pairs):
-        rows = [[Paragraph(txt(k), self.st["cellb"]), Paragraph(txt(v if v not in (None, "") else "—").replace("\n", "<br/>"), self.st["cell"])]
-                for k, v in pairs]
+        rows = []
+        for k, v in pairs:
+            valeur = self._cellule(txt(v if v not in (None, "") else "—").replace("\n", "<br/>"),
+                                   LARGEUR_UTILE - LARGEUR_CLE - MARGES_CELLULE)
+            rows.append([Paragraph(txt(k), self.st["cellb"]), valeur[0]])
+            rows += [[Paragraph(txt(k) + " (suite)", self.st["cellb"]), suite] for suite in valeur[1:]]
         if rows:
-            t = Table(rows, colWidths=[55 * mm, None], hAlign="LEFT")
+            t = Table(rows, colWidths=[LARGEUR_CLE, None], hAlign="LEFT")
             t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
                                    ("TOPPADDING", (0, 0), (-1, -1), 2), ("LINEBELOW", (0, 0), (-1, -1), 0.25, LINE)]))
             self.story.append(t)
@@ -184,9 +232,12 @@ class Pdf:
             self.p(vide, muted=True)
             return
         data = [[Paragraph(txt(h), self.st["cellb"]) for h in headers]]
-        data += [[Paragraph(txt(c if c not in (None, "") else "—"), self.st["cell"]) for c in r] for r in rows]
         widths = widths or [1] * len(headers)       # des paragraphes en cellule exigent des largeurs connues
-        w = [180 * mm * x / sum(widths) for x in widths]
+        w = [LARGEUR_UTILE * x / sum(widths) for x in widths]
+        for r in rows:
+            cellules = [self._cellule(txt(c if c not in (None, "") else "—"), w[min(j, len(w) - 1)]) for j, c in enumerate(r)]
+            for i in range(max(len(c) for c in cellules) if cellules else 0):
+                data.append([c[i] if i < len(c) else Paragraph("", self.st["cell"]) for c in cellules])
         t = Table(data, colWidths=w, repeatRows=1, hAlign="LEFT")
         t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("BACKGROUND", (0, 0), (-1, 0), SOFT),
                                ("LINEBELOW", (0, 0), (-1, -1), 0.25, LINE), ("TOPPADDING", (0, 0), (-1, -1), 2),
@@ -247,7 +298,10 @@ class Pdf:
         doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=16 * mm,
                                 bottomMargin=15 * mm, title=self.titre, author="Keryx", creator="Keryx",
                                 pageCompression=rl_config.pageCompression)
-        doc.build(self.story, onFirstPage=self._page, onLaterPages=self._page)
+        try:
+            doc.build(self.story, onFirstPage=self._page, onLaterPages=self._page)
+        except (LayoutError, ValueError) as exc:     # ValueError : balisage de paragraphe refusé par reportlab
+            raise MiseEnPageImpossible(type(exc).__name__) from exc
         return buf.getvalue()
 
 
