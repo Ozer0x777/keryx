@@ -130,6 +130,12 @@ NOUVEAU=1
 if [ -f "$ENVF" ]; then
     NOUVEAU=0
     titre "Fichier .env existant : il est conservé tel quel, les réponses données en variables ne le modifient pas"
+    # Mise à jour depuis une version antérieure à la 0.19.0 : mot de passe du rôle applicatif de la base (ADR-0045).
+    # Ajouté avant toute commande « docker compose », qui l'exige ; le rôle est créé au démarrage (service migrations).
+    if ! env_a POSTGRES_APP_PASSWORD; then
+        env_ajouter POSTGRES_APP_PASSWORD "$(alea 24)" "Rôle applicatif de la base (keryx_app), sans droit sur le schéma : l'API, le worker et la sauvegarde (ADR-0045)"
+        dire "   POSTGRES_APP_PASSWORD ajouté à .env : l'API, le worker et la sauvegarde passent au rôle keryx_app."
+    fi
     for paire in "KERYX_DOMAIN=$D_DOMAINE" "KERYX_HTTPS_MODE=$D_MODE" "KERYX_SSO_DOMAIN=$D_SSO" "KERYX_HTTP_PORT=$D_HTTP" \
                  "KERYX_HTTPS_PORT=$D_HTTPS" "KERYX_ACME_CA=$D_ACME_CA"; do
         v=${paire%%=*}; _donne=${paire#*=}; _garde=$(env_lire "$v")
@@ -279,7 +285,7 @@ cosign_verify() {
     if cosign_local; then cosign verify "$@"; else docker run --rm "$COSIGN_IMAGE" verify "$@"; fi
 }
 if [ "$NOUVEAU" = 1 ]; then PUBLIEE=$D_IMAGE; else PUBLIEE=$(env_lire KERYX_IMAGE); fi
-dc_init() { if [ "$NOUVEAU" = 1 ]; then env KERYX_SECRET_KEY=construction POSTGRES_PASSWORD=construction KERYX_IMAGE="$PUBLIEE" docker compose "$@"; else dc "$@"; fi; }
+dc_init() { if [ "$NOUVEAU" = 1 ]; then env KERYX_SECRET_KEY=construction POSTGRES_PASSWORD=construction POSTGRES_APP_PASSWORD=construction KERYX_IMAGE="$PUBLIEE" docker compose "$@"; else dc "$@"; fi; }
 if [ -n "$PUBLIEE" ]; then
     case "$PUBLIEE" in *[!A-Za-z0-9./_-]*) erreur "KERYX_IMAGE invalide : « $PUBLIEE »." ;; esac
     dc_init pull keryx
@@ -345,7 +351,10 @@ KERYX_CADDY_UID=$CUID
 KERYX_CADDY_GID=$CGID
 
 KERYX_SECRET_KEY=$CLE
+# Base de données, deux rôles (ADR-0045) : keryx possède le schéma et n'est employé que par les migrations ;
+# keryx_app, sans droit sur le schéma, sert l'API, le worker et la sauvegarde.
 POSTGRES_PASSWORD=$(alea 24)
+POSTGRES_APP_PASSWORD=$(alea 24)
 
 # Sorties réseau de Keryx (SMTP, horodatage, indexeur Wazuh, syslog, VirusTotal) : fermées si true.
 KERYX_SORTIE_FERMEE=$FERMEE
@@ -438,7 +447,7 @@ if [ -n "$NOM" ]; then
         || erreur "droits des fichiers de synchro/ impossibles à régler."
 fi
 dc up -d postgres keryx caddy
-attendre "Keryx (migrations, /healthz)" 180 sain keryx || { dc logs --tail 40 keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
+attendre "Keryx (migrations, /healthz)" 180 sain keryx || { dc logs --tail 40 migrations keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
 
 # Autorité privée : Keryx doit reconnaître le certificat du reverse proxy pour joindre Keycloak par son adresse
 # publique (mode local : autorité interne de Caddy ; mode fourni : déposer l'autorité dans certs/ca.crt).

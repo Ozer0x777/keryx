@@ -531,6 +531,38 @@ def test_roles_base_refuse_un_seul_role_pour_les_deux_urls(monkeypatch, capsys):
     assert "distinct" in capsys.readouterr().err
 
 
+def test_kit_docker_seul_le_service_des_migrations_recoit_le_role_proprietaire():
+    """Kit Docker : keryx, worker et sauvegarde se connectent avec le rôle applicatif et attendent la réussite du
+    service des migrations, seul à recevoir le mot de passe du rôle propriétaire ; install.sh produit le mot de
+    passe du rôle applicatif, y compris pour un .env existant."""
+    import yaml
+    kit = RACINE / "deploy" / "docker"
+    compose = yaml.safe_load((kit / "docker-compose.yml").read_text())
+    services = compose["services"]
+    m = services["migrations"]
+    assert "keryx:${POSTGRES_PASSWORD" in m["environment"]["KERYX_DATABASE_URL_MIGRATIONS"]
+    assert "keryx_app:${POSTGRES_APP_PASSWORD" in m["environment"]["KERYX_DATABASE_URL"]
+    assert m["restart"] == "no" and "roles-base" in m["command"][-1] and "alembic upgrade head" in m["command"][-1]
+    assert m["command"][-1].index("roles-base") < m["command"][-1].index("alembic")
+    assert list(m["networks"]) == ["migrations-postgres"] and compose["networks"]["migrations-postgres"]["internal"] is True
+    assert m["cap_drop"] == ["ALL"] and m["read_only"] is True and m["user"] == "10001:10001"
+    for nom in ("keryx", "worker", "sauvegarde"):
+        env = services[nom]["environment"]
+        assert "keryx_app:${POSTGRES_APP_PASSWORD" in env["KERYX_DATABASE_URL"], nom
+        assert "KERYX_DATABASE_URL_MIGRATIONS" not in env, nom
+        assert not any("${POSTGRES_PASSWORD" in str(v) for v in env.values()), nom
+        assert "migrations-postgres" not in services[nom]["networks"], nom
+    for nom in ("keryx", "sauvegarde"):
+        assert services[nom]["depends_on"]["migrations"]["condition"] == "service_completed_successfully"
+    assert services["worker"]["depends_on"]["keryx"]["condition"] == "service_healthy"
+    install = (kit / "install.sh").read_text()
+    assert "POSTGRES_APP_PASSWORD=$(alea 24)" in install                       # installation neuve
+    assert 'env_ajouter POSTGRES_APP_PASSWORD "$(alea 24)"' in install         # .env d'une version antérieure
+    assert install.index("env_ajouter POSTGRES_APP_PASSWORD") < install.index("dc_init pull keryx")
+    assert "POSTGRES_APP_PASSWORD=construction" in install
+    assert "POSTGRES_APP_PASSWORD=" in (kit / ".env.example").read_text()
+
+
 def test_sans_effet_sous_sqlite(tmp_path, monkeypatch, capsys):
     """SQLite : aucune instruction n'est envoyée pour la portée, la commande des rôles ne fait rien, la RLS non plus."""
     url = f"sqlite:///{tmp_path}/s.db"
