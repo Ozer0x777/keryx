@@ -720,12 +720,24 @@ def register(app, ctx) -> None:
         return {"status": "ok"}
 
     # ---------------------------------------------------------------- profil (chacun, son propre compte)
+    # Mots de passe actuels faux présentés depuis une session ouverte : comptés par compte, comme à la connexion
+    # (KERYX_LOGIN_USER_LIMIT en 5 minutes). Une session volée ne sert pas à deviner le mot de passe. [ASVS 6.3.1]
+    mdp_actuel_echecs = ctx.limiter("mot_de_passe_actuel", settings.login_user_limit, 300)
+
+    def mot_de_passe_actuel(db: DbSession, user: User, propose: str, action_echec: str, message: str) -> None:
+        """Vérifie le mot de passe actuel du compte de la session ; lève 429 quand les échecs récents atteignent la
+        limite (avant toute vérification), 403 et une entrée d'audit quand il est faux."""
+        if mdp_actuel_echecs.atteint(user.id, db):
+            raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
+        if not security.verify_password(user.password_hash, propose):
+            mdp_actuel_echecs.noter(user.id, db)
+            audit.record(db, user.username, action_echec, "user", user.id)
+            commit(db)
+            raise HTTPException(403, message)
+
     @app.post("/api/v1/me/password")
     def change_password(body: ChangePasswordIn, request: Request, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        if not security.verify_password(user.password_hash, body.current):
-            audit.record(db, user.username, "auth.password_change_failed", "user", user.id)
-            commit(db)
-            raise HTTPException(403, "Mot de passe actuel incorrect.")
+        mot_de_passe_actuel(db, user, body.current, "auth.password_change_failed", "Mot de passe actuel incorrect.")
         user.password_hash = security.hash_password(body.new)
         # Les autres sessions de ce compte sont fermées (la session courante est conservée).
         current = ctx.session_from_cookie(request, db)
@@ -737,8 +749,7 @@ def register(app, ctx) -> None:
 
     @app.post("/api/v1/me/recovery-codes")
     def regen_codes(body: RegenCodesIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        if not security.verify_password(user.password_hash, body.password):
-            raise HTTPException(403, "Mot de passe incorrect.")
+        mot_de_passe_actuel(db, user, body.password, "auth.recovery_codes_failed", "Mot de passe incorrect.")
         plain, hashed = security.new_recovery_codes()
         user.recovery_codes = hashed
         audit.record(db, user.username, "auth.recovery_codes_regenerated", "user", user.id)

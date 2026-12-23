@@ -108,6 +108,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     login_ip_limiter = limiter("login_ip", settings.login_ip_limit, 300)
     login_user_limiter = limiter("login_user", settings.login_user_limit, 300)
+    # Mots de passe faux, comptés à part (keryx/routes_auth.py) : par couple (identifiant, adresse), et en tout par
+    # identifiant avec un plafond dix fois plus haut. Un inconnu ne peut pas fermer la porte au titulaire.
+    login_echecs = limiter("login_echec", settings.login_user_limit, 300)
+    login_echecs_total = limiter("login_echec_total", settings.login_user_limit * 10, 300)
 
     # Pas d'interface Swagger : elle charge ses scripts depuis un CDN (aucun service externe).
     @contextlib.asynccontextmanager
@@ -377,6 +381,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         get_db=get_db, current_user=current_user, commit=commit, session_from_cookie=_session_from_cookie,
         set_cookie=_set_cookie, SESSION_COOKIE=SESSION_COOKIE, CSRF_COOKIE=CSRF_COOKIE, client_ip=client_ip,
         sso_only=sso_only, limiter=limiter, login_ip_limiter=login_ip_limiter, login_user_limiter=login_user_limiter,
+        login_echecs=login_echecs, login_echecs_total=login_echecs_total,
         require_role=require_role, admin_guard=admin_guard, require_objets_communs=require_objets_communs,
         couvre_tous_les_clients=couvre_tous_les_clients, visible_tenant_ids=visible_tenant_ids,
         load_ticket=load_ticket, verrouiller_ticket=verrouiller_ticket, load_attachment=load_attachment,

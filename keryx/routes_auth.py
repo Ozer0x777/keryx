@@ -62,6 +62,7 @@ def register(app, ctx) -> None:
     settings, box, get_db, current_user, commit = ctx.settings, ctx.box, ctx.get_db, ctx.current_user, ctx.commit
     client_ip, sso_only, couvre_tous_les_clients = ctx.client_ip, ctx.sso_only, ctx.couvre_tous_les_clients
     login_ip_limiter, login_user_limiter = ctx.login_ip_limiter, ctx.login_user_limiter
+    login_echecs, login_echecs_total = ctx.login_echecs, ctx.login_echecs_total
     _session_from_cookie, _set_cookie = ctx.session_from_cookie, ctx.set_cookie
     SESSION_COOKIE, CSRF_COOKIE = ctx.SESSION_COOKIE, ctx.CSRF_COOKIE
 
@@ -69,10 +70,24 @@ def register(app, ctx) -> None:
         user.locked_until = utcnow() + timedelta(minutes=settings.lockout_minutes)
         user.failed_attempts = 0
 
+    def essais_epuises(identifiant: str, ip: str, db: DbSession) -> bool:
+        """Limite des mots de passe faux pour un identifiant [ASVS 5.0.0 6.3.1, 6.1.1], décidée avant toute
+        vérification, donc sans rien dire du mot de passe présenté.
+
+        Seuls les échecs sont comptés, par couple (identifiant, adresse) : `KERYX_LOGIN_USER_LIMIT` en 5 minutes.
+        Un inconnu qui épuise ses essais ne ferme donc pas la porte au titulaire, qui vient d'une autre adresse.
+        Les échecs de toutes les adresses sont aussi comptés par identifiant, avec un plafond dix fois plus haut :
+        une fois atteint (essais répartis sur beaucoup d'adresses), une adresse est refusée dès son premier échec
+        dans la fenêtre. Une adresse sans échec garde toujours un essai : le titulaire entre avec le bon mot de
+        passe, et la devinette répartie tombe à un essai par adresse et par fenêtre."""
+        echecs = login_echecs.compte(f"{identifiant}|{ip}", db)
+        return echecs >= login_echecs.limit or (echecs > 0 and login_echecs_total.atteint(identifiant, db))
+
     @app.post("/api/v1/auth/login")
     def login(body: LoginIn, request: Request, response: Response, db: DbSession = Depends(get_db)):
         ip = client_ip(request)
-        if not login_ip_limiter.allow(ip, db) or not login_user_limiter.allow(body.username.lower(), db):
+        identifiant = body.username.lower()
+        if not login_ip_limiter.allow(ip, db) or essais_epuises(identifiant, ip, db):
             raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
         now = utcnow()
         db.execute(delete(Session).where(Session.expires_at < now))  # ménage des sessions expirées
@@ -91,7 +106,9 @@ def register(app, ctx) -> None:
         ok = ok and modes.role_admis(settings.mode, user.role)
         if not user or not user.active or locked or not ok:
             # Pas de verrouillage sur le mot de passe (sinon n'importe qui bloquerait un compte) :
-            # la limitation par identifiant et par IP freine la force brute.
+            # la limitation par identifiant et par IP freine la force brute. Seul cet échec est compté.
+            login_echecs.noter(f"{identifiant}|{ip}", db)
+            login_echecs_total.noter(identifiant, db)
             audit.record(db, body.username, "auth.login_failed", "user", user.id if user else None, None,
                          {"ip": ip, "locked": locked})
             commit(db)
@@ -222,8 +239,18 @@ def register(app, ctx) -> None:
         user = db.get(User, s.user_id)
         if user is None or not user.active:
             raise HTTPException(401, "Étape mot de passe requise.")
+        jeton, compte = s.token_hash, user.id
         if not login_ip_limiter.allow(ip, db) or not login_user_limiter.allow(user.username.lower(), db):
             raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
+        # Verrou sur la ligne du compte jusqu'à la fin de la requête : les essais simultanés d'un même compte passent
+        # un par un. Chacun relit le verrouillage, l'anti-rejeu TOTP, les codes de secours restants et sa session
+        # intermédiaire, que l'essai précédent a pu changer ou fermer. [ASVS 5.0.0 6.3.1, 15.4]
+        user = db.scalars(select(User).where(User.id == compte).with_for_update(of=User)
+                          .execution_options(populate_existing=True)).first()
+        s = db.scalars(select(Session).where(Session.token_hash == jeton, Session.stage == "password")
+                       .execution_options(populate_existing=True)).first()
+        if user is None or not user.active or s is None:
+            raise HTTPException(401, "Étape mot de passe requise.")
         if not user.enrolled:
             raise HTTPException(401, "Enrôlement de la double authentification requis.")
         if sso_only(user):  # SSO imposé pendant qu'une session intermédiaire existait encore
