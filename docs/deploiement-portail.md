@@ -108,6 +108,12 @@ portail. Une désactivation ferme aussitôt ses sessions.
   les `KERYX_SYNC_INTERVAL_S` secondes (15) et une comparaison complète toutes les heures. Un portail coupé ne perd
   rien : la file d'envoi est dans la base de la console, tout est rattrapé dans l'ordre au retour. Les notifications
   au client attendent l'accusé de son portail deux minutes au plus, puis partent avec la mention « portail en retard ».
+- **Saisies du client.** Le portail présente une saisie à la console tant qu'il n'a pas reçu son accusé. Si l'accusé
+  se perd (délai dépassé, coupure, console arrêtée entre le rejeu et l'envoi) ou si deux cycles se croisent (tâche de
+  fond et bouton « Synchroniser maintenant »), la saisie revient à la console : elle n'y est pas rejouée une seconde
+  fois. La console garde l'identifiant de chaque saisie rejouée (table `saisies_rejouees`, clé unique par client) et
+  rend l'accusé d'origine, appliquée ou refusée avec le même motif : ni commentaire, ni pièce, ni action en double
+  (PDIS IV.2.3.l ; ADR-0041).
   Cycle à la demande : bouton « Synchroniser maintenant », ou `keryx synchroniser --complet` dans la console.
 - **Journal d'audit.** Le journal de chaque portail est copié dans la console et vérifié. Une rupture du scellement
   arrête la copie et s'affiche dans Administration > Portails jusqu'à ce que l'Admin la reprenne après examen.

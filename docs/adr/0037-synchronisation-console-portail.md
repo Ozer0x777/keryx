@@ -103,6 +103,26 @@ refusée. Décision :
   (IV.3.13.c). Leurs codes d'activation en cours sont effacés dans la console (correctif du 03/12/2026) : un code
   déjà utilisé n'était effacé que sur l'ancien portail et serait redevenu valable sur le nouveau.
 
+## Complément du 23/12/2026 : rejeu idempotent des saisies (ADR-0041, version 0.17.0)
+
+L'audit de la 0.16.0 a montré qu'une saisie du client pouvait être rejouée deux fois : le portail la présente tant
+qu'il n'a pas reçu son accusé, et la console ne gardait aucune trace de l'identifiant d'une saisie déjà rejouée. Un
+accusé perdu (délai dépassé, coupure, console arrêtée entre le rejeu et la poussée) ou deux cycles croisés donnaient
+un commentaire ou une pièce en double, ou un refus affiché au client pour un changement d'état déjà appliqué.
+
+- La console inscrit chaque saisie rejouée dans la table `saisies_rejouees` (migration 0040) : clé primaire formée
+  du client et de l'identifiant de la saisie, réponse rendue (appliquée, ou refusée avec son motif), pièce créée.
+- La ligne est écrite dans la transaction du rejeu, avant l'appel de la route rejouée : la saisie et sa marque sont
+  validées ensemble ou pas du tout.
+- Une saisie déjà inscrite n'est pas rejouée : la console rend l'accusé d'origine. Si deux cycles se croisent, la clé
+  unique refuse la seconde inscription, le second rejeu est annulé et la réponse du premier est rendue.
+- La pièce créée par le rejeu d'un dépôt est gardée avec la marque : un commentaire rejoué plus tard garde le lien
+  vers l'image, même si le dépôt a été rejoué dans un cycle précédent.
+- Les notifications retenues pour le portail sont libérées par une mise à jour conditionnelle : deux cycles croisés
+  ne les libèrent pas deux fois.
+
+Exigences : PDIS IV.2.3.l, IV.3.8.d ; OWASP ASVS 5.0.0 2.3.3, 15.4.2. Tests : `tests/test_portail_rejeu.py`.
+
 ## Exigences
 
 PDIS v2.0, lu en entier : IV.3.8.c, d, g ; IV.3.9.c, d ; IV.3.12 ; IV.3.13.a, b, c, e ; IV.2.3.g, l ; IV.5.1.e, g ;

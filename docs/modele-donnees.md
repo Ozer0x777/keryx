@@ -14,7 +14,8 @@ Identifiants UUIDv7 (RFC 9562), dates en UTC (RFC 3339).
 | `raw_alerts` | Alertes Wazuh brutes, empreinte SHA-256, identifiant Wazuh (idempotence) | PDIS IV.2.1.aa, IV.2.2.s |
 | `comments` | Commentaires internes ou visibles client | PDIS IV.2.3.l |
 | `ticket_events` | Registre horodaté des actions du ticket (dont versions précédentes de la description) | PRIS VI.5.3.d |
-| `notifications` | Registre des notifications (référence seule) et statut d'envoi SMTP | PDIS IV.2.3.g, h, j ; ADR-0009 |
+| `notifications` | Registre des notifications (référence seule) et boîte d'envoi : statut (`en_attente`, `en_cours`, `envoye`, `echec`, `non_envoye_smtp_absent`, `sans_destinataire`, `canal_inactif`, `attente_portail`), nombre de prises (`attempts`), date de la prise en cours (`pris_at`) | PDIS IV.2.3.a, b, g, h, j ; ADR-0009, ADR-0041 |
+| `saisies_rejouees` | Console : saisies d'un portail déjà rejouées (clé primaire client et identifiant de la saisie), réponse rendue, pièce créée ; empêche un second rejeu | PDIS IV.2.3.l ; ADR-0037, ADR-0041 |
 | `mitre_mappings` | Table de correspondance règle/groupe → technique, commune à tous les clients : écrite par l'Admin ou par un manager affecté à tous les clients | Décision projet ; PDIS IV.3.8.g, PRIS IV.3.d (ADR-0041) |
 | `attachments` | Fichiers, images et preuves externes : SHA-256, registre de collecte, statut antivirus, cycle de vie, visibilité client | PRIS VI.5.3.c, VI.2.4 ; ISO/IEC 27037 ; ADR-0008 |
 | `custody_events` | Chaîne de possession (dépôt, téléchargement + motif, restitution, destruction, recherche VirusTotal de l'empreinte) | ISO/IEC 27037 ; RFC 3227 |
