@@ -437,8 +437,14 @@ class Notification(Base):
     channel: Mapped[str] = mapped_column(String(16))
     recipient: Mapped[str] = mapped_column(String(200))
     content: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(32))  # ex. non_envoye_smtp_absent (22 caractères)
+    # Boîte d'envoi : en_attente (inscrite par la transaction métier), en_cours (prise par une tâche d'envoi), puis
+    # envoye, echec, non_envoye_smtp_absent, sans_destinataire ou canal_inactif ; attente_portail avant l'accusé du
+    # portail. Le plus long : non_envoye_smtp_absent (22 caractères).
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    # Nombre de prises : augmenté à chaque passage en « en_cours », donc aussi quand l'envoi est interrompu.
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Date de la prise en cours ; vide hors de « en_cours ». Une prise trop ancienne (arrêt pendant l'envoi) est reprise.
+    pris_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Astreinte et escalade de l'équipe (ADR-0032) : canal utilisé, motif, code de réponse du service appelé.
     canal_id: Mapped[str | None] = mapped_column(ForeignKey("canaux_astreinte.id"), nullable=True)
     motif: Mapped[str | None] = mapped_column(String(16), nullable=True)
@@ -1001,6 +1007,21 @@ class Saisie(Base):
     motif: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     traitee_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SaisieRejouee(Base):
+    """Console : saisie d'un portail déjà rejouée, avec la réponse rendue. La clé primaire (client, identifiant de la
+    saisie) empêche un second rejeu si l'accusé n'est pas arrivé au portail ou si deux synchronisations se croisent :
+    la même réponse est rendue, sans commentaire ni action en double. [PDIS IV.2.3.l ; ADR-0037]"""
+    __tablename__ = "saisies_rejouees"
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    saisie_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    etat: Mapped[str] = mapped_column(String(16))                       # appliquee | refusee
+    motif: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Pièce créée dans la console par le rejeu d'un dépôt : sert à réécrire l'adresse d'une image dans un commentaire
+    # rejoué plus tard.
+    objet_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class AuditPortail(Base):
