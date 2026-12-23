@@ -388,6 +388,36 @@ def test_f10_analyse_d_une_alerte_dont_data_n_est_pas_un_objet(app, db, world, s
     assert isinstance(analyse_llm.lecture_keryx([json.dumps(a)], t), str)
 
 
+# ------------------------------------------------------------------------------------------------ F11 : import ATT&CK
+@pytest.mark.parametrize("objet", [
+    {"type": "attack-pattern", "external_references": 5},
+    {"type": "attack-pattern", "external_references": "T1110"},
+    {"type": "attack-pattern", "external_references": {"source_name": "mitre-attack"}},
+    {"type": "attack-pattern", "kill_chain_phases": 7,
+     "external_references": [{"source_name": "mitre-attack", "external_id": "T1110"}]},
+    {"type": "attack-pattern", "kill_chain_phases": [{"kill_chain_name": "mitre-attack", "phase_name": ["x"]}], "name": {"a": 1},
+     "external_references": [{"source_name": "mitre-attack", "external_id": "T1110"}]}])
+def test_f11_import_stix_mal_forme_refuse_proprement(app, db, world, objet):
+    c = _doux(app, login(app, db, "admin"))
+    lot = {"type": "bundle", "objects": [objet]}
+    r = c.post("/api/v1/mitre/import", files={"file": ("x.json", json.dumps(lot).encode(), "application/json")})
+    assert r.status_code == 422, r.status_code
+    with pytest.raises(ValueError):
+        mitre_stix.parse(lot)
+
+
+def test_f11_import_stix_bien_forme_inchange():
+    lot = {"type": "bundle", "objects": [
+        {"type": "attack-pattern", "name": "Brute Force",
+         "external_references": [{"source_name": "capec", "external_id": "CAPEC-49"},
+                                 {"source_name": "mitre-attack", "external_id": "T1110"}],
+         "kill_chain_phases": [{"kill_chain_name": "mitre-attack", "phase_name": "credential-access"}]},
+        {"type": "attack-pattern", "name": "Sans phase", "external_references": [{"source_name": "mitre-attack", "external_id": "T1078"}]},
+        {"type": "malware", "external_references": 5}, 12]}
+    assert mitre_stix.parse(lot) == {"T1110": {"name": "Brute Force", "tactics": ["credential-access"]},
+                                     "T1078": {"name": "Sans phase", "tactics": []}}
+
+
 # ------------------------------------------------------------------------------------------------ F13 : webhook non ASCII
 def test_f13_webhook_non_ascii_refuse_a_l_enregistrement():
     for url in ("https://chat.exemple.fr/hooks/€abc", "https://chat.exemple.fr/hooks/abc?jeton=é"):
