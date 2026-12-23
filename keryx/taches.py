@@ -51,6 +51,7 @@ log = logging.getLogger("keryx.taches")
 # Noms des tâches du registre (clé primaire de taches_fond, libellés de l'interface).
 ENVOI, RELANCE, ASTREINTE, SEUILS, PARC = ("notifications-envoi", "notifications-relance", "astreinte",
                                            "reglages-seuils", "parc-wazuh")
+FINDINGS = "findings-wazuh5"            # réception des alertes de Wazuh 5, lues dans l'indexeur des clients (ADR-0047)
 ANALYSE, SYNCHRO, EXPORT, DEMANDES = "analyse-llm", "synchro-portails", "export-audit", "demandes-api"
 CONTROLE = "controle-journal"
 
@@ -580,7 +581,7 @@ def registre(settings: Settings, app=None, SessionLocal=None, box=None, exportat
     """Toutes les tâches de fond de Keryx, déclarées une fois. Les réglages sont ceux de l'application construite
     (un portail a déjà coupé l'astreinte, le parc et les seuils). Sans `app` : noms et intervalles seulement, pour
     lire l'état (`keryx worker --etat`)."""
-    from . import analyse_llm, astreinte, controle_audit, notify, reglages, routes_parc, synchro
+    from . import analyse_llm, astreinte, controle_audit, notify, reglages, routes_parc, synchro, wazuh_findings
 
     worker = mode_taches(settings) == "worker"
     portail, console = settings.mode == "portail", settings.mode == "console"
@@ -611,6 +612,10 @@ def registre(settings: Settings, app=None, SessionLocal=None, box=None, exportat
         Tache(SEUILS, lambda p: reglages.balayer(SessionLocal), settings.reglages_seuil_s, "KERYX_REGLAGES_SEUIL_S"),
         Tache(PARC, lambda p: routes_parc.poll_all(SessionLocal, settings, box), settings.wazuh_agents_poll_s,
               "KERYX_WAZUH_AGENTS_POLL_S"),
+        # Alertes de Wazuh 5 : Keryx les lit dans l'indexeur de chaque client qui l'a activé (ADR-0047). Jamais sur un
+        # portail, qui ne reçoit pas d'alerte et n'ouvre pas de connexion vers les Wazuh des clients.
+        Tache(FINDINGS, lambda p: wazuh_findings.relever_tous(SessionLocal, settings, box, p.arret),
+              settings.wazuh5_poll_s, "KERYX_WAZUH5_POLL_S", possible=not portail),
         Tache(ANALYSE, analyser, settings.llm_poll_s, "KERYX_LLM_POLL_S", possible=settings.llm_actif and not portail),
         # Console : au plus tard à l'intervalle, aussitôt après un changement de la projection d'un client (réveil
         # dans ce processus, tête de la file d'envoi pour un changement validé par un autre processus).

@@ -12,7 +12,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, reglages
+from . import audit, reglages, wazuh_findings
+from . import wazuh_context as wz
 from .ids import rfc3339, utcnow
 from .astreinte import CRITICITES, DELAIS_DEFAUT
 from .models import NIVEAUX_CLASSIFICATION, TLP, OnCallChannel, Tenant, Ticket, TicketEvent, User, tlp_rang
@@ -22,7 +23,7 @@ OUVERTS = ("nouveau", "en_evaluation", "en_reponse")
 
 class CriticiteRegleIn(BaseModel):
     """Une règle Wazuh, une criticité (vide : retirer), pour un, plusieurs ou tous les clients du manager."""
-    regle: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,32}$")
+    regle: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,64}$")      # 36 caractères pour une règle Wazuh 5 (ADR-0047)
     criticite: str | None = None
     clients: list[str] | None = Field(default=None, max_length=500)     # absent : tous les clients du manager
 
@@ -52,6 +53,8 @@ class PolitiqueIn(BaseModel):
     seuil_reglage: reglages.SeuilIn | None = None
     # Manager Wazuh dédié à ce client (ADR-0040, lot 5) : lève la limite des règles générées aux agents du client.
     wazuh_manager_dedie: bool | None = None
+    # Version de Wazuh du client (ADR-0047) : « 4 » ou « 5 » pour l'imposer, null ou vide pour la détection automatique.
+    wazuh_version_forcee: str | None = Field(default=None, max_length=1)
 
 
 ESSAI_SECOURS_JOURS = 182      # PDIS IV.2.3.b : moyen secondaire testé au minimum tous les six mois
@@ -87,6 +90,8 @@ def register(app, ctx) -> None:
                               "canal_id": t.astreinte_canal_id, "escalade_canal_id": t.escalade_canal_id},
                 "battement": battement_vue(t), "seuil_reglage": reglages.seuil(t),
                 "wazuh_manager_dedie": bool(t.wazuh_manager_dedie),
+                "wazuh_version_forcee": t.wazuh_version_forcee, "wazuh_version": wz.version_wazuh(t),
+                "wazuh_manager_version": t.wazuh_manager_version, "wazuh5": wazuh_findings.etat(t),
                 "wazuh_manager_partage": reglages.manager_partage(db, t)}
 
     @app.get("/api/v1/politique")
@@ -257,8 +262,8 @@ def register(app, ctx) -> None:
         if "criticite_regles" in sent:
             import re as _re
             regles = {str(k).strip(): v for k, v in (body.criticite_regles or {}).items() if str(k).strip()}
-            if any(not _re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", k) for k in regles):
-                raise HTTPException(422, "Identifiant de règle Wazuh attendu (lettres, chiffres, « . », « _ », « - », 32 au plus).")
+            if any(not _re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", k) for k in regles):
+                raise HTTPException(422, "Identifiant de règle Wazuh attendu (lettres, chiffres, « . », « _ », « - », 64 au plus).")
             if any(v not in CRITICITES for v in regles.values()):
                 raise HTTPException(422, f"Criticité attendue parmi : {', '.join(CRITICITES)}.")
             trace_astreinte["criticite_regles"] = tenant.criticite_regles = regles or None
@@ -270,6 +275,13 @@ def register(app, ctx) -> None:
                 trace_astreinte["seuil_reglage_avant"] = reglages.seuil(tenant)
                 tenant.seuil_reglage = nouveau_seuil
                 trace_astreinte["seuil_reglage"] = reglages.seuil(tenant)
+        if "wazuh_version_forcee" in sent:
+            choix = (body.wazuh_version_forcee or "").strip() or None
+            if choix not in (None, "4", "5"):
+                raise HTTPException(422, "Version de Wazuh attendue : 4, 5, ou vide pour la détection automatique.")
+            if choix != tenant.wazuh_version_forcee:
+                trace_astreinte["wazuh_version_forcee_avant"] = tenant.wazuh_version_forcee
+                trace_astreinte["wazuh_version_forcee"] = tenant.wazuh_version_forcee = choix
         if body.wazuh_manager_dedie is not None and body.wazuh_manager_dedie != bool(tenant.wazuh_manager_dedie):
             trace_astreinte["wazuh_manager_dedie"] = tenant.wazuh_manager_dedie = body.wazuh_manager_dedie
         if body.virustotal_autorise is not None and body.virustotal_autorise != bool(tenant.virustotal_autorise):
