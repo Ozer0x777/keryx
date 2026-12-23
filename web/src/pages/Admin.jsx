@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { api } from '../api.js'
 import { useAuth } from '../App.jsx'
+import { CONTROLE_EN_RETARD, CONTROLE_ROMPU } from '../controleAudit.js'
 import { EXPORT_EN_ECHEC, EXPORT_EN_RETARD } from '../exportAudit.js'
 import Audit from './admin/Audit.jsx'
 import Canaux from './admin/Canaux.jsx'
@@ -33,6 +34,9 @@ export default function Admin() {
     sys.silent_sources > 0 ? tr('{n} source(s) Wazuh muette(s) depuis plus de 24 h.', { n: sys.silent_sources }) : null,
     sys.secours_a_essayer?.length > 0 ? tr('Moyen secondaire de notification à essayer (six mois au plus, PDIS IV.2.3.b) : {c}.', { c: sys.secours_a_essayer.join(', ') }) : null,
     sys.battements_manquants?.length > 0 ? tr('Battement de cœur manquant : la chaîne Wazuh vers Keryx est peut-être coupée pour {c}.', { c: sys.battements_manquants.join(', ') }) : null,
+    sys.audit_controle?.etat === CONTROLE_ROMPU ? tr("JOURNAL D'AUDIT ROMPU à l'entrée {seq} : la vérification automatique a trouvé une entrée modifiée, manquante ou un point de contrôle qui ne correspond plus. Prévenir le RSSI (voir État du système).", { seq: sys.audit_controle.seq_defaut }) : null,
+    sys.audit_controle?.etat === CONTROLE_EN_RETARD ? tr("Le contrôle automatique du journal d'audit n'a pas eu lieu à l'échéance : la tâche est peut-être arrêtée (voir État du système).") : null,
+    sys.audit_controle?.portails_rompus?.length > 0 ? tr("Journal d'audit d'un portail rompu : {c} (voir Portails).", { c: sys.audit_controle.portails_rompus.map((p) => p.client).join(', ') }) : null,
     sys.syslog === EXPORT_EN_ECHEC ? tr("L'export syslog du journal d'audit est en échec : la copie externe du journal n'est plus alimentée (voir État du système).") : null,
     sys.syslog === EXPORT_EN_RETARD ? tr("L'export syslog du journal d'audit est en retard : {n} entrée(s) attendent leur envoi (voir État du système).", { n: sys.audit_export?.retard ?? 0 }) : null,
     sys.storage?.includes('injoignable') ? tr('Le stockage objet des pièces est injoignable.') : null,
