@@ -60,13 +60,14 @@ Les commandes se lancent dans `deploy/docker`.
 | Besoin | Commande |
 |---|---|
 | État | `docker compose ps` |
-| Journaux | `docker compose logs -f keryx` (ou `caddy`, `postgres`…) |
+| Journaux | `docker compose logs -f keryx` (ou `caddy`, `postgres`…) ; migrations et rôle de la base : `docker compose logs migrations` |
 | Commande d'administration de Keryx | `docker compose exec keryx python -m keryx.cli verify-audit` |
 | Essayer sans Wazuh | `docker compose exec keryx python -m keryx.cli demo` : client DEMO et dix incidents fictifs |
 | Changer un réglage | modifier `.env`, puis `docker compose up -d`. Relancer `./install.sh` ne change rien aux réglages d'un `.env` existant : une réponse donnée en variable (`KERYX_DOMAIN=…`) est signalée comme ignorée |
 | Ajouter un profil | l'ajouter à `COMPOSE_PROFILES` dans `.env`, puis `./install.sh` |
 | Tâches de fond dans un conteneur à part | profil `worker` (imposé pour une console) : `install.sh` écrit `KERYX_TACHES=worker`. État : Administration > État du système, ou `docker compose exec worker python -m keryx.cli worker --etat` |
-| Mettre à jour Keryx | `git pull`, puis `./install.sh` (reconstruit, applique les migrations au démarrage) |
+| Mettre à jour Keryx | `git pull`, puis `./install.sh` (reconstruit ; le service `migrations` applique les migrations avant le démarrage de Keryx). Depuis une version antérieure à la 0.19.0, `install.sh` ajoute `POSTGRES_APP_PASSWORD` à `.env` : Keryx se connecte désormais avec le rôle `keryx_app`, sans droit sur le schéma (ADR-0045) |
+| Contrôler les rôles de la base | `docker compose run --rm migrations python -m keryx.cli roles-base --etat` |
 | Arrêter | `./uninstall.sh` : conteneurs et réseaux retirés, **volumes et `.env` conservés** |
 | Redémarrer | `docker compose up -d` |
 | Tout supprimer | `./uninstall.sh --purger` : demande de taper le nom du projet, puis supprime les volumes |

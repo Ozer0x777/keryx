@@ -1,6 +1,6 @@
 # Keryx : déploiement par conteneurs, un conteneur par service, un seul fichier, des profils.
 #
-#   Toujours démarrés : caddy (seul service qui publie des ports), keryx, postgres.
+#   Toujours démarrés : caddy (seul service qui publie des ports), keryx, postgres ; migrations (s'exécute puis s'arrête).
 #   Profils (COMPOSE_PROFILES dans .env) : antivirus (ClamAV), sso (Keycloak et sa base),
 #                                          objets (Garage), sauvegarde (keryx backup planifié),
 #                                          worker (tâches de fond hors de l'API, avec KERYX_TACHES=worker).
@@ -46,7 +46,9 @@ x-image-keryx: &image-keryx
 # définie dans .env : ne jamais y laisser une variable vide (KERYX_SMTP_PORT= ferait échouer le démarrage),
 # la commenter. Toutes sont lues par keryx/config.py.
 x-env-keryx: &env-keryx
-  KERYX_DATABASE_URL: postgresql+psycopg://keryx:${POSTGRES_PASSWORD:?Lancer ./install.sh (POSTGRES_PASSWORD absent de .env)}@postgres:5432/keryx
+  # Rôle applicatif (ADR-0045) : lit et écrit les lignes, sans droit sur le schéma ni sur les politiques de
+  # Row-Level Security. Le mot de passe du rôle propriétaire (POSTGRES_PASSWORD) n'est donné qu'au service migrations.
+  KERYX_DATABASE_URL: postgresql+psycopg://keryx_app:${POSTGRES_APP_PASSWORD:?Lancer ./install.sh (POSTGRES_APP_PASSWORD absent de .env)}@postgres:5432/keryx
   KERYX_SECRET_KEY: ${KERYX_SECRET_KEY:?Lancer ./install.sh (KERYX_SECRET_KEY absent de .env)}
   KERYX_ATTACHMENTS_DIR: /data/attachments
   KERYX_HOSTNAME: ${KERYX_DOMAIN:-localhost}
@@ -212,6 +214,35 @@ services:
     pids_limit: 128
 
   # -------------------------------------------------------------------------------------------------------
+  # Migrations : rôle applicatif et schéma de la base, avant le démarrage de Keryx (ADR-0045)
+  # -------------------------------------------------------------------------------------------------------
+  # S'exécute à chaque « docker compose up » puis s'arrête (code 0). Seul service qui reçoit le mot de passe du rôle
+  # propriétaire de la base (keryx, créé par l'image de PostgreSQL) : il crée ou met à jour le rôle applicatif
+  # keryx_app avec le mot de passe de .env (keryx roles-base), puis applique les migrations (alembic upgrade head).
+  # Base neuve ou base d'une version antérieure : même chemin. keryx, worker et sauvegarde attendent sa réussite et
+  # ne se connectent qu'avec le rôle applicatif.
+  migrations:
+    <<: [*durci, *image-keryx]
+    restart: "no"
+    user: "10001:10001"
+    environment:
+      KERYX_DATABASE_URL: postgresql+psycopg://keryx_app:${POSTGRES_APP_PASSWORD:?Lancer ./install.sh (POSTGRES_APP_PASSWORD absent de .env)}@postgres:5432/keryx
+      KERYX_DATABASE_URL_MIGRATIONS: postgresql+psycopg://keryx:${POSTGRES_PASSWORD:?Lancer ./install.sh (POSTGRES_PASSWORD absent de .env)}@postgres:5432/keryx
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: ["sh", "-c", "python -m keryx.cli roles-base && alembic upgrade head"]
+    tmpfs:
+      - /tmp:size=16m,mode=0700,uid=10001,gid=10001,noexec,nosuid,nodev
+    networks:
+      migrations-postgres: {}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    pids_limit: 64
+
+  # -------------------------------------------------------------------------------------------------------
   # Keryx : API et interface web
   # -------------------------------------------------------------------------------------------------------
   keryx:
@@ -244,6 +275,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrations:
+        condition: service_completed_successfully      # rôle applicatif créé, schéma à jour
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
       interval: 30s
@@ -285,7 +318,7 @@ services:
       keryx-modele: {}                    # serveur du modèle conteneurisé, sans autre sortie (ADR-0039, ADR-0041)
     depends_on:
       keryx:
-        condition: service_healthy        # les migrations sont faites par keryx ; le worker ne migre jamais
+        condition: service_healthy        # les migrations sont faites avant keryx ; le worker ne migre jamais
     healthcheck:
       # Code 1 si une tâche active n'a commencé aucun passage depuis trois intervalles (lu dans la base).
       test: ["CMD", "python", "-m", "keryx.cli", "worker", "--etat"]
@@ -307,6 +340,9 @@ services:
     image: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
     user: "999:999"                       # utilisateur « postgres » de l'image : pas de passage par root
     environment:
+      # Rôle créé par l'image : propriétaire de la base et des tables, employé par le seul service migrations.
+      # Le rôle applicatif keryx_app est créé par ce service (keryx roles-base), pas ici : le dossier d'initialisation
+      # de l'image ne joue que sur une base neuve, et une base existante doit recevoir le rôle elle aussi.
       POSTGRES_USER: keryx
       POSTGRES_DB: keryx
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Lancer ./install.sh (POSTGRES_PASSWORD absent de .env)}
@@ -319,6 +355,7 @@ services:
     shm_size: 128m
     networks:
       keryx-postgres: {}
+      migrations-postgres: {}
       sauvegarde-postgres: {}
     healthcheck:
       test: ["CMD", "pg_isready", "-q", "-U", "keryx", "-d", "keryx"]
@@ -493,6 +530,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migrations:
+        condition: service_completed_successfully      # le rôle applicatif existe
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/derniere-sauvegarde-reussie"]
       interval: 60s
@@ -528,6 +567,9 @@ networks:
         - subnet: ${KERYX_NET_PREFIX:-172.31.240}.8/29
           ip_range: ${KERYX_NET_PREFIX:-172.31.240}.12/30     # idem (caddy : .10)
   keryx-postgres:                         # keryx, worker <-> postgres
+    driver: bridge
+    internal: true
+  migrations-postgres:                    # migrations <-> postgres (rôle propriétaire, le temps des migrations)
     driver: bridge
     internal: true
   keycloak-keryx:                         # keycloak -> keryx : jeton de déconnexion signé (canal arrière)
