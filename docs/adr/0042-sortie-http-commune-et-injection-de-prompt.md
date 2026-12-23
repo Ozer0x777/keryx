@@ -1,6 +1,6 @@
 # ADR-0042 : Sortie HTTP commune et données non fiables du modèle de langage
 
-- **Statut** : proposé le 23/12/2026 pour la 0.17.0 ; met en œuvre deux points annoncés par l'ADR-0041 (« sortie HTTP
+- **Statut** : accepté le 23/12/2026, publié dans la 0.17.0 ; met en œuvre deux points annoncés par l'ADR-0041 (« sortie HTTP
   commune », « injection de prompt »). Les décisions laissées au mainteneur sont listées à la fin.
 - **Contexte** : l'audit de la 0.16.0 a relevé deux faiblesses de même nature, une donnée ou un serveur que Keryx ne
   maîtrise pas et qu'il croyait trop.
