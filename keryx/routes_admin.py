@@ -233,6 +233,8 @@ def register(app, ctx) -> None:
             require_enrollment(u)
             u.password_hash = projection.INUTILISABLE
             u.activation_gen = (u.activation_gen or 0) + 1
+            from . import synchro
+            synchro.compte_reactive(db, u)
             p = next((x for x in (notify.portail_du_client(db, settings, t) for t in u.tenants) if x), None)
             adresse = p.adresse if p else adresse
         # Mode worker (ADR-0043) : l'API n'ouvre pas de connexion vers le relais de messagerie, et le code ne s'écrit
@@ -265,11 +267,16 @@ def register(app, ctx) -> None:
         if settings.mode == "console":
             # Compte client d'une console (ADR-0037) : il s'active sur son portail ; l'état se lit dans la copie du
             # journal du portail (enrôlement terminé après la dernière activation délivrée).
-            from .models import AuditPortail
+            # Un compte à réactiver (portail revenu en arrière ou réinitialisé) n'est pas activé, quelle que soit la
+            # copie du journal.
+            from .models import AuditPortail, Portail
+            a_reactiver = {x.get("id") for p in db.scalars(select(Portail)) for x in (p.recul_comptes or [])
+                           if isinstance(x, dict)}
             for it, u in zip(items, users, strict=True):
                 if u.role == "client":
                     depuis = rfc3339(as_utc(u.enroll_code_expires) - timedelta(hours=72)) if u.enroll_code_expires else ""
-                    it["enrolled"] = bool(db.scalars(select(AuditPortail.seq).where(
+                    it["enrolled"] = u.id not in a_reactiver and bool(db.scalars(select(AuditPortail.seq).where(
+                        AuditPortail.tenant_id.in_([t.id for t in u.tenants]),
                         AuditPortail.object_id == u.id, AuditPortail.action == "auth.enroll_done",
                         AuditPortail.ts >= depuis).limit(1)).first())
                     it["portail"] = True

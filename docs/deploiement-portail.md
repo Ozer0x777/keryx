@@ -183,16 +183,18 @@ portail. Une désactivation ferme aussitôt ses sessions.
   - **Portail restauré de sa sauvegarde, ou redémarré sur une copie plus ancienne de son disque** (réplication ZFS
     par exemple) : depuis la 0.21.1, la console s'en aperçoit seule au cycle suivant, par le journal du portail
     (sa tête est plus basse que la dernière entrée copiée, ou l'entrée de ce numéro n'a plus le même sceau). Elle
-    lui renvoie alors toute la projection du client, et remet à zéro les seuls comptes dont un secret (mot de
-    passe, second facteur, clé WebAuthn, activation) a changé sur le portail après le point de retour : sans cela,
-    l'ancien secret y redeviendrait valable. Ces comptes sont à réactiver avec un nouveau code d'activation ;
-    Administration > Portails affiche la date du retour en arrière et leur liste, et le journal d'audit de la
-    console porte l'entrée `portail.recul`. Le journal copié de l'installation est gardé tel quel, partie perdue
-    par le portail comprise ; la suite est copiée sous le numéro d'installation suivant. Avant la 0.21.1, la
-    console ne voyait rien : un compte désactivé depuis la sauvegarde redevenait actif sur le portail. Ce qui reste
-    perdu : les saisies du client faites après le dernier cycle (15 s par défaut) et les changements de secret
-    faits depuis la dernière copie du journal. Si le journal du portail est signalé rompu, la détection attend que
-    l'Admin ait repris la copie.
+    lui renvoie alors toute la projection du client, retraits compris, et remet à zéro les seuls comptes dont un
+    secret (mot de passe, second facteur, codes de secours, clé WebAuthn, activation) a changé sur le portail après
+    le point de retour : sans cela, l'ancien secret y redeviendrait valable. Leurs saisies faites depuis sont
+    refusées. Ces comptes sont à réactiver avec un nouveau code d'activation ; Administration > Portails affiche la
+    date du retour en arrière et leur liste, l'administration affiche une alerte, et le journal d'audit de la
+    console porte l'entrée `portail.recul`. Le journal copié de l'installation est gardé tel quel, partie perdue par
+    le portail comprise ; la suite est copiée sous le numéro d'installation suivant, à partir du point de retour.
+    Avant la 0.21.1, la console ne voyait rien : un compte désactivé depuis la sauvegarde redevenait actif sur le
+    portail. Ce qui reste perdu : les saisies du client faites après le dernier cycle (15 s par défaut) et les
+    changements de secret faits depuis la dernière copie du journal. Si le journal du portail est signalé rompu, la
+    détection attend que l'Admin ait repris la copie. **Deux retours en arrière en moins d'une heure** arrêtent la
+    synchronisation de ce portail (portail défaillant ou compromis) : l'examiner, puis le réinitialiser.
   - **Portail perdu sans sauvegarde** : le réinstaller (section 4), puis le réinitialiser.
 
   Réinitialiser, dans la console : Administration >
