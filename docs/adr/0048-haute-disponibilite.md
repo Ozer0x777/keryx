@@ -1,6 +1,7 @@
 # ADR-0048 : Haute disponibilité, étude et proposition par niveaux
 
-- **Statut** : proposé le 24/12/2026. Étude sans code : aucun fichier du produit n'est modifié par cet ADR. Rien de
+- **Statut** : proposé le 24/12/2026 ; décisions du mainteneur du même jour en section 14 (lots 1, 2 et 4 et
+  rattrapage Wazuh 4 engagés). Étude sans code : aucun fichier du produit n'est modifié par cet ADR. Rien de
   ce qui suit n'est promis tant que le mainteneur n'a pas tranché les questions de la fin et que les lots ne sont pas
   livrés et essayés. Guide associé : `docs/guide-haute-disponibilite.md`.
 - **Versions** : Keryx 0.20.0 (main `815fd35`). Kit : PostgreSQL 16.16, Caddy 2.11.9, Keycloak 26.8.2, Garage 1.3.1.
@@ -685,3 +686,42 @@ rien à corriger.
 - Aucun RTO, aucune durée de bascule, aucun débit en réplication synchrone n'a été mesuré.
 - La perte d'entrées de l'export syslog avec deux exportateurs (A8) et l'erreur sur `uq_wazuh_agent` (A7) restent
   des suppositions.
+
+## 14. Décisions du mainteneur (24/12/2026)
+
+Les quatre questions principales ont été instruites par une note de recommandations (recherche en ligne, lecture du
+code, mesures de la réplication synchrone), puis par une revue externe qui a recontrôlé les chiffres clés (à 10 %
+près) et corrigé deux recommandations. Le mainteneur a retenu ce qui suit.
+
+1. **Délais (questions 1 et 12).** Keryx ne promet rien : il publie des objectifs mesurés par topologie, et le
+   prestataire choisit sa promesse avec une marge. La première promesse à tenir est le délai de notification
+   mesuré, que le PDIS demande déjà (IV.5.1.f), plutôt qu'un taux de disponibilité. Objectifs publiés : aujourd'hui,
+   perte de 2 h au plus (sauvegarde horaire plus la copie hors machine) et reprise en un jour ouvré ; après le lot 3,
+   perte de 15 min et reprise en 4 h. Aucun taux du type 99,9 % n'est affiché tant que des mesures ne le portent pas.
+   Un RTO de 4 h est incompatible avec 99,5 % par mois (3,65 h) : les deux ne s'affichent jamais ensemble.
+   La mention « une seule instance de l'API » reste sur le site jusqu'au test à deux instances (lot 9).
+2. **PostgreSQL au niveau 2 (question 2).** Sorti du kit, sur des machines dédiées, avec une option « base
+   externe » du kit. Deux variantes : deux machines, réplication **asynchrone** et bascule manuelle documentée (en
+   synchrone, la perte de l'unique réplica bloquerait toutes les écritures) ; ou Patroni et etcd sur trois machines,
+   pour une équipe qui a la compétence. Patroni n'entre pas dans le kit.
+3. **Réplication synchrone (question 4).** Seulement avec trois serveurs sur un même site (quorum, un réplica sur
+   deux suffit), asynchrone sinon et toujours vers un autre site. Mesure de la note (primaire et réplica sur une
+   machine, latence ajoutée par un relais, une seule mesure par case), ingestion séquentielle : 166 alertes/s sans
+   latence en asynchrone, 157 en synchrone ; 107 à 2,5 ms d'aller-retour ; 32 à 21 ms. La décision finale suit une
+   mesure de capacité sur les machines réelles (scripts gardés hors du dépôt).
+4. **Dépassement de limite (questions 5 et 6).** Refuser (429 avec `Retry-After`, 503 quand le serveur entier est
+   saturé) plutôt que mettre en file dans Keryx, mais pas seul. La note et sa revue ont établi, dans le code source de
+   Wazuh 4.14.12 (non essayé sur un manager), qu'`integratord` lance un processus par alerte et reprend la lecture
+   de `alerts.json` à la fin du fichier quand le manager redémarre : au-delà de son débit (10 à 15 alertes/s, valeur
+   déduite), l'arriéré s'accumule et il est perdu à un redémarrage, même sans aucun refus de Keryx. L'affirmation
+   « aucune alerte perdue en Wazuh 4 » était donc fausse en rafale. Décidé :
+   - **rattrapage Wazuh 4** : Keryx relit aussi les alertes 4.x dans l'indexeur du client et ingère celles que
+     l'envoi n'a pas apportées (même mécanisme que la lecture des findings de Wazuh 5, ADR-0047) ; livré avec les
+     lots 1, 2 et 4 ;
+   - plus tard (lot 7) : limite par client et non plus par clé, route d'ingestion par lots, plafond propre aux
+     alertes critiques et au battement de cœur (les exempter sans limite permettrait à une clé volée d'inonder
+     Keryx), alerte à l'équipe après cinq minutes de limitation ;
+   - le ticket « rafale » est une décision séparée, non prise : il peut cacher l'alerte d'un serveur vital.
+
+Ordre retenu : lots 1, 2 et 4 avec le rattrapage Wazuh 4 (version 0.21.0), puis le lot 3. Les autres questions de
+la section 10 restent ouvertes.
