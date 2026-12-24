@@ -4,6 +4,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+### Corrigé
+
+- Kit Docker : `./install.sh` redémarre Caddy quand un fichier de `caddy/` (Caddyfile, pare-feu applicatif) est plus récent que son démarrage. Caddy ne lit sa configuration qu'au démarrage : après une mise à jour du kit, l'ancienne configuration restait en service. La 0.21.0 annonçait que relancer `./install.sh` appliquait la règle 10050 du pare-feu : il fallait en fait `docker compose restart caddy`.
+
 ### Documentation
 
 - **Portail restauré** (`docs/deploiement-portail.md`) : un portail restauré de sa sauvegarde, ou redémarré sur une copie plus ancienne de son disque, n'est pas rattrapé seul par la console. Un compte désactivé depuis la sauvegarde y redeviendrait actif, un ancien mot de passe ou second facteur y resterait valable. La documentation disait « rien d'autre à faire » : il faut « Réinitialiser » puis redonner un code d'activation à chaque compte actif. Correction dans le code prévue en 0.21.2.
