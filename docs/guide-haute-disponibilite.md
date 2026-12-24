@@ -55,8 +55,12 @@ Perte maximale visée : une heure. Elle dépend de l'intervalle choisi.
 
    ```sh
    docker compose cp sauvegarde:/sauvegardes ./copie-des-sauvegardes
-   rsync -a --delete ./copie-des-sauvegardes/ sauvegarde@sv-1.admin.interne:/srv/keryx/archives/
+   rsync -a ./copie-des-sauvegardes/ sauvegarde@sv-1.admin.interne:/srv/keryx/archives/
    ```
+
+   Sans `--delete` : une copie ne doit pas disparaître parce que la source a été vidée. La purge des vieilles copies
+   se fait sur la machine de sauvegarde. Chaque archive est complète (base et pièces sur disque) : avec une
+   sauvegarde par heure, vérifier la place prise par les 48 archives gardées.
 
    La copie part de la machine de Keryx vers la zone d'administration : c'est un flux de plus à inscrire dans la
    matrice des flux. Mieux : que la machine de sauvegarde vienne chercher les archives, pour qu'une machine de
@@ -151,10 +155,12 @@ même hôte physique que la machine principale.
 
 Ces valeurs sont des propositions. Les vôtres se mesurent, puis s'inscrivent dans la convention de service.
 
-**Mesurer le RPO.** Juste avant de simuler la panne, écrire un repère dans le journal d'audit et le noter :
+**Mesurer le RPO.** Juste avant de simuler la panne, relever la tête du journal d'audit et noter l'heure soi-même.
+La commande n'écrit rien au journal et n'affiche pas l'heure [essayé à la relecture] :
 
 ```sh
-docker compose exec keryx python -m keryx.cli checkpoint     # affiche NUMÉRO:SCEAU, avec l'heure du relevé
+date -u +%FT%TZ
+docker compose exec keryx python -m keryx.cli checkpoint     # affiche NUMÉRO:SCEAU de la dernière entrée
 ```
 
 Après la restauration, la dernière entrée du journal donne l'instant jusqu'où les données sont revenues. Le RPO
@@ -178,12 +184,13 @@ La suite « sauvegarde, restauration dans une base vide, rôles, démarrage, con
 nouvelle alerte. Les commandes `docker compose` ci-dessous transposent cette suite au kit, à partir des commandes de
 `docs/exploitation.md` et de `deploy/docker/README.md`. Elles n'ont pas été rejouées dans le kit [proposé].
 
-1. Sur la machine principale : écrire le repère (1.5), noter l'heure, attendre la sauvegarde suivante ou la
+1. Sur la machine principale : relever le repère (1.5), noter l'heure, attendre la sauvegarde suivante ou la
    lancer :
 
    ```sh
    docker compose exec -e TMPDIR=/data keryx python -m keryx.cli backup /data/exercice.kxb
    docker compose cp keryx:/data/exercice.kxb .
+   docker compose exec keryx rm /data/exercice.kxb
    ```
 
 2. Sur la machine de secours : placer `.env` (le même), puis démarrer la base seule. Elle doit être **vide** : ne
@@ -196,14 +203,17 @@ nouvelle alerte. Les commandes `docker compose` ci-dessous transposent cette sui
 3. Restaurer avec le rôle propriétaire de la base. Son mot de passe n'est donné qu'à ce conteneur temporaire :
 
    ```sh
-   docker compose run --rm --no-deps -v "$PWD/exercice.kxb:/tmp/exercice.kxb:ro" \
+   docker compose run --rm --no-deps -e TMPDIR=/data -v "$PWD/exercice.kxb:/tmp/exercice.kxb:ro" \
      keryx python -m keryx.cli restore /tmp/exercice.kxb --to /data/restauration \
      --pg-url "postgresql+psycopg://keryx:$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)@postgres:5432/keryx"
    ```
 
    La commande vérifie les empreintes de l'archive et la chaîne d'audit de la base restaurée. Elle affiche un
    avertissement, sans gravité, si elle ne peut pas inscrire l'opération au journal de l'instance courante
-   [essayé]. Les pièces sont extraites dans `/data/restauration` : les replacer dans `/data/attachments`.
+   [essayé]. `TMPDIR=/data` : sans lui, l'archive est déchiffrée dans `/tmp`, qui est en mémoire et limité à
+   256 Mo dans le kit [lu]. Les pièces sont extraites dans `/data/restauration/attachments` : les replacer dans
+   `/data/attachments`, puis supprimer `/data/restauration`, qui contient aussi l'export de la base en clair
+   (`keryx.pgdump`).
 
 4. Recréer le rôle applicatif et ses droits, puis mettre le schéma à niveau. Le service `migrations` fait les
    deux :
@@ -251,7 +261,10 @@ nouvelle alerte. Les commandes `docker compose` ci-dessous transposent cette sui
 
 - **Journal d'audit.** Les entrées écrites après l'instant restauré n'existent plus en base, alors que leur copie
   est peut-être déjà chez le récepteur syslog ou dans le fichier des points de contrôle. Le contrôle automatique
-  signalera une rupture : c'est exact, il y a bien eu retour en arrière. L'inscrire au registre des incidents,
+  ne signale la rupture que si `KERYX_AUDIT_CONTROLE_DIR` est réglé et qu'un point du fichier est postérieur à
+  l'instant restauré (motif « point de contrôle absent ou différent ») : c'est alors exact, il y a bien eu retour
+  en arrière. Sinon rien ne s'affiche : comparer soi-même la tête du journal avec le récepteur syslog. Dans les
+  deux cas, l'inscrire au registre des incidents,
   garder la copie externe comme preuve, puis reprendre le contrôle après examen (Administration, État du système)
   [lu, non essayé].
 - **Portails.** Ils sont en avance sur la console. La synchronisation renvoie les objets avec un numéro supérieur
@@ -279,13 +292,19 @@ forme, pas une procédure validée.
 
   Pendant l'essai, le primaire a été arrêté sous charge et le réplica promu : les deux instances de Keryx se sont
   reconnectées seules, aucune alerte acquittée n'a été perdue ni doublée, la chaîne d'audit est restée intègre. La
-  première requête après une coupure peut échouer (erreur 500) tant que le lot 1 n'est pas livré.
+  première requête après une coupure peut échouer (erreur 500) tant que le lot 1 n'est pas livré. Écrire un seul
+  port, après le dernier hôte : la forme `bd-1:5432,bd-2:5432` est refusée par SQLAlchemy [essayé à la relecture,
+  sans réseau].
 - **Bascule manuelle, dans cet ordre** [proposé] : s'assurer que l'ancien primaire est arrêté et ne redémarrera
   pas seul (machine éteinte, service désactivé) ; promouvoir le réplica (`pg_ctl promote`) ; contrôler
   (`keryx verify-audit`, une alerte d'essai) ; reconstruire l'ancien primaire comme réplica avant de le rallumer.
   Un ancien primaire qui revient en écriture est le pire cas : avec l'URL ci-dessus, Keryx retournerait vers lui.
-- Réplication synchrone recommandée, pour ne perdre aucune transaction acquittée (ADR-0048, section 3.3).
-- Pièces sur Garage à trois nœuds, un par hôte (`docs/deploiement-stockage-garage.md`).
+- Réplication synchrone recommandée (ADR-0048, section 3.3). Elle ne garantit pas tout : en mode non strict, le
+  primaire continue seul quand le réplica manque, et une panne du primaire à ce moment perd des transactions [doc].
+  Elle ralentit aussi les écritures de Keryx, dans une mesure qui reste à mesurer [supposé].
+- Pièces sur Garage à trois nœuds, un par hôte (`docs/deploiement-stockage-garage.md`). Keryx ne connaît qu'une
+  adresse de stockage objet (`KERYX_S3_ENDPOINT`) : elle doit suivre les nœuds vivants (répartiteur, ou nœud Garage
+  passerelle sur la machine de Keryx), sinon la panne du nœud désigné coupe l'accès aux pièces [lu, non essayé].
 
 ## 3. Répartir les rôles sur des serveurs ou sur Proxmox VE
 
@@ -299,7 +318,8 @@ forme, pas une procédure validée.
    PostgreSQL ou un nœud Garage qui redémarrerait sur l'hôte de son jumeau annulerait la redondance. Les garder
    liés à leur hôte.
 3. **Ce qui n'existe qu'en un exemplaire se confie à la haute disponibilité de Proxmox** : Caddy, l'API et le
-   worker (niveaux 1 et 2), Keycloak, chaque portail. Redémarrage sur un autre nœud en deux minutes environ [doc].
+   worker (niveaux 1 et 2), Keycloak, chaque portail. Redémarrage sur un autre nœud en deux minutes environ [doc] :
+   c'est la détection et la bascule ; le démarrage de la machine et de ses conteneurs s'y ajoute (non mesuré).
 4. **Quorum.** Trois nœuds, ou deux nœuds et un vote externe (QDevice) placé sur une troisième machine, par
    exemple celle des sauvegardes [doc]. Jamais deux nœuds seuls : à la première coupure entre eux, aucun ne sait
    s'il doit continuer.
@@ -321,7 +341,12 @@ forme, pas une procédure validée.
 8. **Sauvegardes hors de la grappe**, sur une machine de la zone d'administration (PDIS IV.3.6.c). Une grappe ne
    se sauvegarde pas sur elle-même.
 9. **Heure.** Tous les nœuds et toutes les machines à l'heure du même serveur de temps : les baux des tâches de
-   fond et les codes TOTP en dépendent.
+   fond et les codes TOTP en dépendent, ainsi que les limites de débit, les sessions et les dates du journal. Un
+   écart de 80 secondes environ suffit pour qu'une machine reprenne une tâche encore en cours sur une autre.
+10. **Fichiers et adresses de chaque machine.** Toute machine qui porte l'API ou le worker reçoit le même `.env`,
+    les mêmes dossiers `confiance` et `synchro` (certificat et clé de la console), et les autorités du récepteur
+    syslog et de l'horodatage. Chacune est une adresse source de plus à ouvrir chez les tiers : managers et
+    indexeurs Wazuh des clients, portails, relais de messagerie, récepteur syslog (matrice des flux, IV.3.8.d).
 
 ### 3.2 Topologie A : petite équipe (tout-en-un, sans qualification)
 
@@ -397,7 +422,7 @@ la question n'est pas tranchée, ne pas mélanger.
  │ garage-1 │          │          │           ZONE D'ADMINISTRATION : 2 machines
  └──────────┴──────────┴──────────┘           ┌──────────────┬──────────────┐
    proxy-1 et proxy-2 : une adresse           │ sv-1         │ adm-1        │
-   flottante devant les deux Caddy            │ sauvegardes  │ Keycloak SOC*│
+   flottante devant les deux Caddy            │ sauvegardes  │ Keycloak SOC │
                                               │ dépôt des WAL│ bastion,     │
                                               │ vote externe │ journaux,    │
                                               │ de la zone   │ temps        │
@@ -415,12 +440,17 @@ la question n'est pas tranchée, ne pas mélanger.
 Le vote externe de la zone d'échange placé en zone d'administration crée un flux entre ces deux zones : à inscrire
 dans la matrice des flux, ou à remplacer par un troisième nœud dans la zone d'échange (huit machines).
 
+La zone d'administration n'a que deux machines aux rôles différents : ce n'est pas une grappe. Keycloak n'y est
+donc pas redémarré ailleurs en cas de panne de `adm-1`. Pour qu'il le soit, il faut une seconde machine
+d'administration et un vote externe (neuf machines), ou accepter l'arrêt du SSO jusqu'à la réparation.
+
 Avec trois PostgreSQL, la perte d'un nœud laisse encore un réplica synchrone : le RPO reste nul pendant la
 réparation.
 
 ### 3.5 Ce que coûte chaque panne
 
-Les durées « 2 min » viennent de la documentation de Proxmox VE [doc]. Les durées de bascule de la base par
+Les durées « 2 min » viennent de la documentation de Proxmox VE [doc] : détection et bascule, sans le démarrage de
+la machine et des conteneurs, qui s'y ajoute. Les durées de bascule de la base par
 Patroni ne sont **pas mesurées** : elles dépendent de ses délais, à régler et à mesurer. Les durées de la
 topologie A dépendent de l'exercice de restauration.
 
@@ -429,11 +459,12 @@ topologie A dépendent de l'exercice de restauration.
 | Un conteneur ou un processus de Keryx s'arrête | Redémarré par Docker : quelques secondes. Rien de perdu | Idem | Aucune coupure : l'autre instance sert |
 | Le worker s'arrête en plein travail | Notifications et synchronisation reprennent à son redémarrage. Reprise des envois interrompus par la boîte d'envoi | Idem | L'autre worker reprend à l'échéance du bail : 2 min au plus |
 | L'hôte de l'API tombe | Service arrêté. Restauration sur la machine 2 : RTO de l'exercice (heures). Perte : jusqu'à 1 h (étape A) ou 5 min (étape B) | Console redémarrée sur un autre nœud : environ 2 min. Rien de perdu : les données sont en base et sur Garage | Aucune coupure pour les analystes (une requête en cours peut échouer). Tâches de fond : 2 min au plus |
-| Le PostgreSQL primaire tombe | Comme la ligne précédente | Bascule vers le réplica : durée non mesurée, visée sous 5 min. Rien de perdu en réplication synchrone | Idem ; il reste un réplica synchrone |
+| Le PostgreSQL primaire tombe | Comme la ligne précédente | Bascule vers le réplica : durée non mesurée, visée sous 5 min. Rien de perdu si le réplica synchrone était en place au moment de la panne | Idem ; il reste un réplica synchrone |
 | Un disque de la base est perdu | Restauration complète : heures | Le réplica prend le relais ; reconstruire l'autre | Idem |
 | La base est corrompue ou une table est effacée par erreur | Restauration à un instant : heures ; perte selon l'instant choisi | **La redondance n'aide pas** : le réplica a la même erreur. Restauration à un instant depuis le dépôt : heures | Idem |
-| Un nœud Garage tombe | Sans objet (pièces sur disque) | Lecture et écriture continuent [doc] | Idem |
-| Keycloak tombe | Connexions SSO impossibles ; l'Admin garde la connexion locale | Redémarré : 2 min | Redémarré : 2 min |
+| Un nœud Garage tombe | Sans objet (pièces sur disque) | La grappe Garage continue de lire et d'écrire [doc]. Keryx aussi, seulement si son adresse de stockage suit les nœuds vivants (ADR-0048, A16) | Idem |
+| Keycloak tombe | Connexions SSO impossibles ; l'Admin garde la connexion locale | Redémarré : 2 min | Pas de redémarrage automatique (zone d'administration sans grappe, 3.4) : comme la topologie A |
+| ClamAV tombe | Les pièces déposées sont gardées avec la mention « non analysée » (`keryx/attachments.py:253`) [lu] | Idem | Idem |
 | L'hôte d'un portail tombe | Sans objet | Portail redémarré : 2 min. La console garde tout et rattrape | Idem |
 | Le portail d'un client est détruit | Sans objet | Restaurer sa sauvegarde, ou le réinstaller puis « Réinitialiser » : les comptes du client sont à réactiver | Idem |
 | La machine de sauvegarde tombe | Aucun arrêt, mais plus de filet : réparer avant tout | Idem ; l'archivage des WAL s'accumule sur le primaire : surveiller son disque | Idem |
@@ -457,3 +488,8 @@ Trois lectures de ce tableau :
 - La restauration à un instant avec des portails en service, et la rupture du journal qu'elle provoque.
 - Une panne d'hôte où les connexions à la base restent ouvertes sans réponse.
 - Toute mesure de durée sur une base de taille réelle.
+- Une adresse de stockage objet devant trois nœuds Garage, et le débit de Keryx en réplication synchrone.
+
+Relecture du 24/12/2026 : ont été rejoués, hors conteneur, la réponse de `/healthz` base arrêtée, l'erreur 500 après
+un redémarrage de la base (et son absence avec `pool_pre_ping`), deux migrations simultanées, la lecture de l'URL à
+plusieurs hôtes et la commande `keryx checkpoint`. Le détail est dans l'ADR-0048, sections 4 et 13.
