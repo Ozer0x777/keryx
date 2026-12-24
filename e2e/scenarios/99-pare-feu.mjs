@@ -25,4 +25,9 @@ export default async ({ BASE, check, stack }) => {
       full_log: "GET /index.php?id=1' UNION SELECT password FROM users-- HTTP/1.1 ; cat /etc/passwd ; <script>alert(1)</script>" }) })
   check(ingest.status === 200 || ingest.status === 201, `pare-feu : alerte Wazuh contenant une attaque reçue par Keryx (${ingest.status})`)
   check((await post('/api/v1/auth/login', { username: 'jean.dupont', password: 'Un mot de passe solide !' })).status === 401, 'pare-feu : connexion ordinaire transmise à Keryx (401, pas 403)')
+  // Cookies de Keryx : une valeur aléatoire qui ressemble à une injection ne bloque pas l'utilisateur (règle 10050) ;
+  // le même contenu dans un autre cookie reste bloqué.
+  const piege = "1' OR '1'='1"
+  check((await fetch(`${BASE}/api/v1/me`, { headers: { Cookie: `keryx_session=${piege}; keryx_csrf=${piege}` } })).status === 401, 'pare-feu : cookies de session et CSRF transmis à Keryx (401, pas 403)')
+  check((await fetch(`${BASE}/api/v1/me`, { headers: { Cookie: `autre=${piege}` } })).status === 403, 'pare-feu : injection dans un autre cookie bloquée (403)')
 }
