@@ -1074,8 +1074,13 @@ class Portail(Base):
     derniere_erreur: Mapped[str | None] = mapped_column(String(300), nullable=True)
     audit_rompu_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)   # rupture du scellement, à examiner
     # Numéro de l'installation du portail : augmenté à chaque réinitialisation (portail réinstallé, base neuve). Le
-    # journal de chaque installation est copié à part, sa chaîne repartant de zéro.
+    # journal de chaque installation est copié à part, sa chaîne repartant de zéro. Augmenté aussi quand le portail
+    # revient en arrière (synchro.detecter_recul).
     generation: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # Dernier retour en arrière détecté (portail restauré d'une sauvegarde, ou redémarré sur une copie plus ancienne
+    # de son disque) et comptes remis à zéro à cette occasion, à réactiver (ADR-0048, section 16.2).
+    recul_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recul_comptes: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -4,14 +4,20 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+**À lire avant la mise à jour** : migration 0048 (deux colonnes sur `portails` ; aucune table nouvelle, aucune donnée réécrite). Mettre à jour la console : le rattrapage d'un portail restauré se fait côté console et marche avec des portails de la 0.21.0.
+
+### Sécurité
+
+- **Portail restauré d'une sauvegarde, ou redémarré sur une copie plus ancienne de son disque** (ADR-0048, sections 16.2 et 16.4) : la console ne s'en apercevait pas. Elle comparait ce qu'elle envoyait à son propre dernier envoi : un compte désactivé depuis la sauvegarde redevenait actif sur le portail, et un ancien mot de passe ou un ancien second facteur y redevenait valable. Elle le voit maintenant au cycle suivant par le journal du portail (tête plus basse que la dernière entrée copiée, ou sceau différent), lui renvoie tout, et remet à zéro les seuls comptes dont un secret a changé sur le portail depuis le point de retour (nouveau code d'activation à donner). Entrée d'audit `portail.recul` ; date et comptes à réactiver affichés dans Administration > Portails. La copie du journal de l'installation est gardée ; la suite est copiée sous le numéro d'installation suivant.
+
 ### Corrigé
 
 - Kit Docker : `./install.sh` redémarre Caddy quand un fichier de `caddy/` (Caddyfile, pare-feu applicatif) est plus récent que son démarrage. Caddy ne lit sa configuration qu'au démarrage : après une mise à jour du kit, l'ancienne configuration restait en service. La 0.21.0 annonçait que relancer `./install.sh` appliquait la règle 10050 du pare-feu : il fallait en fait `docker compose restart caddy`.
 
 ### Documentation
 
-- **Portail restauré** (`docs/deploiement-portail.md`) : un portail restauré de sa sauvegarde, ou redémarré sur une copie plus ancienne de son disque, n'est pas rattrapé seul par la console. Un compte désactivé depuis la sauvegarde y redeviendrait actif, un ancien mot de passe ou second facteur y resterait valable. La documentation disait « rien d'autre à faire » : il faut « Réinitialiser » puis redonner un code d'activation à chaque compte actif. Correction dans le code prévue en 0.21.2.
-- **Guide de haute disponibilité** aligné sur les décisions du 24/12/2026 (ADR-0048, sections 14 et 16) : sauvegarde de Keycloak chiffrée à la source (elle contient en clair la clé qui signe les jetons) ; base de Keycloak toujours à part ; objectifs publiés (2 h et un jour ouvré, puis 15 min et 4 h après le lot 3) ; réplication asynchrone avec deux PostgreSQL, quorum synchrone seulement avec trois sur un site ; topologie qualifiée sur des hyperviseurs dédiés par zone, avec les références de l'ANSSI, zone d'échange sur deux hôtes sans grappe, vote externe hors de la machine de sauvegarde ; réplication ZFS déconseillée pour les portails jusqu'à la 0.21.2.
+- **Portail restauré** (`docs/deploiement-portail.md`) : la page disait « rien d'autre à faire » après la restauration d'un portail ; elle décrit maintenant le rattrapage automatique (ci-dessus) et ce qui reste perdu.
+- **Guide de haute disponibilité** aligné sur les décisions du 24/12/2026 (ADR-0048, sections 14 et 16) : sauvegarde de Keycloak chiffrée à la source (elle contient en clair la clé qui signe les jetons) ; base de Keycloak toujours à part ; objectifs publiés (2 h et un jour ouvré, puis 15 min et 4 h après le lot 3) ; réplication asynchrone avec deux PostgreSQL, quorum synchrone seulement avec trois sur un site ; topologie qualifiée sur des hyperviseurs dédiés par zone, avec les références de l'ANSSI, zone d'échange sur deux hôtes sans grappe, vote externe hors de la machine de sauvegarde ; portails sur réplication ZFS permis à partir de cette version.
 
 ## [0.21.0] : 2026-12-24
 

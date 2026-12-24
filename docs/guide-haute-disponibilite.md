@@ -315,8 +315,8 @@ nouvelle alerte. Les commandes `docker compose` ci-dessous transposent cette sui
   réattribué à un autre ticket : le dire au client. C'est un défaut connu : rien n'avance aujourd'hui la
   numérotation après une restauration. La correction (`keryx restore` avance la numérotation de chaque client et
   l'inscrit au journal) est prévue en 0.22 (ADR-0048, section 16.2, défaut 3).
-- **Portails séparés.** Un portail n'est pas restauré avec la console. Mais un portail restauré de sa propre
-  sauvegarde, ou redémarré sur une copie plus ancienne, doit être réinitialisé depuis la console
+- **Portails séparés.** Un portail n'est pas restauré avec la console. Un portail restauré de sa propre
+  sauvegarde, ou redémarré sur une copie plus ancienne, est rattrapé par la console depuis la 0.21.1
   (`docs/deploiement-portail.md`, « Perte d'un portail »).
 
 ## 2. Niveau 2 en bref
@@ -378,8 +378,9 @@ forme, pas une procédure validée.
 3. **Ce qui n'existe qu'en un exemplaire se confie à la haute disponibilité de Proxmox** : Caddy, l'API et le
    worker (niveaux 1 et 2), Keycloak, chaque portail. Redémarrage sur un autre nœud en deux minutes environ [doc] :
    c'est la détection et la bascule ; le démarrage de la machine et de ses conteneurs s'y ajoute (non mesuré).
-   Un portail redémarré sur une copie plus ancienne de son disque (réplication ZFS) doit être réinitialisé depuis
-   la console (`docs/deploiement-portail.md`, « Perte d'un portail ») jusqu'au lot « portail restauré » (0.21.2).
+   Un portail redémarré sur une copie plus ancienne de son disque (réplication ZFS) est rattrapé par la console
+   depuis la 0.21.1 ; les comptes dont un secret a changé depuis la copie sont à réactiver
+   (`docs/deploiement-portail.md`, « Perte d'un portail »).
 4. **Quorum.** Trois nœuds, ou deux nœuds et un vote externe (QDevice) placé sur une troisième machine [doc]. Pour
    un prestataire qualifié, pas sur la machine de sauvegarde : le PDIS veut un dispositif de sauvegarde dédié
    (IV.3.6.c). Jamais deux nœuds seuls : à la première coupure entre eux, aucun ne sait
@@ -391,8 +392,8 @@ forme, pas une procédure validée.
    - Disques locaux : simple et rapide. La redondance vient alors de PostgreSQL et de Garage, pas du stockage.
    - Réplication ZFS entre nœuds : par intervalles (une minute au mieux, quinze par défaut). Ce qui a été écrit
      depuis la dernière réplication est perdu au redémarrage [doc]. Bien pour l'API, le worker et Caddy ; à éviter
-     pour la machine de la base (ADR-0048, section 6). Pour les portails, seulement après le lot « portail
-     restauré » (0.21.2) : avant, un portail redémarré sur une copie ancienne n'est pas rattrapé par la console.
+     pour la machine de la base (ADR-0048, section 6). Pour les portails, à partir de la 0.21.1 : avant, un
+     portail redémarré sur une copie ancienne n'était pas rattrapé par la console.
    - Ceph : rien n'est perdu de ce qui était écrit, mais il faut trois nœuds, un réseau de 10 Gbit/s réservé, et
      des disques sans contrôleur RAID [doc].
 7. **Réseaux.** Un réseau par usage, séparés au moins par VLAN : administration des hyperviseurs ; Corosync
@@ -545,8 +546,8 @@ topologie A dépendent de l'exercice de restauration.
 | Un nœud Garage tombe | Sans objet (pièces sur disque) | La grappe Garage continue de lire et d'écrire [doc]. Keryx aussi, seulement si son adresse de stockage suit les nœuds vivants (ADR-0048, A16) | Idem |
 | Keycloak tombe | Connexions SSO impossibles ; l'Admin garde la connexion locale | Redémarré : 2 min | Pas de redémarrage automatique (zone d'administration sans grappe, 3.4) : comme la topologie A |
 | ClamAV tombe | Les pièces déposées sont gardées avec la mention « non analysée » (`keryx/attachments.py:253`) [lu] | Idem | Idem |
-| L'hôte d'un portail tombe | Sans objet | Portail redémarré : 2 min. La console rattrape s'il repart sur son disque à jour ; sur une copie plus ancienne (ZFS), le réinitialiser comme ci-dessous | Pas de redémarrage automatique (zone d'échange sans grappe) : reprise manuelle sur l'autre hôte, comme la ligne suivante |
-| Le portail d'un client est détruit | Sans objet | Restaurer sa sauvegarde ou le réinstaller, puis dans les deux cas « Réinitialiser » et redonner un code d'activation à chaque compte actif (`docs/deploiement-portail.md`) | Idem |
+| L'hôte d'un portail tombe | Sans objet | Portail redémarré : 2 min. La console rattrape, y compris sur une copie plus ancienne de son disque (ZFS) : comptes dont un secret a changé depuis à réactiver | Pas de redémarrage automatique (zone d'échange sans grappe) : reprise manuelle sur l'autre hôte, comme la ligne suivante |
+| Le portail d'un client est détruit | Sans objet | Restaurer sa sauvegarde (la console rattrape seule), ou le réinstaller puis « Réinitialiser » : comptes à réactiver (`docs/deploiement-portail.md`) | Idem |
 | La machine de sauvegarde tombe | Aucun arrêt, mais plus de filet : réparer avant tout | Idem ; l'archivage des WAL s'accumule sur le primaire : surveiller son disque | Idem |
 | Le réseau coupe la grappe en deux | Sans objet | Le côté minoritaire s'arrête de lui-même (quorum) ; le côté majoritaire continue | Idem |
 | Le site entier est perdu | Restauration ailleurs depuis la machine 2 si elle est ailleurs | **Arrêt.** Restauration depuis les sauvegardes, qui doivent être sur un autre site | **Arrêt.** Idem : aucune de ces topologies ne couvre la perte du site. C'est le plan de reprise, pas la haute disponibilité (ADR-0048, section 16.1, décision 4) ; le manager et l'indexeur Wazuh du site tombent aussi |

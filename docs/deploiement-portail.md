@@ -181,15 +181,21 @@ portail. Une désactivation ferme aussitôt ses sessions.
   `docker compose exec keryx python -m keryx.cli backup <fichier>`.
 - **Perte d'un portail.** Tout ce que voit le client se reconstruit depuis la console. Deux cas :
   - **Portail restauré de sa sauvegarde, ou redémarré sur une copie plus ancienne de son disque** (réplication ZFS
-    par exemple) : la console ne s'en aperçoit pas seule. Elle compare ce qu'elle envoie à son propre dernier envoi,
-    pas à ce que détient le portail : un compte désactivé depuis la sauvegarde y redeviendrait actif, et un ancien
-    mot de passe ou un ancien second facteur y resterait valable. **Après toute restauration ou tout redémarrage
-    sur une copie : « Réinitialiser » (ci-dessous), puis redonner un code d'activation à chaque compte actif du
-    client.** La détection automatique et la remise à zéro des seuls comptes touchés sont prévues en 0.21.2
-    (ADR-0048, section 16.2, défaut 1).
-  - **Portail perdu sans sauvegarde** : le réinstaller (section 4).
+    par exemple) : depuis la 0.21.1, la console s'en aperçoit seule au cycle suivant, par le journal du portail
+    (sa tête est plus basse que la dernière entrée copiée, ou l'entrée de ce numéro n'a plus le même sceau). Elle
+    lui renvoie alors toute la projection du client, et remet à zéro les seuls comptes dont un secret (mot de
+    passe, second facteur, clé WebAuthn, activation) a changé sur le portail après le point de retour : sans cela,
+    l'ancien secret y redeviendrait valable. Ces comptes sont à réactiver avec un nouveau code d'activation ;
+    Administration > Portails affiche la date du retour en arrière et leur liste, et le journal d'audit de la
+    console porte l'entrée `portail.recul`. Le journal copié de l'installation est gardé tel quel, partie perdue
+    par le portail comprise ; la suite est copiée sous le numéro d'installation suivant. Avant la 0.21.1, la
+    console ne voyait rien : un compte désactivé depuis la sauvegarde redevenait actif sur le portail. Ce qui reste
+    perdu : les saisies du client faites après le dernier cycle (15 s par défaut) et les changements de secret
+    faits depuis la dernière copie du journal. Si le journal du portail est signalé rompu, la détection attend que
+    l'Admin ait repris la copie.
+  - **Portail perdu sans sauvegarde** : le réinstaller (section 4), puis le réinitialiser.
 
-  Dans les deux cas, dans la console, Administration >
+  Réinitialiser, dans la console : Administration >
   Portails > « Réinitialiser après une réinstallation » (ou `keryx reinitialiser-portail ACME --confirm ACME
   --cle-audit <clé>`), avec la clé de scellement du nouveau portail : sans elle, si la clé secrète du portail a
   changé, son journal est signalé rompu dès la première entrée. La console renvoie toute la projection du client,
@@ -197,8 +203,7 @@ portail. Une désactivation ferme aussitôt ses sessions.
   place est sans danger. Le journal de l'ancienne installation reste dans la console ; celui de la nouvelle est copié
   et vérifié à part. Les comptes du client sont à réactiver avec un nouveau code d'activation (Administration >
   Comptes) : leurs secrets n'existaient que sur l'ancien portail, et les codes d'activation en cours sont annulés.
-  Les saisies que la console n'avait pas encore rapatriées sont perdues. Le cas du portail restauré découle de la
-  lecture du code ; il n'a pas encore été essayé : l'essai fait partie du lot de la 0.21.2.
+  Les saisies que la console n'avait pas encore rapatriées sont perdues.
 - **Mises à jour.** Console et portails se mettent à jour avec la même version de Keryx. Mettre à jour la console en
   dernier : le protocole de synchronisation est versionné (`/sync/v1`). Une console et un portail de versions
   correctives différentes d'une même version mineure se parlent, dans les deux sens, le temps de la mise à jour.

@@ -908,7 +908,7 @@ divergeaient. Le mainteneur a retenu l'arbitrage et répondu oui aux quatre ques
    chronométré sur l'autre site. Qualifié : récepteur syslog et horodatage hors du site principal (documentation).
 5. **Portails séparés (D5).** Le redémarrage par l'hyperviseur et une sauvegarde quotidienne suffisent, une fois
    corrigé le défaut de retour en arrière (16.2, défaut 1). Ni Ceph, ni deux portails par client. Le lot « portail
-   restauré » passe avant le lot 3 (oui du mainteneur).
+   restauré » passe avant le lot 3 (oui du mainteneur) ; il est livré en 0.21.1 (16.4).
 6. **Réplication (D6).** Au lot 8, **barrière de sortie** (oui du mainteneur, à confirmer par un essai) : avant
    chaque lot d'envois vers l'extérieur (notifications, astreinte, export syslog, horodatage RFC 3161, envoi aux
    portails), le worker valide une petite écriture dans une table dédiée, hors du verrou du journal d'audit, avec
@@ -934,7 +934,7 @@ Lus dans le code ou les textes, non reproduits par un essai.
 
 | # | Gravité | Défaut | Correction | Version |
 |---|---|---|---|---|
-| 1 | Élevée | Un portail restauré d'une sauvegarde, ou redémarré sur une copie répliquée, n'est pas rattrapé : la console saute un objet dont l'empreinte égale celle de son dernier envoi, sans lire ce que le portail détient (`keryx/synchro.py`, `_envoyer`) ; `reinitialiser` ne relève pas `activation_gen`. Un compte désactivé peut redevenir actif et d'anciens secrets rester valables. `docs/deploiement-portail.md` dit « rien d'autre à faire » | Documentation corrigée ; puis lot « portail restauré » : détection par la tête du journal rendue par `/sync/v1/etat` et par le sceau, renvoi complet, `activation_gen` relevé pour les comptes dont un secret a changé depuis la tête restaurée, entrée d'audit, essai en intégration continue | doc 0.21.1, code 0.21.2 |
+| 1 | Élevée | Un portail restauré d'une sauvegarde, ou redémarré sur une copie répliquée, n'est pas rattrapé : la console saute un objet dont l'empreinte égale celle de son dernier envoi, sans lire ce que le portail détient (`keryx/synchro.py`, `_envoyer`) ; `reinitialiser` ne relève pas `activation_gen`. Un compte désactivé peut redevenir actif et d'anciens secrets rester valables. `docs/deploiement-portail.md` dit « rien d'autre à faire » | Documentation corrigée ; puis lot « portail restauré » : détection par la tête du journal rendue par `/sync/v1/etat` et par le sceau, renvoi complet, `activation_gen` relevé pour les comptes dont un secret a changé depuis la tête restaurée, entrée d'audit, essai en intégration continue | 0.21.1 |
 | 2 | Élevée | Le guide fait écrire la sauvegarde de Keycloak en clair (clé de signature du realm, secrets TOTP) | Sauvegarde chiffrée à la source, rangée en zone d'administration | 0.21.1 |
 | 3 | Moyenne à élevée | Après toute restauration, des numéros de ticket déjà notifiés sont réattribués : rien n'avance `next_seq` | `keryx restore` avance la numérotation et écrit une entrée « restauration » ; même code que `keryx apres-bascule` | 0.22 |
 | 4 | Moyenne | Sauvegarde du kit quotidienne, sur la machine qu'elle protège, alors que les objectifs publiés disent 1 h ou 2 h ; objectifs différents entre l'ADR et le guide | Guide aligné sur la décision 1 de la section 14 ; sauvegarde horaire et destination hors machine | 0.21.1 et 0.22 |
@@ -948,8 +948,7 @@ Lus dans le code ou les textes, non reproduits par un essai.
 
 | Version | Contenu |
 |---|---|
-| 0.21.1 | Documentation : défauts 1 (texte), 2, 4 (objectifs), 6 ; textes de D2 et D3 dans le guide |
-| 0.21.2 | Lot « portail restauré » |
+| 0.21.1 | Documentation : défauts 2, 4 (objectifs), 6 ; textes de D2 et D3 dans le guide ; lot « portail restauré » (défaut 1), livré avec elle plutôt que dans une 0.21.2 |
 | 0.22 | Défauts 3, 4, 5, 7, 8, 9 ; garde-fou rafale et requête de mesure ; pages de reprise |
 | 0.23 | Lot 3 (sauvegarde continue, second dépôt distant, exercice sur l'autre site) |
 | 0.24 | Lot 7, avec la clôture en lot encadrée |
@@ -963,3 +962,42 @@ Lus dans le code ou les textes, non reproduits par un essai.
 Keryx », schéma d'hyperviseurs mutualisés, procédure de réplique continue sur un second site, fonction privilégiée
 pour lire l'état du réplica (repli seulement si l'essai de la barrière échoue), deux instances de l'API comme
 condition de la topologie qualifiée.
+
+### 16.4 Lot « portail restauré » livré (0.21.1)
+
+Exigences : PDIS IV.3.6 (sauvegarde et restauration), IV.3.13.c (comptes des commanditaires), IV.3.9.c (journal du
+portail copié et vérifié) [lu].
+
+- **Détection, à chaque cycle, avant tout envoi** (`keryx/synchro.py`, `detecter_recul`). La tête du journal rendue
+  par `/sync/v1/etat` est comparée à la dernière entrée copiée de l'installation en cours : plus basse, ou de même
+  numéro mais d'un autre sceau (portail restauré qui a déjà écrit au-delà), c'est un retour en arrière. Le point de
+  retour est le dernier numéro où les deux chaînes portent le même sceau, trouvé par dichotomie (chaque sceau couvre
+  le précédent). Aucun changement du protocole `/sync/v1` : un portail d'une version antérieure est rattrapé de même.
+- **Traitement.** Toute la projection du client est renvoyée, comme par « Réinitialiser » (numéros de version gardés,
+  empreintes oubliées). Les comptes du client qui ont, dans la copie du journal, une entrée `auth.password_changed`,
+  `auth.enroll_done`, `auth.webauthn_registered` ou `auth.webauthn_removed` après le point de retour reçoivent une
+  nouvelle génération d'activation : le portail efface leurs secrets et leurs sessions, ils se réactivent avec un
+  nouveau code. Les autres comptes gardent leurs secrets. Entrée d'audit `portail.recul` ; date et comptes affichés
+  dans Administration > Portails (migration 0048, colonnes `recul_at` et `recul_comptes`).
+- **Journal.** La copie de l'installation est gardée telle quelle, partie perdue par le portail comprise (preuve). La
+  suite est copiée sous le numéro d'installation suivant, depuis le début de la chaîne du portail : les entrées
+  communes y figurent deux fois, et sont exportées deux fois en syslog. Écart au plan de l'arbitrage, qui gardait le
+  numéro d'installation : la copie est indexée par installation et numéro, la suite d'un portail revenu en arrière
+  réutilise des numéros déjà copiés.
+- **Limite.** Une rupture du scellement en cours d'examen n'est pas traitée : l'Admin reprend d'abord la copie. Un
+  portail compromis pourrait simuler un retour en arrière ; il n'obtient rien qu'il n'ait déjà (la projection de son
+  client), et ne peut faire que remettre à zéro des comptes de son client.
+- **Reste perdu** : les saisies faites après le dernier cycle et les changements de secret faits depuis la dernière
+  copie du journal (un cycle, 15 s par défaut). Les sessions ouvertes avant le point de retour et fermées depuis
+  redeviennent valables sur le portail, sauf pour les comptes remis à zéro : écart accepté (section 2 de
+  l'arbitrage : la fermeture de toutes les sessions d'un portail demanderait un nouveau message du protocole).
+
+Essais (`tests/test_portail_synchro.py`, base SQLite du portail sauvegardée puis restaurée par l'API de sauvegarde
+de SQLite) [essayé] : après la sauvegarde, un client change son mot de passe, l'Admin désactive un second compte,
+l'analyste répond ; portail restauré : avant le cycle, l'ancien mot de passe ouvre le compte (le défaut) ; après,
+le compte désactivé l'est resté, la réponse est là, ni l'ancien ni le nouveau mot de passe n'ouvrent le compte
+touché, il se réactive avec un nouveau code, la copie de l'installation est intacte et la suite est vérifiée.
+Portail restauré qui a écrit au-delà : détecté par le sceau. Portail à jour : aucun faux retour en arrière. Portail
+réinstallé sur une base neuve sans réinitialisation : détecté aussi, tout lui est renvoyé. Non essayé : la même
+chose sous PostgreSQL (l'instantané de la base du portail n'est fait que sous SQLite dans les essais) et sur un kit
+réel.
