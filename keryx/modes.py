@@ -29,6 +29,7 @@ _ID = r"[^/]+"
 # de l'API reçoit 404 sur un portail, avant toute authentification.
 _PORTAIL = [
     ("GET", r"/healthz"),
+    ("GET", r"/readyz"),
     ("GET", r"/api/v1/auth/providers"),
     ("POST", r"/api/v1/auth/(?:login|totp|logout|enroll/start|enroll/finish|webauthn/begin|webauthn/finish)"),
     ("GET", r"/api/v1/me"),
@@ -88,7 +89,7 @@ class FiltrePortail:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             path = scope.get("path", "")
-            if (path.startswith("/api/") or path == "/healthz") and not route_du_portail(scope["method"], path):
+            if (path.startswith("/api/") or path in ("/healthz", "/readyz")) and not route_du_portail(scope["method"], path):
                 await JSONResponse({"type": "about:blank", "title": "Introuvable", "status": 404,
                                     "detail": "Ressource introuvable."}, status_code=404,
                                    media_type="application/problem+json")(scope, receive, send)

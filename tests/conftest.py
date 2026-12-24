@@ -1,7 +1,11 @@
 import contextlib
 import copy
 import os
+import shutil
+import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import pyotp
 import pytest
@@ -174,6 +178,39 @@ def settings(tmp_path):
         import gc
         gc.collect()  # libère les moteurs avant de supprimer la base
         drop()
+
+
+def _outils_serveur():
+    """initdb et pg_ctl : dans le PATH (scripts/pg_tests.py y met ceux de pgserver) ou dans le dossier KERYX_PG_BIN."""
+    dossier = os.environ.get("KERYX_PG_BIN")
+    trouve = [shutil.which(nom, path=dossier) if dossier else shutil.which(nom) for nom in ("initdb", "pg_ctl")]
+    return trouve if all(trouve) else None
+
+
+@pytest.fixture
+def grappe():
+    """Grappe PostgreSQL jetable, propre à l'essai, que l'essai peut arrêter et redémarrer : prise Unix seulement."""
+    outils = _outils_serveur()
+    if not outils:
+        pytest.skip("initdb et pg_ctl requis (PATH ou KERYX_PG_BIN)")
+    initdb, pg_ctl = outils
+    racine = tempfile.mkdtemp(prefix="kx-")
+    if len(racine) > 80:                                   # chemin d'une prise Unix : 107 octets au plus
+        shutil.rmtree(racine)
+        pytest.skip("dossier temporaire trop long pour une prise Unix")
+    donnees = str(Path(racine) / "d")
+    subprocess.run([initdb, "-D", donnees, "-U", "keryx", "--auth=trust", "-E", "UTF8"], check=True, capture_output=True)
+
+    def commande(action: str):
+        subprocess.run([pg_ctl, "-D", donnees, "-w", "-t", "60", "-m", "fast", "-l", str(Path(racine) / "journal"),
+                        "-o", f"-k {racine} -c listen_addresses='' -c fsync=off", action],
+                       check=True, capture_output=True)
+    commande("start")
+    try:
+        yield f"postgresql+psycopg://keryx@/postgres?host={racine}", commande
+    finally:
+        subprocess.run([pg_ctl, "-D", donnees, "-w", "-m", "immediate", "stop"], capture_output=True)
+        shutil.rmtree(racine, ignore_errors=True)
 
 
 @pytest.fixture

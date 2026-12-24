@@ -73,6 +73,8 @@ def collection(route: str, corps=None, **kw) -> None:
 
 # ---------------------------------------------------------------- sans session
 _declare(Decl(PUBLIQUE, "supervision : état du service, sans donnée"), "GET /healthz")
+_declare(Decl(PUBLIQUE, "supervision : disponibilité (base joignable, schéma au niveau attendu), un état sans détail"),
+         "GET /readyz")
 _declare(Decl(PUBLIQUE, "authentification : étapes de connexion et d'activation, session intermédiaire contrôlée "
                         "dans la route"),
          "POST /api/v1/auth/login", "POST /api/v1/auth/totp", "POST /api/v1/auth/enroll/start",

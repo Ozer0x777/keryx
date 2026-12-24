@@ -17,7 +17,7 @@ from .conftest import PASSWORD, ALERT_SSH_BRUTEFORCE, ingest, login, next_code
 
 def routes(app):
     for r in app.routes:
-        if isinstance(r, APIRoute) and r.path.startswith(("/api/", "/healthz")):
+        if isinstance(r, APIRoute) and r.path.startswith(("/api/", "/healthz", "/readyz")):
             for m in sorted(r.methods - {"HEAD", "OPTIONS"}):
                 yield m, r.path
 

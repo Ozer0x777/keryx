@@ -65,6 +65,16 @@
 		header Cache-Control no-store
 		respond `{"type":"about:blank","title":"Contenu trop volumineux","status":413,"detail":"Le corps de la requête dépasse la taille admise."}` 413
 	}
+	# Keryx injoignable (conteneur arrêté ou en cours de redémarrage, pendant une mise à jour) : Caddy répond lui-même
+	# 503 avec Retry-After, au lieu d'une page 502 vide. Un 503 rendu par Keryx (base indisponible, /readyz) passe tel
+	# quel. Pas de sonde active (health_uri) : avec un seul amont, elle ne ferait que couper /healthz et l'interface
+	# quand la base seule est en panne ; elle sert quand plusieurs Keryx sont derrière Caddy (ADR-0048, lot 9).
+	handle_errors 502 503 504 {
+		header Content-Type application/problem+json
+		header Cache-Control no-store
+		header Retry-After 10
+		respond `{"type":"about:blank","title":"Service indisponible","status":503,"detail":"Keryx redémarre ou ne répond pas. Réessayer dans un instant."}` 503
+	}
 	# Caddy écrit lui-même X-Forwarded-For, -Proto et -Host et écarte ceux qu'un client aurait envoyés
 	# (aucun « trusted_proxies »). Keryx ne les croit que venant de cette adresse (FORWARDED_ALLOW_IPS).
 	reverse_proxy keryx:8000

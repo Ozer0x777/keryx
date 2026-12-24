@@ -81,7 +81,8 @@ attendre() {       # attendre "libellé" SECONDES commande… : relance la comma
 }
 sain() { [ "$(docker inspect --format '{{.State.Health.Status}}' "$(dc ps -q "$1" 2>/dev/null | head -n 1)" 2>/dev/null)" = healthy ]; }
 
-# Requête HTTPS à travers le reverse proxy, depuis le conteneur keryx (aucun outil requis sur l'hôte). Le certificat
+# Requête HTTPS à travers le reverse proxy, depuis le conteneur keryx (aucun outil requis sur l'hôte). /readyz : le
+# reverse proxy relaie, Keryx répond, la base est joignable et son schéma est à jour (ADR-0048). Le certificat
 # n'est pas contrôlé ici : c'est un contrôle de bon fonctionnement (en mode acme il peut ne pas être encore délivré).
 par_le_proxy() {
     dc exec -T keryx python -c '
@@ -89,7 +90,7 @@ import socket, ssl, sys
 ip, port, host = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 s = ctx.wrap_socket(socket.create_connection((ip, port), timeout=5), server_hostname=host)
-s.sendall(("GET /healthz HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % host).encode())
+s.sendall(("GET /readyz HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % host).encode())
 sys.exit(0 if s.recv(4096).split(b"\r\n")[0].endswith(b" 200 OK") else 1)
 ' "$PROXY_IP" "$PORT_HTTPS" "$DOMAINE"
 }
@@ -501,8 +502,8 @@ case " $(adresse_proxy) " in
 esac
 
 attendre "Keryx" 180 sain keryx || { dc logs --tail 40 keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
-attendre "$URL/healthz à travers le reverse proxy" 120 par_le_proxy \
-    || { dc logs --tail 6 caddy; erreur "le reverse proxy ne relaie pas /healthz (journal de caddy ci-dessus)."; }
+attendre "$URL/readyz à travers le reverse proxy" 120 par_le_proxy \
+    || { dc logs --tail 6 caddy; dc logs --tail 6 keryx; erreur "$URL/readyz ne répond pas 200 : reverse proxy, Keryx ou base (journaux de caddy et de keryx ci-dessus)."; }
 
 # ------------------------------------------------------------------------------------------------ premier Admin
 ADMIN=$D_ADMIN
