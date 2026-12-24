@@ -4,11 +4,15 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.21.1] : 2026-12-24
+
+Correctif de sécurité des portails séparés, décisions de haute disponibilité du 24/12/2026 (ADR-0048, section 16) et guide aligné sur elles.
+
 **À lire avant la mise à jour** : migration 0048 (deux colonnes sur `portails` ; aucune table nouvelle, aucune donnée réécrite). Mettre à jour la console : le rattrapage d'un portail restauré se fait côté console et marche avec des portails de la 0.21.0.
 
 ### Sécurité
 
-- **Portail restauré d'une sauvegarde, ou redémarré sur une copie plus ancienne de son disque** (ADR-0048, sections 16.2 et 16.4) : la console ne s'en apercevait pas. Elle comparait ce qu'elle envoyait à son propre dernier envoi : un compte désactivé depuis la sauvegarde redevenait actif sur le portail, et un ancien mot de passe ou un ancien second facteur y redevenait valable. Elle le voit maintenant au cycle suivant par le journal du portail (tête plus basse que la dernière entrée copiée, ou sceau différent), lui renvoie tout, et remet à zéro les seuls comptes dont un secret a changé sur le portail depuis le point de retour (nouveau code d'activation à donner). Entrée d'audit `portail.recul` ; date et comptes à réactiver affichés dans Administration > Portails. La copie du journal de l'installation est gardée ; la suite est copiée sous le numéro d'installation suivant.
+- **Portail restauré d'une sauvegarde, ou redémarré sur une copie plus ancienne de son disque** (ADR-0048, sections 16.2 et 16.4) : la console ne s'en apercevait pas. Elle comparait ce qu'elle envoyait à son propre dernier envoi : un compte désactivé depuis la sauvegarde redevenait actif sur le portail, et un ancien mot de passe ou un ancien second facteur y redevenait valable. Elle le voit maintenant au cycle suivant par le journal du portail (tête plus basse que la dernière entrée copiée, ou sceau différent), lui renvoie tout, retraits compris, et remet à zéro les seuls comptes dont un secret a changé sur le portail depuis le point de retour (nouveau code d'activation à donner) ; leurs saisies faites depuis avec l'ancien secret sont refusées. Entrée d'audit `portail.recul` ; date et comptes à réactiver affichés dans Administration > Portails et dans les alertes de l'administration. La copie du journal de l'installation est gardée ; la suite est copiée sous le numéro d'installation suivant, à partir du point de retour. Plusieurs retours en arrière en moins d'une heure : tous les comptes du client remis à zéro, portail signalé à examiner, rattrapage au plus toutes les cinq minutes. « Réinitialiser » remet maintenant à zéro tous les comptes du client (un portail restauré ne garde aucun ancien secret). Une revue indépendante et sa contre-revue ont trouvé treize défauts dans les premiers jets, corrigés avant publication (ADR-0048, section 16.4).
 
 ### Corrigé
 

@@ -269,9 +269,9 @@ def register(app, ctx) -> None:
             # journal du portail (enrôlement terminé après la dernière activation délivrée).
             # Un compte à réactiver (portail revenu en arrière ou réinitialisé) n'est pas activé, quelle que soit la
             # copie du journal.
+            from . import synchro
             from .models import AuditPortail, Portail
-            a_reactiver = {x.get("id") for p in db.scalars(select(Portail)) for x in (p.recul_comptes or [])
-                           if isinstance(x, dict)}
+            a_reactiver = {x["id"] for p in db.scalars(select(Portail)) for x in synchro.comptes_a_reactiver(db, p)}
             for it, u in zip(items, users, strict=True):
                 if u.role == "client":
                     depuis = rfc3339(as_utc(u.enroll_code_expires) - timedelta(hours=72)) if u.enroll_code_expires else ""

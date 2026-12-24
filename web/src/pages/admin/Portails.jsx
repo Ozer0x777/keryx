@@ -49,7 +49,7 @@ function Portail({ p, reload }) {
       <td className="small">{p.derniere_erreur ? <span className="error">{p.derniere_erreur}</span> : '—'}{p.dernier_echec_at && <div className="muted">{formatUtc(p.dernier_echec_at)}</div>}</td>
       <td className="small">{tr('{n} en file', { n: p.en_file })}<div className="muted">{tr('{n} notification(s) retenue(s)', { n: p.notifications_en_attente })}</div></td>
       <td className="small">{p.audit_rompu_seq ? <span className="error">{tr('Scellement rompu à l’entrée {n}', { n: p.audit_rompu_seq })}</span> : (p.cle_audit ? tr('vérifié') : tr('copié, sans clé de vérification'))}
-        {p.recul_a_examiner && <div className="error">{tr('Revenu en arrière deux fois en moins d’une heure : synchronisation arrêtée. Examiner le portail, puis le réinitialiser.')}</div>}
+        {p.recul_a_examiner && <div className="error">{tr('Revenu en arrière plusieurs fois en moins d’une heure : tous ses comptes sont remis à zéro, rattrapage au plus toutes les 5 minutes. Examiner le portail, puis le réinitialiser.')}</div>}
         {p.recul_at && <div className="warn-text">{tr('Revenu en arrière le {d} (sauvegarde restaurée ou copie ancienne) : tout lui a été renvoyé.', { d: formatUtc(p.recul_at) })}</div>}
         {p.comptes_a_reactiver.length > 0 && <div className="warn-text">{tr('Comptes à réactiver (Administration > Comptes, nouveau code d’activation) : {c}.', { c: p.comptes_a_reactiver.join(', ') })}</div>}
       </td>

@@ -731,11 +731,13 @@ def rapatrier_audit(SessionLocal, box, http, sni: dict, portail_id: str) -> int:
 # par un code de secours (consommé : à nouveau valable sur le portail revenu en arrière).
 SECRETS_DE_COMPTE = ("auth.password_changed", "auth.enroll_done", "auth.webauthn_registered", "auth.webauthn_removed",
                      "auth.recovery_codes_regenerated", "auth.sessions_revoked_others")
-RECUL_REPETE = timedelta(hours=1)        # second retour en arrière dans ce délai : synchronisation arrêtée, à examiner
+RECUL_REPETE = timedelta(hours=1)        # second retour en arrière dans ce délai : tous les comptes remis à zéro, à examiner
+RECUL_INTERVALLE = timedelta(minutes=5)  # au plus un renvoi complet par intervalle (portail qui reviendrait sans cesse)
 
 
 class PortailAExaminer(ValueError):
-    """Portail revenu en arrière deux fois de suite en peu de temps : la console ne le rattrape plus seule."""
+    """Portail revenu en arrière encore une fois juste après un renvoi complet : ce cycle s'arrête, le suivant le
+    rattrapera (au plus un renvoi complet par RECUL_INTERVALLE)."""
 
 
 def _entree_portail(http, sni: dict, seq: int) -> dict | None:
@@ -804,9 +806,6 @@ def detecter_recul(SessionLocal, http, sni: dict, portail_id: str, tete) -> dict
     db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         p = db.get(Portail, portail_id)
-        if p.recul_a_examiner:
-            raise PortailAExaminer("Portail revenu en arrière deux fois en moins d'une heure : synchronisation arrêtée "
-                                   "jusqu'à son examen (Administration > Portails, Réinitialiser).")
         if p.audit_rompu_seq or type(tete) is not int or tete < 0:
             return None
         ref = _derniere_copiee(db, p)
@@ -851,49 +850,77 @@ def _traiter_recul(db: DbSession, p: Portail, http, sni: dict, tete: int, refere
     Un second retour en arrière en moins d'une heure n'est pas traité : la synchronisation s'arrête jusqu'à l'examen
     de l'Admin (portail défaillant ou compromis, qui ferait sinon tout renvoyer à chaque cycle)."""
     tenant = db.get(Tenant, p.tenant_id)
-    if p.recul_at and as_utc(p.recul_at) > utcnow() - RECUL_REPETE:
-        p.recul_a_examiner = True
-        audit.record(db, "keryx", "portail.recul_repete", "tenant", None, p.tenant_id,
-                     {"tete_portail": tete, "reference": reference, "precedent": rfc3339(p.recul_at)})
-        db.commit()
-        log.warning("Portail %s revenu en arrière une seconde fois depuis %s : synchronisation arrêtée, à examiner.",
-                    tenant.key, rfc3339(p.recul_at))
-        raise PortailAExaminer("Portail revenu en arrière deux fois en moins d'une heure : synchronisation arrêtée "
-                               "jusqu'à son examen (Administration > Portails, Réinitialiser).")
+    repete = bool(p.recul_at and as_utc(p.recul_at) > utcnow() - RECUL_REPETE)
+    if repete and as_utc(p.recul_at) > utcnow() - RECUL_INTERVALLE:
+        # Encore revenu en arrière juste après un renvoi complet : ni rapatriement ni envoi dans ce cycle (un portail
+        # qui reviendrait à chaque cycle ferait sinon tout renvoyer sans fin). Le cycle d'après l'intervalle rattrape.
+        if not p.recul_a_examiner:
+            p.recul_a_examiner = True
+            db.commit()
+        raise PortailAExaminer("Portail revenu en arrière plusieurs fois de suite : rattrapage au plus toutes les "
+                               "5 minutes, portail à examiner (Administration > Portails).")
     commun = _point_commun(db, p, http, sni, min(tete, reference))
     copie = _derniere_copiee(db, p)
-    # Copie du journal en retard sur la référence : les changements de secret de la partie non copiée ne sont pas
-    # connus, tous les comptes du client sont remis à zéro.
-    ids = _comptes_touches(db, p, None if copie is None or copie[0] < reference else commun)
+    # Copie du journal en retard sur la référence, ou retour en arrière répété : les changements de secret ne sont
+    # pas tous connus, tous les comptes du client sont remis à zéro.
+    inconnu = repete or copie is None or copie[0] < reference
+    ids = _comptes_touches(db, p, None if inconnu else commun)
     touches = []
     for u in projection.comptes_du_client(db, tenant.id):
         if u.id not in ids:
             continue
-        u.activation_gen = (u.activation_gen or 0) + 1
-        u.password_hash = projection.INUTILISABLE
-        u.totp_secret, u.recovery_codes, u.last_totp_step, u.enrolled = "", [], None, False
-        u.enroll_code_hash = u.enroll_code_expires = None
+        remettre_a_zero(u)
         touches.append({"id": u.id, "username": u.username})
     if commun is None:
         base_seq, base_hash, limite = 0, None, ""
     else:
         base_seq, base_hash = commun, (_sceau_copie(db, p, commun) if commun else None)
         c = db.get(AuditPortail, (p.tenant_id, p.generation, commun)) if commun else None
-        limite = c.ts if c is not None else ""
+        limite = c.ts if c is not None and not inconnu else ""
     _tout_renvoyer(db, p)
     installation = p.generation or 1
     p.generation = installation + 1
     p.audit_base_seq, p.audit_base_hash = base_seq, base_hash
     p.recul_at = utcnow()
-    p.recul_comptes = sorted(touches, key=lambda x: x["username"])
-    p.recul_limite = limite
-    audit.record(db, "keryx", "portail.recul", "tenant", None, p.tenant_id,
+    _ajouter_a_reactiver(p, touches, limite)
+    if repete:
+        p.recul_a_examiner = True
+    audit.record(db, "keryx", "portail.recul_repete" if repete else "portail.recul", "tenant", None, p.tenant_id,
                  {"tete_portail": tete, "reference": reference, "point_commun": commun, "installation": installation,
-                  "comptes_a_reactiver": [x["username"] for x in p.recul_comptes]})
+                  "comptes_a_reactiver": [x["username"] for x in touches]})
     db.commit()
     log.warning("Portail %s revenu en arrière (journal : tête %d, référence %d, point commun %s) : tout lui est renvoyé, "
                 "%d compte(s) à réactiver.", tenant.key, tete, reference, commun, len(touches))
-    return {"tete_portail": tete, "point_commun": commun, "comptes_a_reactiver": [x["username"] for x in p.recul_comptes]}
+    return {"tete_portail": tete, "point_commun": commun, "a_examiner": repete,
+            "comptes_a_reactiver": sorted(x["username"] for x in touches)}
+
+
+def _ajouter_a_reactiver(p: Portail, comptes: list[dict], limite: str) -> None:
+    """Complète la liste des comptes à réactiver (un compte pas encore réactivé y reste) ; garde la date limite la plus
+    ancienne des saisies refusées (vide : toutes)."""
+    liste = {x["id"]: x for x in (p.recul_comptes or []) if isinstance(x, dict) and x.get("id")}
+    for x in comptes:
+        liste[x["id"]] = x
+    p.recul_comptes = sorted(liste.values(), key=lambda x: x.get("username") or "")
+    if p.recul_limite is None or limite == "" or p.recul_limite == "":
+        p.recul_limite = "" if (limite == "" or p.recul_limite == "") else limite
+    else:
+        p.recul_limite = min(p.recul_limite, limite)
+
+
+def remettre_a_zero(u: User) -> None:
+    """Compte client à réactiver : nouvelle génération d'activation (le portail efface mot de passe, second facteur,
+    codes de secours, clés WebAuthn et sessions), code d'activation en cours annulé."""
+    u.activation_gen = (u.activation_gen or 0) + 1
+    u.password_hash = projection.INUTILISABLE
+    u.totp_secret, u.recovery_codes, u.last_totp_step, u.enrolled = "", [], None, False
+    u.enroll_code_hash = u.enroll_code_expires = None
+
+
+def comptes_a_reactiver(db: DbSession, p: Portail) -> list[dict]:
+    """Comptes à réactiver d'un portail, encore actifs et encore rattachés à son client."""
+    vivants = {u.id for u in projection.comptes_du_client(db, p.tenant_id) if u.active}
+    return [x for x in (p.recul_comptes or []) if isinstance(x, dict) and x.get("id") in vivants]
 
 
 def _tout_renvoyer(db: DbSession, p: Portail) -> None:
@@ -1108,14 +1135,17 @@ def reinitialiser(db: DbSession, p: Portail) -> list[str]:
     p.audit_base_seq, p.audit_base_hash = 0, None          # base neuve : sa chaîne repart de zéro
     p.audit_rompu_seq = None
     p.derniere_erreur = None
-    p.recul_at, p.recul_limite, p.recul_a_examiner = None, None, False
+    p.recul_at, p.recul_a_examiner = None, False
     comptes = list(projection.comptes_du_client(db, tenant.id))
     for u in comptes:
-        # Un code d'activation déjà utilisé sur l'ancien portail n'y était effacé que localement : renvoyé à un
-        # portail neuf, il redeviendrait valable jusqu'à son échéance. Un nouveau code est à demander (IV.3.13.c).
-        u.enroll_code_hash = u.enroll_code_expires = None
+        # Nouvelle génération d'activation pour tous : sur un portail neuf, il n'y a rien à effacer ; sur un portail
+        # restauré ou en place, ses secrets anciens cessent de valoir. Le code d'activation déjà utilisé sur l'ancien
+        # portail n'y était effacé que localement : renvoyé, il redeviendrait valable. Un nouveau code est à demander
+        # (IV.3.13.c) ; d'ici là, les saisies de ces comptes sont refusées.
+        remettre_a_zero(u)
     actifs = sorted((u for u in comptes if u.active), key=lambda u: u.username)
-    p.recul_comptes = [{"id": u.id, "username": u.username} for u in actifs]      # à réactiver, affichés à l'Admin
+    p.recul_comptes, p.recul_limite = [], None
+    _ajouter_a_reactiver(p, [{"id": u.id, "username": u.username} for u in actifs], "")
     return [u.username for u in actifs]
 
 
@@ -1136,7 +1166,7 @@ def etat_portail(db: DbSession, p: Portail) -> dict:
             "reconcilie_at": rfc3339(p.reconcilie_at), "cle_audit": bool(p.cle_audit),
             "audit_rompu_seq": p.audit_rompu_seq, "generation": p.generation, "created_at": rfc3339(p.created_at),
             "recul_at": rfc3339(p.recul_at), "recul_a_examiner": bool(p.recul_a_examiner),
-            "comptes_a_reactiver": [x.get("username") for x in (p.recul_comptes or []) if isinstance(x, dict)]}
+            "comptes_a_reactiver": [x.get("username") for x in comptes_a_reactiver(db, p)]}
 
 
 def compte_reactive(db: DbSession, u: User) -> None:
