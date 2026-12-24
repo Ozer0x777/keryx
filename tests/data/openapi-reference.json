@@ -18167,6 +18167,14 @@
    "fonction": "_http_exc"
   },
   {
+   "exception": "TimeoutError",
+   "fonction": "_base_indisponible"
+  },
+  {
+   "exception": "OperationalError",
+   "fonction": "_base_indisponible"
+  },
+  {
    "exception": "Exception",
    "fonction": "_any_exc"
   }
@@ -18229,6 +18237,14 @@
     {
      "exception": "HTTPException",
      "fonction": "_http_exc"
+    },
+    {
+     "exception": "TimeoutError",
+     "fonction": "_base_indisponible"
+    },
+    {
+     "exception": "OperationalError",
+     "fonction": "_base_indisponible"
     },
     {
      "exception": "Exception",
@@ -18298,6 +18314,14 @@
     {
      "exception": "HTTPException",
      "fonction": "_http_exc"
+    },
+    {
+     "exception": "TimeoutError",
+     "fonction": "_base_indisponible"
+    },
+    {
+     "exception": "OperationalError",
+     "fonction": "_base_indisponible"
     },
     {
      "exception": "Exception",

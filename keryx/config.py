@@ -39,6 +39,22 @@ class Settings:
     # sert l'API, le worker et les commandes en ligne. Absente : un seul rôle fait tout, comme avant la 0.19.0.
     database_url_migrations: str | None = field(
         default_factory=lambda: os.environ.get("KERYX_DATABASE_URL_MIGRATIONS") or None, repr=False)
+    # Connexions à PostgreSQL (ADR-0048, constat A2 ; sans effet sous SQLite). Taille du pool de chaque processus et
+    # dépassement admis en pointe ; attente d'une connexion libre ; délai de connexion, par hôte de l'URL ; keepalives
+    # TCP de libpq et délai au-delà duquel des données non acquittées ferment la connexion (hôte disparu sans fermer
+    # ses connexions). Un paramètre de même nom écrit dans l'URL l'emporte sur ces valeurs.
+    db_pool_size: int = field(default_factory=lambda: _int("KERYX_DB_POOL_SIZE", 5))
+    db_max_overflow: int = field(default_factory=lambda: _int("KERYX_DB_MAX_OVERFLOW", 10))
+    db_pool_timeout_s: int = field(default_factory=lambda: _int("KERYX_DB_POOL_TIMEOUT_S", 30))
+    db_connect_timeout_s: int = field(default_factory=lambda: _int("KERYX_DB_CONNECT_TIMEOUT_S", 5))
+    db_keepalives_idle_s: int = field(default_factory=lambda: _int("KERYX_DB_KEEPALIVES_IDLE_S", 30))
+    db_keepalives_interval_s: int = field(default_factory=lambda: _int("KERYX_DB_KEEPALIVES_INTERVAL_S", 10))
+    db_keepalives_count: int = field(default_factory=lambda: _int("KERYX_DB_KEEPALIVES_COUNT", 3))
+    db_tcp_user_timeout_ms: int = field(default_factory=lambda: _int("KERYX_DB_TCP_USER_TIMEOUT_MS", 30000))
+    # Durée maximale d'une requête SQL de l'application (API et worker), en millisecondes ; 0 : aucune (défaut). Les
+    # commandes d'exploitation (migrations, sauvegarde, restauration, copie de base, roles-base, verify-audit) ne la
+    # reçoivent jamais. L'attente d'un verrou compte dans cette durée.
+    db_statement_timeout_ms: int = field(default_factory=lambda: _int("KERYX_DB_STATEMENT_TIMEOUT_MS", 0))
     # Création directe du schéma : réservée aux tests. En déploiement, `alembic upgrade head` (ADR-0005).
     auto_create_schema: bool = field(default_factory=lambda: _bool("KERYX_AUTO_CREATE_SCHEMA", False))
     # Clé de chiffrement des secrets au repos (secrets TOTP) : 32 octets en base64 (ADR-0006).
