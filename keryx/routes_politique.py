@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, reglages, wazuh_findings
+from . import audit, reglages, wazuh_findings, wazuh_rattrapage
 from . import wazuh_context as wz
 from .ids import rfc3339, utcnow
 from .astreinte import CRITICITES, DELAIS_DEFAUT
@@ -92,6 +92,7 @@ def register(app, ctx) -> None:
                 "wazuh_manager_dedie": bool(t.wazuh_manager_dedie),
                 "wazuh_version_forcee": t.wazuh_version_forcee, "wazuh_version": wz.version_wazuh(t),
                 "wazuh_manager_version": t.wazuh_manager_version, "wazuh5": wazuh_findings.etat(t),
+                "rattrapage": wazuh_rattrapage.etat(t),
                 "wazuh_manager_partage": reglages.manager_partage(db, t)}
 
     @app.get("/api/v1/politique")

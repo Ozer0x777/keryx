@@ -11214,6 +11214,17 @@
         }
        ],
        "title": "Wazuh5 Ingestion"
+      },
+      "rattrapage_wazuh4": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Rattrapage Wazuh4"
       }
      },
      "type": "object",
@@ -18227,7 +18238,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "09988f3c571f37640d2c1e9a8f37918261cedd6013bd2fef7299f3916cf2b3bf",
+   "openapi_et_routes_sha256": "d0ea0ebc8db287e310522157fbee10378fc59d7ddf35a4aa4a7e2f05b3cefc5f",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -18301,7 +18312,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "09988f3c571f37640d2c1e9a8f37918261cedd6013bd2fef7299f3916cf2b3bf",
+   "openapi_et_routes_sha256": "d0ea0ebc8db287e310522157fbee10378fc59d7ddf35a4aa4a7e2f05b3cefc5f",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
