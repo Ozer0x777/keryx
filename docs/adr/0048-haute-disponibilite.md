@@ -1,7 +1,8 @@
 # ADR-0048 : Haute disponibilité, étude et proposition par niveaux
 
 - **Statut** : proposé le 24/12/2026 ; décisions du mainteneur du même jour en section 14 (lots 1, 2 et 4 et
-  rattrapage Wazuh 4 engagés). Étude sans code : aucun fichier du produit n'est modifié par cet ADR. Rien de
+  rattrapage Wazuh 4 engagés). **Lots 1, 2 et 4 livrés dans la version 0.21.0** : constats A2, A3 et A4 traités, ce
+  qui a été fait et essayé est en section 15. Le reste de l'étude est sans code. Rien de
   ce qui suit n'est promis tant que le mainteneur n'a pas tranché les questions de la fin et que les lots ne sont pas
   livrés et essayés. Guide associé : `docs/guide-haute-disponibilite.md`.
 - **Versions** : Keryx 0.20.0 (main `815fd35`). Kit : PostgreSQL 16.16, Caddy 2.11.9, Keycloak 26.8.2, Garage 1.3.1.
@@ -66,9 +67,9 @@ Gravité : **bloquant** (interdit le cas), **élevée** (panne ou erreur visible
 | N° | Fichier et ligne | Constat | Effet avec deux instances | Gravité | Correctif proposé | Taille |
 |---|---|---|---|---|---|---|
 | A1 | `keryx/attachments.py:264`, `:302`, `:318` ; `keryx/config.py:135` | Pièces écrites sur le disque local quand `KERYX_STORAGE=disk` (valeur par défaut) [lu] | Sur une même machine : aucun, l'API et le worker montent le même volume. Sur deux machines : une pièce déposée sur l'une est introuvable sur l'autre, et le worker ne peut pas rejouer les dépôts venus des portails | Bloquant pour deux machines | Imposer `KERYX_STORAGE=s3` dès que deux machines portent l'API ou le worker (contrôle au démarrage et dans le fichier de déploiement). `keryx migrate-attachments` existe déjà | S |
-| A2 | `keryx/db.py:15` | Moteur SQLAlchemy sans `pool_pre_ping`, sans délai de connexion, sans réglage de keepalive, taille de pool fixe (5 connexions plus 10 de débordement, valeurs par défaut de SQLAlchemy [doc]) | Après un redémarrage ou une bascule de la base, la première requête de chaque instance échoue en erreur 500, puis le pool se renouvelle [essayé, rejoué à la relecture ; aucune erreur avec `pool_pre_ping=True`, essayé]. Au-delà de 15 requêtes simultanées par processus, les suivantes attendent une connexion libre [lu]. Si l'hôte de la base disparaît sans fermer les connexions, les fils attendent les délais TCP du système [supposé] | Élevée | `pool_pre_ping=True`, `connect_timeout`, keepalives et `tcp_user_timeout` de libpq, taille du pool réglable | S |
-| A3 | `keryx/api.py:408` | `/healthz` répond toujours « ok », sans interroger la base [lu] | Base arrêtée : `/healthz` répond toujours 200 [essayé]. Un répartiteur garde une instance inutilisable, et une surveillance externe de `/healthz` ne voit pas la panne la plus probable | Élevée | Ajouter `/readyz` : base joignable, schéma au bon niveau. Garder `/healthz` comme simple signe de vie | S |
-| A4 | `Dockerfile:56` ; `migrations/env.py:21` | Hors du kit, chaque conteneur de l'API lance `alembic upgrade head` à son démarrage, sans verrou [lu] | Deux migrations simultanées sur une base vide : l'une échoue (`UniqueViolation` sur `pg_type`), l'autre réussit, le schéma final est correct [essayé]. Même résultat pour une mise à jour de la révision 0045 vers 0046 (`DuplicateColumn`) [essayé à la relecture]. Kit sur une machine : le service `migrations` passe seul, avant `keryx`, qui relance ensuite la même commande avec le rôle applicatif, sans effet sur un schéma à jour [lu]. Kit sur plusieurs machines : chaque machine a son service `migrations` (migration et `keryx roles-base`), donc le cas se produit, et le mot de passe du rôle propriétaire est sur chaque machine. Aucune règle n'existe pour mettre à jour une instance pendant que l'autre sert encore l'ancienne version | Moyenne | Verrou consultatif de session autour de la migration ; règle écrite : arrêt de toutes les instances pendant une migration | S |
+| A2 | `keryx/db.py:15` | Moteur SQLAlchemy sans `pool_pre_ping`, sans délai de connexion, sans réglage de keepalive, taille de pool fixe (5 connexions plus 10 de débordement, valeurs par défaut de SQLAlchemy [doc]) | Après un redémarrage ou une bascule de la base, la première requête de chaque instance échoue en erreur 500, puis le pool se renouvelle [essayé, rejoué à la relecture ; aucune erreur avec `pool_pre_ping=True`, essayé]. Au-delà de 15 requêtes simultanées par processus, les suivantes attendent une connexion libre [lu]. Si l'hôte de la base disparaît sans fermer les connexions, les fils attendent les délais TCP du système [supposé] | Élevée | `pool_pre_ping=True`, `connect_timeout`, keepalives et `tcp_user_timeout` de libpq, taille du pool réglable. **Traité en 0.21.0** (lot 1, section 15) | S |
+| A3 | `keryx/api.py:408` | `/healthz` répond toujours « ok », sans interroger la base [lu] | Base arrêtée : `/healthz` répond toujours 200 [essayé]. Un répartiteur garde une instance inutilisable, et une surveillance externe de `/healthz` ne voit pas la panne la plus probable | Élevée | Ajouter `/readyz` : base joignable, schéma au bon niveau. Garder `/healthz` comme simple signe de vie. **Traité en 0.21.0** (lot 2, section 15) | S |
+| A4 | `Dockerfile:56` ; `migrations/env.py:21` | Hors du kit, chaque conteneur de l'API lance `alembic upgrade head` à son démarrage, sans verrou [lu] | Deux migrations simultanées sur une base vide : l'une échoue (`UniqueViolation` sur `pg_type`), l'autre réussit, le schéma final est correct [essayé]. Même résultat pour une mise à jour de la révision 0045 vers 0046 (`DuplicateColumn`) [essayé à la relecture]. Kit sur une machine : le service `migrations` passe seul, avant `keryx`, qui relance ensuite la même commande avec le rôle applicatif, sans effet sur un schéma à jour [lu]. Kit sur plusieurs machines : chaque machine a son service `migrations` (migration et `keryx roles-base`), donc le cas se produit, et le mot de passe du rôle propriétaire est sur chaque machine. Aucune règle n'existe pour mettre à jour une instance pendant que l'autre sert encore l'ancienne version | Moyenne | Verrou consultatif de session autour de la migration ; règle écrite : arrêt de toutes les instances pendant une migration. **Traité en 0.21.0** (lot 4, section 15 ; le verrou retenu est de transaction, pas de session) | S |
 | A5 | `keryx/routes_oidc.py:146`, `:171` | Les jetons de déconnexion déjà reçus (`jti`) sont gardés dix minutes dans la mémoire du processus [lu] | Un jeton de déconnexion valide, rejoué vers l'autre instance, est accepté une seconde fois : il ferme une session rouverte entre-temps. Il faut avoir capté un jeton signé par le fournisseur d'identité | Faible | Table des jetons vus, contrainte d'unicité, purge à dix minutes | S |
 | A6 | `keryx/synchro.py:72`, `:301`, `:304` | Le délai de 24 h du rejeu d'une saisie de portail part d'un instant gardé en mémoire (`_reports`) [lu] | Deux workers qui se relaient comptent chacun leur propre début : le délai s'allonge, il ne raccourcit jamais. L'entrée d'audit `portail.saisie_reportee` peut être écrite une fois par processus. Un redémarrage remet le délai à zéro | Faible | Garder le premier report en base (une ligne par saisie reportée) | S |
 | A7 | `keryx/routes_parc.py:42`, `:125`, `:326` | Verrou par client du relevé du parc Wazuh, local au processus [lu ; point ouvert de l'ADR-0043]. Existe déjà sur une seule machine avec le profil `worker` : l'API et le worker sont deux processus | Un relevé demandé sur une instance pendant la tâche sur une autre : deux relevés du même client en même temps, donc deux appels à l'API Wazuh et deux écritures du parc. Erreur possible sur la contrainte `uq_wazuh_agent` [supposé] | Faible | Passer le relevé à la demande sous le bail de la tâche | S |
@@ -554,8 +555,9 @@ fichier de configuration.
 9. Zones PDIS sur des hyperviseurs communs : la topologie « qualifié » du guide prend le choix prudent (grappes
    séparées). Faut-il l'avis d'un auditeur avant de la publier ?
 10. Mise à jour sans arrêt de service : est-ce une exigence ? Recommandation : non, arrêt court et annoncé.
+    Depuis la 0.21.0, c'est la règle écrite dans `docs/exploitation.md` (« Mise à jour et migrations »).
 11. `/readyz` : public comme `/healthz`, avec une réponse réduite à un état, les détails restant dans « État du
-    système » ?
+    système » ? Livré ainsi en 0.21.0 (section 15) : la cause d'une indisponibilité va au journal du serveur.
 12. La mention « une seule instance de l'API » du site est-elle levée après les lots 1, 2, 4, 5 et le test à deux
     instances, ou seulement avec le niveau 3 complet ?
 13. Deux sites : hors périmètre, ou à étudier ?
@@ -565,10 +567,10 @@ fichier de configuration.
 
 | Lot | Contenu | Taille | Tests à écrire |
 |---|---|---|---|
-| 1 | Connexions robustes (A2) : `pool_pre_ping`, délais, keepalives, taille du pool réglable ; URL à plusieurs hôtes documentée | S | Options du moteur ; sous PostgreSQL embarqué (`scripts/pg_tests.py`) : redémarrage de la base sans erreur 500 ; bascule vers un réplica promu pendant une charge (essai E7 repris) |
-| 2 | `/readyz` (A3), sonde du kit et du reverse proxy | S | 503 base arrêtée, 200 sinon ; aucune donnée dans la réponse ; référence OpenAPI |
+| 1 | **Livré en 0.21.0** (section 15). Connexions robustes (A2) : `pool_pre_ping`, délais, keepalives, taille du pool réglable ; URL à plusieurs hôtes documentée | S | Options du moteur ; sous PostgreSQL embarqué (`scripts/pg_tests.py`) : redémarrage de la base sans erreur 500 ; bascule vers un réplica promu pendant une charge (essai E7 repris) |
+| 2 | **Livré en 0.21.0** (section 15). `/readyz` (A3), sonde du kit et du reverse proxy | S | 503 base arrêtée, 200 sinon ; aucune donnée dans la réponse ; référence OpenAPI |
 | 3 | Niveau 1 dans le kit : image PostgreSQL avec pgBackRest, profil `archivage`, sauvegarde des configurations, script d'exercice qui mesure RPO et RTO | M à L | En intégration continue : sauvegarde, écriture d'un repère, arrêt, restauration à un instant, `verify-audit`, repère présent ; `sh -n` et `docker compose config` |
-| 4 | Migrations sous verrou (A4) ; règle de mise à jour écrite | S | Deux migrations simultanées : deux réussites (aujourd'hui une échoue, E1) |
+| 4 | **Livré en 0.21.0** (section 15). Migrations sous verrou (A4) ; règle de mise à jour écrite | S | Deux migrations simultanées : deux réussites (aujourd'hui une échoue, E1) |
 | 5 | États en mémoire passés en base (A5, A6, A7) ; heure de la base pour les baux (A10) ; écart d'horloge affiché (A17) ; commentaires (A15) | M | Deux applications sur une base : jeton de déconnexion rejoué refusé par la seconde ; délai de report conservé après redémarrage ; deux relevés du parc simultanés, un seul exécuté ; bail non repris par une horloge en avance |
 | 6 | Fichier `deploiement.toml`, commande `keryx deploiement`, limites du kit en variables (A11, A12, A13) | M | Chaque contrôle de 7.6 (cas refusé et cas accepté) ; rendu comparé à une référence ; `docker compose config` sur chaque exemple |
 | 7 | Limites par client (section 8) : table, interface, application | M à L | Client bruyant : les alertes d'un second client passent dans leur délai habituel ; file du modèle servie à tour de rôle ; 429 avec `Retry-After` ; changement de limite journalisé ; cloisonnement (`tests/cloisonnement_declarations.py`) |
@@ -725,3 +727,131 @@ près) et corrigé deux recommandations. Le mainteneur a retenu ce qui suit.
 
 Ordre retenu : lots 1, 2 et 4 avec le rattrapage Wazuh 4 (version 0.21.0), puis le lot 3. Les autres questions de
 la section 10 restent ouvertes.
+
+## 15. Lots 1, 2 et 4 livrés (0.21.0)
+
+Trois constats de l'audit sont traités : A2, A3 et A4. Essais du 24/12/2026 sur un poste : Python 3.12, PostgreSQL
+18.7 par prise Unix (le kit emploie PostgreSQL 16). Les essais de cette section sont dans la suite de tests du
+dépôt, et non plus dans des scripts gardés à part.
+
+### 15.1 Lot 1 : connexions robustes (A2)
+
+Exigences (section 2) : PDIS IV.5.1.e (disponibilité mesurée des dispositifs) ; OWASP ASVS 5.0.0 16.5.2
+(fonctionnement sûr quand une ressource ne répond pas, texte non relu ici).
+
+- `keryx/db.py`, `make_engine` : sous PostgreSQL, chaque connexion est contrôlée avant d'être prêtée
+  (`pool_pre_ping`) ; délai de connexion par hôte, keepalives TCP et `tcp_user_timeout` de libpq ; taille du pool,
+  dépassement et attente réglables. Variables `KERYX_DB_*` (`docs/configuration.md`). Un paramètre de même nom
+  écrit dans l'URL l'emporte. Rien ne change sous SQLite. Ces réglages valent pour tous les moteurs : API, worker,
+  migrations, commandes en ligne.
+- **Durée maximale d'une requête** (`statement_timeout`). L'étude ne la demande pas au lot 1 : elle la range dans la
+  protection du serveur (section 8.2, point 7, lot 7). Elle est livrée comme un réglage coupé par défaut,
+  `KERYX_DB_STATEMENT_TIMEOUT_MS`, posé sur le seul moteur de l'API et du worker. Les migrations, `keryx backup`
+  (`pg_dump`), `keryx restore`, `keryx copier-base`, `keryx roles-base` et les autres commandes en ligne ne le
+  reçoivent jamais : une migration de données ou un export long ne doit pas être coupé. Deux effets à connaître avant
+  de l'activer : l'attente d'un verrou compte dans la durée (le verrou du journal d'audit, en réplication synchrone
+  surtout, section 3.3), et le worker y est soumis (contrôle du journal, exports). Aucune valeur n'est recommandée
+  tant qu'une mesure sur une base de taille réelle ne l'appuie pas.
+- **Base indisponible : 503 et non 500.** Une erreur de connexion, un pool épuisé ou une requête annulée par le
+  serveur donnent une réponse 503 avec `Retry-After`, sans détail (`keryx/api.py`). Le message du pilote, qui peut
+  nommer l'hôte ou le rôle, ne va qu'au journal du serveur, réduit au nom de l'erreur.
+- **URL à plusieurs hôtes.** Deux formes sont lues par SQLAlchemy : `…@bd-1,bd-2:5432/keryx?target_session_attrs=read-write`
+  (un port pour tous) et `…@/keryx?host=bd-1:5432&host=bd-2:5433&target_session_attrs=read-write` (un port par hôte).
+  Vérifié à chaque endroit où l'URL sert : moteur de l'API et du worker, Alembic, `keryx roles-base` (rôle
+  propriétaire), `keryx copier-base`, `keryx restore --pg-url` : tous passent par `make_engine` [lu].
+  `keryx backup` et `keryx restore` appellent `pg_dump` et `pg_restore` : `keryx/backup.py` leur rendait l'URL telle
+  quelle, et la seconde forme n'était pas comprise de libpq (`pg_dump` cherchait un hôte nommé `bd-1:5432`)
+  [essayé]. La chaîne de connexion est maintenant bâtie avec les paramètres que le moteur tire de l'URL : les deux
+  formes passent [essayé, deux fois le même serveur, sans réseau].
+- **Défaut corrigé au passage.** `keryx/backup.py` annonçait que le mot de passe de la base ne passait jamais en
+  argument. C'était faux : il restait dans l'argument `--dbname` de `pg_dump` et de `pg_restore`, lisible dans la
+  liste des processus de la machine le temps de la commande [essayé]. Il ne passe plus que par `PGPASSWORD`.
+
+Essais (`tests/test_connexions_base.py`) : options du moteur ; les deux formes d'URL ; sous PostgreSQL, toutes les
+connexions de l'application fermées par le serveur, puis trois requêtes sans erreur ; essai R2 repris sur une grappe
+jetable que le test arrête et redémarre : aucune erreur après un redémarrage au repos, ni après un redémarrage qui
+suit huit requêtes simultanées ; base arrêtée : 503. Les deux essais de reprise échouent si l'on retire
+`pool_pre_ping` [essayé]. Le test de redémarrage demande `initdb` et `pg_ctl` (dans le `PATH`, ou `KERYX_PG_BIN`) :
+il est sauté quand ils manquent, ce qui est le cas de l'intégration continue actuelle, où seul l'essai des
+connexions fermées tourne.
+
+**Non fait** : la bascule vers un réplica promu pendant une charge (essai E7), que le plan de lots rangeait dans les
+tests du lot 1. Elle demande deux serveurs : elle reste à écrire avec le lot 8. Aucun essai sur le réseau ; la
+disparition d'un hôte sans fermeture des connexions (keepalives, `tcp_user_timeout`) n'a pas été essayée.
+
+### 15.2 Lot 2 : `/readyz` (A3)
+
+Exigences (section 2) : PDIS IV.5.1.e et g (taux de disponibilité du portail web, de l'envoi des notifications et
+des outils d'analyse : la sonde extérieure qui le mesure doit voir la panne de la base) ; OWASP ASVS 5.0.0 16.5.2
+(texte non relu ici).
+
+- `GET /readyz`, publique comme `/healthz` (question 11) : 200 et `{"status": "ok"}` quand la base répond et que
+  son schéma est à la révision des migrations livrées avec le code ; 503 et `{"status": "indisponible"}` sinon.
+  Rien d'autre dans la réponse. La cause (nom de l'erreur, ou niveau du schéma trouvé) est écrite au journal du
+  serveur à chaque changement d'état. `/healthz` ne change pas : signe de vie du processus.
+- **Niveau du schéma.** Une instance dont le code n'est pas à la révision de la base n'est pas prête : c'est le cas
+  d'une ancienne version encore en service après une migration, ou d'une base pas encore migrée. Un répartiteur
+  la retire alors de lui-même.
+- **La route ne sert pas à charger la base** (`keryx/pret.py`) : le résultat est gardé 2 secondes, donc un contrôle
+  au plus par processus dans cet intervalle, quel que soit le nombre de requêtes ; un seul contrôle tourne à la
+  fois, dans un fil à lui ; une requête attend son résultat 3 secondes au plus, sans retenir de fil du serveur,
+  puis répond 503. Un cache court a été préféré à une limite de débit : une limite compterait par adresse, en base
+  sous PostgreSQL, donc avec une écriture par requête, et elle refuserait la sonde d'un répartiteur placé derrière
+  la même adresse.
+- **Sonde du conteneur `keryx` : elle reste sur `/healthz`.** Cet état sert à `depends_on: service_healthy`
+  (worker) et à `install.sh`. Sur `/readyz`, une base absente un instant ferait passer `keryx` pour malade, et avec
+  lui ce qui l'attend ; or le conteneur n'a rien à réparer, il se reconnecte seul (lot 1). Au premier démarrage, la
+  commande du conteneur migre avant de lancer le serveur : `healthy` suppose déjà une base jointe.
+- **`install.sh`** : la dernière attente interroge `/readyz` à travers le reverse proxy, au lieu de `/healthz`. Elle
+  prouve d'un coup que Caddy relaie, que Keryx répond, que la base est jointe et le schéma à jour.
+- **Caddy** : pas de sonde active (`health_uri`). Avec un seul Keryx derrière lui, elle ne ferait que retirer
+  l'unique amont quand la base seule est en panne, et couper `/healthz` et l'interface avec. Elle prendra son sens
+  au lot 9, avec plusieurs Keryx. En revanche, quand Keryx est injoignable (conteneur arrêté, mise à jour), Caddy
+  répond maintenant 503 avec `Retry-After` et un corps `application/problem+json`, au lieu d'une page 502 vide.
+
+Essais (`tests/test_readyz.py`) : 200 ; 503 base injoignable, réponse comparée à l'octet près ; vingt requêtes, un
+seul contrôle ; base qui ne répond pas : 503 dans le délai, un seul contrôle en cours pour six requêtes ; schéma à
+une autre révision ou jamais migré : 503 ; mode portail ; route déclarée dans `tests/cloisonnement_declarations.py`,
+référence OpenAPI régénérée. Sur la grappe jetable : 503 base arrêtée, 200 après son retour.
+
+### 15.3 Lot 4 : migrations sous verrou (A4)
+
+Exigences (section 2) : OWASP ASVS 5.0.0 15.4.1 à 15.4.3 (accès sûrs aux objets partagés, opérations atomiques,
+texte non relu ici).
+
+- `migrations/env.py` prend un verrou consultatif au début de la transaction d'Alembic, avant que le niveau du
+  schéma soit lu (`keryx/db.py`, `verrou_migrations`). Un second lancement sur la même base attend, puis lit le
+  niveau : il ne trouve plus rien à faire. Le verrou couvre les droits accordés au rôle applicatif dans la même
+  transaction. `keryx roles-base` prend le même verrou.
+- **Verrou de transaction, et non de session** comme le proposait le constat A4 : PostgreSQL le rend seul à la
+  validation, à l'annulation ou à la perte de la connexion, il n'y a rien à libérer dans le code, et il passe à
+  travers un répartiteur de connexions en mode transaction. Alembic mène toutes les migrations dans une seule
+  transaction sous PostgreSQL : le verrou tient donc pour toute la montée de version.
+- Qui le prend : le rôle qui migre, donc le rôle propriétaire dans le service `migrations` du kit. Le service
+  `keryx`, qui relance `alembic upgrade head` avec le rôle applicatif, le prend aussi : il attend ainsi la fin d'une
+  migration lancée par une autre machine.
+- Attente bornée : `KERYX_MIGRATIONS_ATTENTE_S`, 600 secondes par défaut. Au-delà, échec avec un message clair, sans
+  rien modifier. Sans effet sous SQLite.
+- **Règle de mise à jour** écrite dans `docs/exploitation.md` (« Mise à jour et migrations ») : une seule version
+  du schéma à la fois, arrêt court et annoncé, ordre des étapes. Le verrou empêche deux migrations de se marcher
+  dessus ; il ne rend pas une ancienne version du code compatible avec le nouveau schéma.
+
+Essais (`tests/test_migrations_verrou.py`, sous PostgreSQL) : trois `alembic upgrade head` lancés ensemble sur une
+base vide (essai E1), trois réussites ; deux mises à jour ensemble depuis la révision précédente (essai R3), deux
+réussites ; la commande du service `migrations` du kit lancée deux fois ensemble sur une base neuve à rôles séparés,
+puis celle du service `keryx` ; attente puis passage ; délai dépassé. Ces essais échouent si l'on retire le verrou
+[essayé].
+
+### 15.4 Ce qui reste vrai après ces lots
+
+- La haute disponibilité n'est toujours ni conçue ni testée comme un tout : ces lots retirent trois défauts, utiles
+  aussi sur une seule machine. La mention « une seule instance de l'API » reste (section 14, décision 1).
+- Aucune durée de reprise n'a été mesurée. Aucun essai n'a eu lieu sur le réseau, ni avec PostgreSQL 16 hors du kit.
+- Le kit a été monté une fois avec ces changements, le 24/12/2026, sur un poste (mode HTTPS local, sans profil,
+  image construite sur place) [essayé] : `install.sh` finit sur `/readyz` à travers Caddy ; base arrêtée,
+  `/readyz` rend 503 et `/healthz` 200, une connexion rend 503 avec `Retry-After`, et le conteneur `keryx` reste
+  `healthy` ; base relancée, `/readyz` revient à 200 sans redémarrage de Keryx ; conteneur `keryx` arrêté, Caddy
+  rend 503 avec `Retry-After` ; deux `docker compose run migrations` lancés ensemble réussissent, le second
+  annonçant son attente. Base arrêtée, les tâches de fond écrivent encore une trace d'appel par passage au journal
+  du conteneur : comportement antérieur à ces lots, non modifié.
+

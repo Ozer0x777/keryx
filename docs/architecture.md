@@ -55,7 +55,7 @@ vient en dernier.
 
 | Ordre | Module | Routes |
 |---|---|---|
-| 1 | `keryx/api.py` | `/healthz` |
+| 1 | `keryx/api.py` | `/healthz` (signe de vie), `/readyz` (base joignable et schéma au niveau attendu, `keryx/pret.py`) |
 | 2 | `keryx/routes_auth.py` | Connexion par mot de passe, enrôlement, code TOTP, déconnexion, profil de la session (`/api/v1/auth/*`, `/api/v1/me`) |
 | 3 | `keryx/routes_ingestion.py` | Ingestion des alertes Wazuh (`/api/v1/ingest/wazuh`) |
 | 4 | `keryx/routes_tickets.py` | File, compteurs et fiche des tickets, commentaires et historique plus anciens (lecture) |
@@ -218,7 +218,8 @@ de l'API, ou un worker à côté d'elle, n'exécutent jamais deux fois la même 
 base, du reverse proxy et de l'hôte reste à la charge de l'exploitant.
 
 Une étude (ADR-0048, statut proposé, 24/12/2026) a audité le code pour le cas « plusieurs instances » et l'a essayé
-sur un poste, hors du kit. Elle ne change rien au produit et ne lève pas la limite ci-dessus. Ce qu'elle constate :
+sur un poste, hors du kit. Trois de ses lots sont livrés en 0.21.0 (connexions robustes, `/readyz`, migrations sous
+verrou : ADR-0048, section 15) ; ils ne lèvent pas la limite ci-dessus. Ce qu'elle constate :
 
 - **Déjà sûr à deux instances de l'API sur une même base PostgreSQL** (essayé) : le journal d'audit reste une chaîne
   unique, l'ingestion ne crée ni doublon ni numéro en double, les limites de débit sont communes, l'arrêt brutal
@@ -228,14 +229,17 @@ sur un poste, hors du kit. Elle ne change rien au produit et ne lève pas la lim
   fichier des points de contrôle du journal, écrit sur la machine du worker, et les fichiers locaux à recopier à
   l'identique (`.env`, autorités de confiance, certificat et clé de la console pour les portails). Keryx ne connaît
   aussi qu'un point d'accès au stockage objet : s'il désigne un nœud qui tombe, les pièces sont inaccessibles.
-- **Ce qui casse à une coupure de la base** : le moteur ne teste pas ses connexions (une erreur 500 par instance
-  après un redémarrage ou une bascule), et `/healthz` répond 200 même base arrêtée. Il n'existe pas de sonde qui
-  interroge la base.
+- **Coupure de la base : traité en 0.21.0** (lots 1 et 2). Le moteur contrôle chaque connexion avant de la prêter :
+  après un redémarrage de la base, la requête suivante passe (essayé). Base arrêtée, l'API répond 503 avec
+  `Retry-After` et non 500. `/readyz` interroge la base et le niveau du schéma (200 ou 503, un état sans détail) ;
+  `/healthz` reste le signe de vie et répond 200 même base arrêtée. Non essayé : une bascule vers un réplica sur le
+  réseau, un hôte qui disparaît sans fermer ses connexions.
 - **États gardés dans la mémoire d'un processus**, à faible effet : jetons de déconnexion SSO déjà vus, délai de
   24 h du rejeu des saisies de portail, verrou du relevé du parc, état de confirmation de l'export syslog.
 - **À la charge de l'exploitant, sans outil du kit** : archivage continu de la base, base redondante et bascule,
-  mise à jour de plusieurs instances (les migrations ne sont pas protégées contre deux lancements simultanés hors
-  du kit), synchronisation de l'heure entre machines (les baux, les limites de débit, les sessions et les dates du journal
+  mise à jour de plusieurs instances (depuis la 0.21.0, deux migrations lancées ensemble passent l'une après
+  l'autre sous un verrou, lot 4 ; la règle reste une seule version du schéma à la fois, avec un arrêt court,
+  `docs/exploitation.md`), synchronisation de l'heure entre machines (les baux, les limites de débit, les sessions et les dates du journal
   se comparent à l'horloge du processus).
 
 L'étude a été relue le jour même (ADR-0048, section 13) : une base redondante ne garantit pas une perte nulle, et

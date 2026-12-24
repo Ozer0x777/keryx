@@ -1,8 +1,12 @@
 # Guide de haute disponibilité
 
 Ce guide accompagne l'ADR-0048 (`docs/adr/0048-haute-disponibilite.md`), qui est une **proposition**. Il dit ce
-qu'un exploitant peut faire aujourd'hui avec la version 0.20.0, et ce qui demande les lots de l'ADR. Rien ici n'est
+qu'un exploitant peut faire aujourd'hui avec la version 0.21.0, et ce qui demande les lots de l'ADR. Rien ici n'est
 une garantie de Keryx : la haute disponibilité n'est ni conçue ni testée dans le produit.
+
+La version 0.21.0 livre trois lots de l'ADR (section 15) : les connexions à la base se rétablissent seules après
+une coupure (lot 1), `/readyz` dit si l'instance peut servir (lot 2), et deux migrations lancées ensemble ne se
+gênent plus (lot 4). La règle de mise à jour est dans `docs/exploitation.md`, « Mise à jour et migrations ».
 
 Chaque procédure porte une mention : **[essayé]** (rejouée pour cette étude, le 24/12/2026, sur un poste, avec
 PostgreSQL 18.7 hors conteneur), **[existant]** (commande déjà documentée dans le dépôt), **[proposé]** (non
@@ -249,7 +253,26 @@ nouvelle alerte. Les commandes `docker compose` ci-dessous transposent cette sui
 
 - `/healthz` répond 200 même quand la base est arrêtée [essayé]. Il dit seulement que le processus vit. Ne pas en
   faire la seule sonde.
-- En attendant `/readyz` (lot 2 de l'ADR), surveiller aussi, depuis une machine extérieure :
+- **`/readyz`** (depuis la 0.21.0) répond 200 et `{"status": "ok"}` quand la base répond et que son schéma est à
+  la révision du code, 503 et `{"status": "indisponible"}` sinon [essayé]. C'est elle qu'une surveillance externe
+  interroge pour mesurer la disponibilité (PDIS IV.5.1.e). Elle est publique et ne rend aucun détail : la cause est
+  dans le journal du conteneur `keryx`. Elle n'interroge la base qu'une fois toutes les 2 secondes au plus, quel
+  que soit le nombre de sondes. Quand le conteneur `keryx` lui-même est arrêté, Caddy répond 503 à sa place.
+
+  Sonde à la main ou depuis une tâche planifiée, sur une machine extérieure (code 0 si prêt) [essayé sur le kit] :
+
+  ```
+  curl --silent --fail --max-time 10 --output /dev/null https://keryx.exemple.fr/readyz
+  ```
+
+  Avec Prometheus et blackbox_exporter [proposé, d'après leur documentation, non essayé] : module `http` qui
+  attend le code 200, cible `https://keryx.exemple.fr/readyz`, une mesure par minute, alerte après trois échecs de
+  suite. Avec Uptime Kuma [proposé] : sonde « HTTP(s) », même adresse, codes acceptés `200-200`.
+
+  Garder aussi une sonde sur `/healthz` : `/healthz` à 200 et `/readyz` à 503 désignent la base ou le schéma, pas
+  Keryx.
+- `/readyz` ne dit rien des tâches de fond ni de la chaîne d'ingestion. Surveiller aussi, depuis une machine
+  extérieure :
   - l'état des conteneurs (`docker compose ps`, tous `healthy`) ;
   - les tâches de fond : `docker compose exec worker python -m keryx.cli worker --etat` (code 1 si une tâche est en
     retard) [existant] ;
@@ -291,10 +314,19 @@ forme, pas une procédure validée.
   ```
 
   Pendant l'essai, le primaire a été arrêté sous charge et le réplica promu : les deux instances de Keryx se sont
-  reconnectées seules, aucune alerte acquittée n'a été perdue ni doublée, la chaîne d'audit est restée intègre. La
-  première requête après une coupure peut échouer (erreur 500) tant que le lot 1 n'est pas livré. Écrire un seul
+  reconnectées seules, aucune alerte acquittée n'a été perdue ni doublée, la chaîne d'audit est restée intègre.
+  Depuis la 0.21.0 (lot 1), chaque connexion est contrôlée avant de servir : la requête qui suit une coupure ne
+  finit plus en erreur 500 [essayé sur un redémarrage de la base, pas sur une bascule]. Une requête en cours au
+  moment de la coupure échoue toujours : l'émetteur la renvoie. Écrire un seul
   port, après le dernier hôte : la forme `bd-1:5432,bd-2:5432` est refusée par SQLAlchemy [essayé à la relecture,
-  sans réseau].
+  sans réseau]. Avec deux ports différents, employer la forme
+  `…@/keryx?host=bd-1:5432&host=bd-2:5433&target_session_attrs=read-write` [essayé, deux fois le même serveur].
+- La même URL à plusieurs hôtes s'écrit dans `KERYX_DATABASE_URL_MIGRATIONS` (rôle propriétaire : migrations et
+  `keryx roles-base`) et sert à `keryx backup`, `keryx restore --pg-url` et `keryx copier-base` [essayé pour le
+  moteur et pour `pg_dump`, sans réseau]. `connect_timeout` vaut pour chaque hôte : réglé par
+  `KERYX_DB_CONNECT_TIMEOUT_S` (5 s), ou dans l'URL. Les keepalives (`KERYX_DB_KEEPALIVES_*`,
+  `KERYX_DB_TCP_USER_TIMEOUT_MS`) bornent le temps passé sur une connexion dont l'hôte a disparu [proposé, non
+  essayé].
 - **Bascule manuelle, dans cet ordre** [proposé] : s'assurer que l'ancien primaire est arrêté et ne redémarrera
   pas seul (machine éteinte, service désactivé) ; promouvoir le réplica (`pg_ctl promote`) ; contrôler
   (`keryx verify-audit`, une alerte d'essai) ; reconstruire l'ancien primaire comme réplica avant de le rallumer.
@@ -489,6 +521,10 @@ Trois lectures de ce tableau :
 - Une panne d'hôte où les connexions à la base restent ouvertes sans réponse.
 - Toute mesure de durée sur une base de taille réelle.
 - Une adresse de stockage objet devant trois nœuds Garage, et le débit de Keryx en réplication synchrone.
+
+Lots 1, 2 et 4 (0.21.0) : ont été essayés, dans la suite de tests du dépôt, le redémarrage de la base sous
+l'application, `/readyz` base arrêtée, et des migrations simultanées. N'ont pas été essayés : une bascule vers un
+réplica sur le réseau, la disparition d'un hôte sans fermeture des connexions, les sondes Prometheus et Uptime Kuma.
 
 Relecture du 24/12/2026 : ont été rejoués, hors conteneur, la réponse de `/healthz` base arrêtée, l'erreur 500 après
 un redémarrage de la base (et son absence avec `pool_pre_ping`), deux migrations simultanées, la lecture de l'URL à
