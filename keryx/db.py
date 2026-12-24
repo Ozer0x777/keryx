@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from sqlalchemy import create_engine, event, select, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 
@@ -10,14 +10,57 @@ class Base(DeclarativeBase):
     pass
 
 
-def make_engine(url: str, immediate: bool = True) -> Engine:
+# Réglages des connexions à PostgreSQL : (champ de Settings, variable, minimum).
+_REGLAGES_PG = (
+    ("db_pool_size", "KERYX_DB_POOL_SIZE", 1), ("db_max_overflow", "KERYX_DB_MAX_OVERFLOW", 0),
+    ("db_pool_timeout_s", "KERYX_DB_POOL_TIMEOUT_S", 1), ("db_connect_timeout_s", "KERYX_DB_CONNECT_TIMEOUT_S", 1),
+    ("db_keepalives_idle_s", "KERYX_DB_KEEPALIVES_IDLE_S", 1),
+    ("db_keepalives_interval_s", "KERYX_DB_KEEPALIVES_INTERVAL_S", 1),
+    ("db_keepalives_count", "KERYX_DB_KEEPALIVES_COUNT", 1),
+    ("db_tcp_user_timeout_ms", "KERYX_DB_TCP_USER_TIMEOUT_MS", 0),
+    ("db_statement_timeout_ms", "KERYX_DB_STATEMENT_TIMEOUT_MS", 0),
+)
+
+
+def options_postgresql(url: str, settings=None, application: bool = False) -> dict:
+    """Arguments de create_engine pour PostgreSQL (ADR-0048, constat A2) : contrôle de chaque connexion avant de la
+    prêter (une connexion fermée par un redémarrage ou une bascule de la base est remplacée sans erreur), pool
+    réglable, délai de connexion, keepalives TCP. Un paramètre de connexion écrit dans l'URL l'emporte sur le réglage
+    de même nom. `application` : moteur de l'API ou du worker, seul à recevoir la durée maximale d'une requête.
+    Valeur hors bornes : ValueError, qui nomme la variable."""
+    if settings is None:
+        from .config import Settings
+        settings = Settings()
+    for champ, variable, minimum in _REGLAGES_PG:
+        if getattr(settings, champ) < minimum:
+            raise ValueError(f"{variable} : valeur {getattr(settings, champ)} refusée, minimum {minimum}.")
+    dans_l_url = make_url(url).query
+    # Session en UTC, pour que les dates relues soient toujours en UTC (RFC 3339).
+    options = ["-c timezone=UTC"]
+    if application and settings.db_statement_timeout_ms:
+        options.append(f"-c statement_timeout={settings.db_statement_timeout_ms}")
+    if isinstance(dans_l_url.get("options"), str):
+        options.append(dans_l_url["options"])        # écrites dans l'URL : gardées, et lues après celles-ci
+    connexion = {"options": " ".join(options)}
+    for nom, valeur in (("connect_timeout", settings.db_connect_timeout_s), ("keepalives", 1),
+                        ("keepalives_idle", settings.db_keepalives_idle_s),
+                        ("keepalives_interval", settings.db_keepalives_interval_s),
+                        ("keepalives_count", settings.db_keepalives_count),
+                        ("tcp_user_timeout", settings.db_tcp_user_timeout_ms)):
+        if nom not in dans_l_url:
+            connexion[nom] = valeur
+    return {"connect_args": connexion, "pool_pre_ping": True, "pool_size": settings.db_pool_size,
+            "max_overflow": settings.db_max_overflow, "pool_timeout": settings.db_pool_timeout_s}
+
+
+def make_engine(url: str, immediate: bool = True, settings=None, application: bool = False) -> Engine:
+    """Moteur de la base. PostgreSQL : voir options_postgresql ; les réglages viennent de `settings`, ou de
+    l'environnement quand il n'est pas donné (commandes en ligne, migrations). SQLite : inchangé."""
     is_sqlite = url.startswith("sqlite")
-    engine = create_engine(
-        url,
-        # PostgreSQL : session en UTC, pour que les dates relues soient toujours en UTC (RFC 3339).
-        connect_args={"check_same_thread": False, "timeout": 15} if is_sqlite else {"options": "-c timezone=UTC"},
-        future=True,
-    )
+    if is_sqlite:
+        engine = create_engine(url, connect_args={"check_same_thread": False, "timeout": 15}, future=True)
+    else:
+        engine = create_engine(url, future=True, **options_postgresql(url, settings, application))
     if is_sqlite:
         @event.listens_for(engine, "connect")
         def _sqlite_pragmas(dbapi_conn, _record):  # pragma: no cover - configuration

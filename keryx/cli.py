@@ -30,7 +30,7 @@ from .models import ROLES, ApiKey, MitreMapping, Tenant, User
 
 
 def _session(settings: Settings):
-    engine = make_engine(settings.database_url)
+    engine = make_engine(settings.database_url, settings=settings)
     if settings.auto_create_schema:
         Base.metadata.create_all(engine)
     return portee.session_systeme(make_session_factory(engine), "commande en ligne")

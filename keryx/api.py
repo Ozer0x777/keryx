@@ -25,6 +25,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session as DbSession
 
 from . import analyse_llm, audit, export_audit, modes, portee, security, synchro, synchro_portail, taches, timestamping
@@ -96,7 +98,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise RuntimeError(str(exc)) from None
     box = security.SecretBox(settings.secret_key)
     audit.configure(settings.secret_key)
-    engine = make_engine(settings.database_url)
+    try:
+        engine = make_engine(settings.database_url, settings=settings, application=True)
+    except ValueError as exc:               # réglage KERYX_DB_* hors bornes
+        raise RuntimeError(str(exc)) from None
     if settings.auto_create_schema:
         Base.metadata.create_all(engine)  # tests uniquement ; sinon `alembic upgrade head`
     SessionLocal = make_session_factory(engine)
@@ -159,6 +164,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(RequestValidationError)
     async def _val_exc(_req: Request, exc: RequestValidationError):
         return problem(422, "Requête invalide", "; ".join(str(e.get("msg", "")) for e in exc.errors())[:500])
+
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(PoolTimeoutError)
+    async def _base_indisponible(_req: Request, exc: Exception):
+        # Base injoignable, en cours de redémarrage ou de bascule, pool épuisé, requête annulée par le serveur : la
+        # panne est passagère et n'est pas un défaut de Keryx. 503 avec Retry-After (RFC 9110 §15.6.4), sans détail :
+        # le message du pilote peut nommer l'hôte ou le rôle (ADR-0048, constat A2).
+        log.error("Base de données indisponible (%s)", type(getattr(exc, "orig", None) or exc).__name__)
+        reponse = problem(503, "Service indisponible", "La base de données ne répond pas. Réessayer dans un instant.")
+        reponse.headers["Retry-After"] = "5"
+        return reponse
 
     @app.exception_handler(Exception)
     async def _any_exc(_req: Request, exc: Exception):

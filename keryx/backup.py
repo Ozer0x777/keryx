@@ -101,14 +101,23 @@ def _is_pg(url: str) -> bool:
 
 
 def _pg_args(url: str) -> tuple[str, dict]:
-    """Chaîne de connexion libpq et environnement (le mot de passe passe par PGPASSWORD, jamais en argument)."""
+    """Chaîne de connexion libpq (mots-clés et valeurs) et environnement. Le mot de passe passe par PGPASSWORD, jamais
+    en argument : la ligne de commande d'un processus se lit depuis la machine. Les paramètres sont ceux que le moteur
+    de l'application tire de la même URL : une URL à plusieurs hôtes (`hôte1,hôte2:port`, ou `?host=hôte1:port1&host=
+    hôte2:port2`) et ses paramètres (`target_session_attrs`, `connect_timeout`) servent donc aussi à pg_dump et à
+    pg_restore (ADR-0048, lot 1)."""
     from sqlalchemy.engine import make_url
-    u = make_url(url).set(drivername="postgresql")
+    u = make_url(url)
+    _, parametres = u.get_dialect()().create_connect_args(u)
+    parametres.pop("context", None)
     env = dict(os.environ)
-    if u.password:
-        env["PGPASSWORD"] = u.password
-        u = u.set(password=None)
-    return u.render_as_string(hide_password=False), env
+    mot_de_passe = parametres.pop("password", None)
+    if mot_de_passe:
+        env["PGPASSWORD"] = str(mot_de_passe)
+
+    def cite(valeur) -> str:
+        return "'" + str(valeur).replace("\\", "\\\\").replace("'", "\\'") + "'"
+    return " ".join(f"{nom}={cite(valeur)}" for nom, valeur in parametres.items()), env
 
 
 def _pg_tool(name: str, env_var: str) -> str:
