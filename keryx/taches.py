@@ -52,6 +52,7 @@ log = logging.getLogger("keryx.taches")
 ENVOI, RELANCE, ASTREINTE, SEUILS, PARC = ("notifications-envoi", "notifications-relance", "astreinte",
                                            "reglages-seuils", "parc-wazuh")
 FINDINGS = "findings-wazuh5"            # réception des alertes de Wazuh 5, lues dans l'indexeur des clients (ADR-0047)
+RATTRAPAGE = "rattrapage-wazuh4"        # alertes de Wazuh 4.x que l'envoi n'a pas apportées, relues dans l'indexeur (ADR-0049)
 ANALYSE, SYNCHRO, EXPORT, DEMANDES = "analyse-llm", "synchro-portails", "export-audit", "demandes-api"
 CONTROLE = "controle-journal"
 
@@ -581,7 +582,8 @@ def registre(settings: Settings, app=None, SessionLocal=None, box=None, exportat
     """Toutes les tâches de fond de Keryx, déclarées une fois. Les réglages sont ceux de l'application construite
     (un portail a déjà coupé l'astreinte, le parc et les seuils). Sans `app` : noms et intervalles seulement, pour
     lire l'état (`keryx worker --etat`)."""
-    from . import analyse_llm, astreinte, controle_audit, notify, reglages, routes_parc, synchro, wazuh_findings
+    from . import (analyse_llm, astreinte, controle_audit, notify, reglages, routes_parc, synchro, wazuh_findings,
+                   wazuh_rattrapage)
 
     worker = mode_taches(settings) == "worker"
     portail, console = settings.mode == "portail", settings.mode == "console"
@@ -616,6 +618,10 @@ def registre(settings: Settings, app=None, SessionLocal=None, box=None, exportat
         # portail, qui ne reçoit pas d'alerte et n'ouvre pas de connexion vers les Wazuh des clients.
         Tache(FINDINGS, lambda p: wazuh_findings.relever_tous(SessionLocal, settings, box, p.arret),
               settings.wazuh5_poll_s, "KERYX_WAZUH5_POLL_S", possible=not portail),
+        # Rattrapage des alertes de Wazuh 4.x (ADR-0049) : même moteur, sur wazuh-alerts-*, pour les alertes que l'envoi
+        # par le manager n'a pas apportées. Jamais sur un portail.
+        Tache(RATTRAPAGE, lambda p: wazuh_rattrapage.relever_tous(SessionLocal, settings, box, p.arret),
+              settings.rattrapage_poll_s, "KERYX_RATTRAPAGE_W4_POLL_S", possible=not portail),
         Tache(ANALYSE, analyser, settings.llm_poll_s, "KERYX_LLM_POLL_S", possible=settings.llm_actif and not portail),
         # Console : au plus tard à l'intervalle, aussitôt après un changement de la projection d'un client (réveil
         # dans ce processus, tête de la file d'envoi pour un changement validé par un autre processus).

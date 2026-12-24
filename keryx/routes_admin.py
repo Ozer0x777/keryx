@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, notify, portee, projection, security, taches
 from . import wazuh_agents as wa
-from . import wazuh_findings
+from . import wazuh_findings, wazuh_rattrapage
 from . import wazuh_context as wz
 from .config import mode_taches
 from .ids import as_utc, rfc3339, utcnow
@@ -87,6 +87,8 @@ class ClientPatchIn(BaseModel):
     wazuh_regles_accord: str | None = Field(default=None, max_length=300)
     # Réception des alertes de Wazuh 5 : Keryx lit les findings dans l'indexeur du client (ADR-0047).
     wazuh5_ingestion: bool | None = None
+    # Rattrapage des alertes de Wazuh 4.x dans l'indexeur du client (ADR-0049) : actif par défaut, l'Admin peut le couper.
+    rattrapage_wazuh4: bool | None = None
 
 
 WAZUH_FIELDS = ("wazuh_dashboard_url", "wazuh_indexer_url", "wazuh_index_pattern", "wazuh_indexer_source", "wazuh_indexer_user",
@@ -403,6 +405,8 @@ def register(app, ctx) -> None:
                 # Wazuh 5 (ADR-0047) : version retenue pour ce client et état de la lecture de ses findings.
                 "wazuh_version": wz.version_wazuh(t), "wazuh_manager_version": t.wazuh_manager_version,
                 "wazuh5": {**wazuh_findings.etat(t), "intervalle_s": settings.wazuh5_poll_s},
+                # Rattrapage des alertes de Wazuh 4.x (ADR-0049) : état, dernier passage, alertes rattrapées, erreur.
+                "rattrapage": wazuh_rattrapage.etat(t, settings),
                 "tickets": tickets, "created_at": rfc3339(t.created_at)}
 
     def apply_wazuh_api(db: DbSession, t: Tenant, body: ClientPatchIn, sent: set, trust_before: tuple) -> str:
@@ -647,6 +651,12 @@ def register(app, ctx) -> None:
                 wazuh_findings.configuration(db, settings, box, t)
             except wazuh_findings.Refus as exc:
                 raise HTTPException(422, f"{exc.message} Couper d'abord la lecture des alertes de Wazuh 5 de ce client.")
+        if body.rattrapage_wazuh4 is not None and body.rattrapage_wazuh4 != bool(t.rattrapage_actif):
+            # Coupure ou reprise du rattrapage Wazuh 4 (ADR-0049), tracée à part [PDIS IV.3.9.c]. Coupé, une alerte
+            # perdue par la chaîne d'envoi n'est plus relue dans l'indexeur.
+            wazuh_rattrapage.activer(db, t, body.rattrapage_wazuh4, user.username)
+            changed.append("rattrapage_wazuh4")
+            details["rattrapage_wazuh4"] = bool(t.rattrapage_actif)
         audit.record(db, user.username, "client.update", "tenant", t.key, t.id, details)
         commit(db)
         return client_view(t)
@@ -879,6 +889,12 @@ def register(app, ctx) -> None:
             # Boîte d'envoi (ADR-0041) : notifications ni envoyées ni reprises depuis plus de dix minutes.
             "notifications_en_souffrance": en_souffrance,
             "taches": etat_taches,
+            # Rattrapage des alertes de Wazuh 4.x (ADR-0049), par client concerné : des alertes rattrapées disent que
+            # la chaîne d'envoi du manager en a perdu ou retardé ; un client coupé n'est plus couvert.
+            "rattrapage_w4": {"intervalle_s": settings.rattrapage_poll_s, "delai_s": settings.rattrapage_delai_s,
+                              "clients": [{"client": t.key, **wazuh_rattrapage.etat(t)}
+                                          for t in db.scalars(select(Tenant).order_by(Tenant.key))
+                                          if wazuh_rattrapage.concerne(t)]},
             "silent_sources": len(silent),
             # PDIS IV.2.3.b : moyen secondaire de notification absent, ou pas essayé depuis six mois.
             "sans_moyen_secondaire": sorted(t.key for t in db.scalars(select(Tenant)) if not t.notif_secours_canal_id),

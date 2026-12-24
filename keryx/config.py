@@ -244,6 +244,16 @@ class Settings:
     wazuh5_poll_s: int = field(default_factory=lambda: _borne(_int("KERYX_WAZUH5_POLL_S", 60), 10, 3600, zero=True))
     wazuh5_fenetre_s: int = field(default_factory=lambda: _borne(_int("KERYX_WAZUH5_FENETRE_S", 900), 120, 86400))
     wazuh5_max_par_passage: int = field(default_factory=lambda: _borne(_int("KERYX_WAZUH5_MAX_PAR_PASSAGE", 5000), 100, 100000))
+    # Rattrapage des alertes de Wazuh 4.x (ADR-0049) : Keryx relit wazuh-alerts-* dans l'indexeur de chaque client en
+    # Wazuh 4 dont l'indexeur est réglé, et ingère les alertes que l'envoi par le manager n'a pas apportées.
+    # Intervalle en secondes (0 : coupé pour toute l'instance) ; délai de grâce : seules les alertes plus vieilles sont
+    # relues, pour laisser l'envoi arriver d'abord ; fenêtre relue avant la dernière alerte vue (une alerte peut être
+    # indexée en retard) ; alertes lues au plus par client et par passage, déjà reçues comprises.
+    rattrapage_poll_s: int = field(default_factory=lambda: _borne(_int("KERYX_RATTRAPAGE_W4_POLL_S", 60), 10, 3600, zero=True))
+    rattrapage_delai_s: int = field(default_factory=lambda: _borne(_int("KERYX_RATTRAPAGE_W4_DELAI_S", 300), 30, 86400))
+    rattrapage_fenetre_s: int = field(default_factory=lambda: _borne(_int("KERYX_RATTRAPAGE_W4_FENETRE_S", 900), 120, 86400))
+    rattrapage_max_par_passage: int = field(
+        default_factory=lambda: _borne(_int("KERYX_RATTRAPAGE_W4_MAX_PAR_PASSAGE", 20000), 100, 200000))
 
     # Recherche d'empreinte sur VirusTotal (ADR-0022) : DÉROGATION à « aucun service externe ». Seule une empreinte
     # (SHA-256 ou SHA-1) sort, avec la clé d'API de l'utilisateur qui lance la recherche (saisie dans son profil).
@@ -296,7 +306,7 @@ class Settings:
 # tests/test_cli_sans_tache.py échoue si une application « sans tâche » garde une tâche active.
 INTERVALLES_TACHES = ("sync_interval_s", "notify_retry_interval_s", "astreinte_tick_s", "reglages_seuil_s",
                       "wazuh_agents_poll_s", "llm_poll_s", "syslog_poll_s", "notify_envoi_s",
-                      "audit_controle_s", "wazuh5_poll_s")
+                      "audit_controle_s", "wazuh5_poll_s", "rattrapage_poll_s")
 
 MODES_TACHES = ("api", "worker", "aucune")
 

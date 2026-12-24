@@ -125,7 +125,7 @@ def sample_docs(alert_id: str = ALERT_ID, alert_at: dt.datetime = ALERT_AT) -> l
 FINDINGS_INDEX = ".ds-wazuh-findings-v5-system-activity-000001"
 EVENTS_INDEX = ".ds-wazuh-events-v5-system-activity-000001"
 RULE5_SSH = "6c47af5a-cb11-52de-b1e4-55daec23d704"
-SOURCE_FIELDS_LEAK = ("agent.id", "wazuh.agent.id", "wazuh.cluster.name", "wazuh.agent.groups")
+SOURCE_FIELDS_LEAK = ("agent.id", "wazuh.agent.id", "wazuh.cluster.name", "wazuh.agent.groups", "manager.name", "cluster.name")
 
 
 def iso5(when: dt.datetime) -> str:
@@ -167,6 +167,29 @@ def finding5(when: dt.datetime, fid: str, level: str = "medium", rule_id: str = 
                   "tactic": {"name": ["Initial Access", "Lateral Movement"], "id": ["TA0001", "TA0008"]}},
         "compliance": {"pci_dss": ["8.2.7"], "nist_800_53": ["AC-17(1)", "MA-4(1)"]}}
     return {**doc, "_index": FINDINGS_INDEX}
+
+
+def alerte4(when: dt.datetime, alert_id: str, doc_id: str | None = None, level: int = 10, rule_id: str = "5712",
+            manager: str = "wazuh-manager-01", cluster: str | None = None, node: str | None = None, agent: str = "003",
+            name: str = "srv-web-01", groups=("syslog", "sshd"), description: str | None = None) -> dict:
+    """Une alerte Wazuh 4.x telle qu'elle est dans wazuh-alerts-* : la ligne d'alerts.json du manager (celle que reçoit
+    aussi le script d'envoi), plus `@timestamp`, ajouté par la chaîne d'indexation. `_id` est celui du document, sans
+    rapport avec le champ `id` de l'alerte."""
+    src = {"timestamp": wazuh_time(when), "@timestamp": iso5(when), "id": alert_id,
+           "rule": {"id": rule_id, "level": level, "description": description or f"sshd: règle {rule_id} sur {name}",
+                    "groups": list(groups), "firedtimes": 1, "mail": False},
+           "agent": {"id": agent, "name": name, "ip": "10.20.1.15"}, "manager": {"name": manager},
+           "decoder": {"name": "sshd"}, "location": "/var/log/auth.log", "input": {"type": "log"},
+           "full_log": f"sshd[2211]: Failed password for root from 185.220.101.4 port 51344 ssh2 ({alert_id})",
+           "data": {"srcip": "185.220.101.4", "srcuser": "root"}}
+    if cluster:
+        src["cluster"] = {"name": cluster, "node": node or "node01"}
+    return {"_index": f"wazuh-alerts-4.x-{when:%Y.%m.%d}", "_id": doc_id or f"doc-{manager}-{alert_id}", "_source": src}
+
+
+def envoi4(doc: dict) -> dict:
+    """La même alerte telle que le manager l'envoie par custom-keryx.py : sans les champs ajoutés par l'indexation."""
+    return {k: v for k, v in doc["_source"].items() if k not in ("@timestamp", "input")}
 
 
 def _stream(index: str) -> str:
@@ -242,6 +265,14 @@ def search(docs: list[dict], index_pattern: str, body: dict, ignore_agent: bool 
                 hits = [d for d in hits if any(_get(d["_source"], p) == w for s in should for p, w in s["term"].items())]
         elif "range" in f:
             (field, bounds), = f["range"].items()
+            ops = {"lt": lambda a, b: a < b, "lte": lambda a, b: a <= b, "gt": lambda a, b: a > b, "gte": lambda a, b: a >= b}
+            if all(isinstance(v, (int, float)) for k, v in bounds.items() if k != "format"):
+                # Seuil de niveau du rattrapage Wazuh 4 (ADR-0049) : rule.level, nombre.
+                for op, value in bounds.items():
+                    hits = [d for d in hits if isinstance(_get(d["_source"], field), (int, float))
+                            and ops[op](_get(d["_source"], field), value)]
+                field = None
+                continue
             for op, value in bounds.items():
                 if op == "format":
                     continue
@@ -270,7 +301,11 @@ def search(docs: list[dict], index_pattern: str, body: dict, ignore_agent: bool 
         # indexeur, un format dans le tri est refusé et la valeur de tri de la date est en nanosecondes.
         if "format" in sort_spec or list(body["sort"][1]) != ["_id"] or sort_spec["order"] != "asc":
             raise ValueError("tri non pris en charge par le faux indexeur")
-        cle = lambda d: (_nanos(_get(d["_source"], sort_field)), d["_id"])      # noqa: E731
+        if "v5" in index_pattern:
+            cle = lambda d: (_nanos(_get(d["_source"], sort_field)), d["_id"])      # noqa: E731
+        else:
+            # Alertes 4.x (rattrapage, ADR-0049) : champ de type date, valeur de tri en millisecondes.
+            cle = lambda d: (int(parse_time(_get(d["_source"], sort_field)).timestamp() * 1000), d["_id"])      # noqa: E731
         hits.sort(key=cle)
         if "search_after" in body:
             apres = (int(body["search_after"][0]), str(body["search_after"][1]))
