@@ -39,7 +39,8 @@ Le référentiel PDIS demande trois volets (IV.3.6.a) et un dispositif de sauveg
 
 ### 1.2 Étape A : possible aujourd'hui, sans développement
 
-Perte maximale visée : une heure. Elle dépend de l'intervalle choisi.
+Objectifs publiés (ADR-0048, section 14, décision 1) : perte de deux heures au plus (sauvegarde horaire, plus le
+délai de la copie hors machine) et reprise en un jour ouvré. La perte réelle dépend de l'intervalle choisi.
 
 1. Activer le profil `sauvegarde` et passer l'intervalle à une heure [existant] :
 
@@ -76,12 +77,22 @@ Perte maximale visée : une heure. Elle dépend de l'intervalle choisi.
    [proposé] :
 
    ```sh
-   docker compose exec -T keycloak-db pg_dump -U keycloak -Fc keycloak > keycloak-$(date +%F).dump
+   docker compose exec -T keycloak-db pg_dump -U keycloak -Fc keycloak \
+     | age -r "$CLE_PUBLIQUE_ADMINISTRATION" > keycloak-$(date +%F).dump.age
    ```
+
+   Cette sauvegarde est un secret du même rang que `KERYX_SECRET_KEY` : la base de Keycloak contient en clair la
+   clé privée qui signe les jetons du realm, ainsi que les empreintes de mots de passe et les secrets TOTP des
+   opérateurs (ADR-0048, section 16.1, décision 2). Qui la lit peut fabriquer des jetons. Elle est donc chiffrée à
+   la source, jamais écrite en clair sur le disque, et rangée en zone d'administration, à part des sauvegardes de
+   Keryx. Le chiffrement par `age` vers une clé publique dont la clé privée reste en zone d'administration n'est
+   qu'un exemple ; tout chiffrement à la source convient.
 
 ### 1.3 Étape B : archivage continu des WAL
 
-Perte maximale visée : cinq minutes.
+Objectifs publiés après le lot 3 (ADR-0048, section 14, décision 1) : perte de quinze minutes au plus et reprise en
+quatre heures. Une perte plus faible est possible avec les réglages ci-dessous ; elle ne se publie qu'une fois
+mesurée.
 
 **Ce qui manque dans le kit.** Le service `postgres` du kit emploie l'image officielle, en lecture seule, sans
 pgBackRest. L'archivage demande donc soit le lot 3 de l'ADR-0048 (image du kit avec pgBackRest, profil
@@ -154,8 +165,8 @@ même hôte physique que la machine principale.
 
 | Étape | RPO proposé | RTO proposé | D'où vient le chiffre |
 |---|---|---|---|
-| A (sauvegarde horaire copiée) | 1 h | 4 h | Intervalle de sauvegarde ; durée de l'exercice |
-| B (archivage des WAL) | 5 min | 4 h, puis 1 h après deux exercices réussis | `archive_timeout` plus le délai d'envoi ; durée de l'exercice |
+| A (sauvegarde horaire copiée) | 2 h | Un jour ouvré | Intervalle de sauvegarde plus le délai de la copie ; durée de l'exercice |
+| B (archivage des WAL, lot 3) | 15 min | 4 h | `archive_timeout` plus le délai d'envoi, avec une marge ; durée de l'exercice |
 
 Ces valeurs sont des propositions. Les vôtres se mesurent, puis s'inscrivent dans la convention de service.
 
@@ -301,7 +312,12 @@ nouvelle alerte. Les commandes `docker compose` ci-dessous transposent cette sui
 - **Wazuh 5.** Les findings sont relus depuis le curseur restauré : rattrapage automatique, borné par
   `KERYX_WAZUH5_MAX_PAR_PASSAGE` à chaque passage [lu, non essayé].
 - **Notifications.** Un client a pu recevoir un courriel pour un ticket qui n'existe plus. Son numéro sera
-  réattribué à un autre ticket : le dire au client.
+  réattribué à un autre ticket : le dire au client. C'est un défaut connu : rien n'avance aujourd'hui la
+  numérotation après une restauration. La correction (`keryx restore` avance la numérotation de chaque client et
+  l'inscrit au journal) est prévue en 0.22 (ADR-0048, section 16.2, défaut 3).
+- **Portails séparés.** Un portail n'est pas restauré avec la console. Mais un portail restauré de sa propre
+  sauvegarde, ou redémarré sur une copie plus ancienne, doit être réinitialisé depuis la console
+  (`docs/deploiement-portail.md`, « Perte d'un portail »).
 
 ## 2. Niveau 2 en bref
 
@@ -334,9 +350,16 @@ forme, pas une procédure validée.
   pas seul (machine éteinte, service désactivé) ; promouvoir le réplica (`pg_ctl promote`) ; contrôler
   (`keryx verify-audit`, une alerte d'essai) ; reconstruire l'ancien primaire comme réplica avant de le rallumer.
   Un ancien primaire qui revient en écriture est le pire cas : avec l'URL ci-dessus, Keryx retournerait vers lui.
-- Réplication synchrone recommandée (ADR-0048, section 3.3). Elle ne garantit pas tout : en mode non strict, le
-  primaire continue seul quand le réplica manque, et une panne du primaire à ce moment perd des transactions [doc].
-  Elle ralentit aussi les écritures de Keryx, dans une mesure qui reste à mesurer [supposé].
+- **Réplication asynchrone avec deux PostgreSQL** (ADR-0048, section 14, décisions 2 et 3) : en synchrone, la
+  perte de l'unique réplica bloquerait toutes les écritures. Une panne du primaire peut donc perdre les dernières
+  transactions validées. Les alertes perdues sont relues par le rattrapage (Wazuh 4 avec indexeur, ADR-0049) ou
+  par le curseur (Wazuh 5) ; un numéro de ticket déjà notifié peut, lui, être réattribué. Avec le lot 8 : le
+  réplica est déclaré synchrone mais `synchronous_commit = local` partout, et seule une « barrière de sortie »
+  attend le réplica, avec un délai borné, avant chaque envoi vers l'extérieur ; `keryx apres-bascule` avance la
+  numérotation après une bascule (ADR-0048, section 16.1, décision 6) [proposé].
+- **Réplication synchrone seulement avec trois PostgreSQL sur un même site** : Patroni en quorum (un réplica sur
+  deux), mode non strict ; en mode non strict, le primaire continue seul quand les réplicas manquent [doc]. Vers un
+  autre site, toujours asynchrone.
 - Pièces sur Garage à trois nœuds, un par hôte (`docs/deploiement-stockage-garage.md`). Keryx ne connaît qu'une
   adresse de stockage objet (`KERYX_S3_ENDPOINT`) : elle doit suivre les nœuds vivants (répartiteur, ou nœud Garage
   passerelle sur la machine de Keryx), sinon la panne du nœud désigné coupe l'accès aux pièces [lu, non essayé].
@@ -355,8 +378,11 @@ forme, pas une procédure validée.
 3. **Ce qui n'existe qu'en un exemplaire se confie à la haute disponibilité de Proxmox** : Caddy, l'API et le
    worker (niveaux 1 et 2), Keycloak, chaque portail. Redémarrage sur un autre nœud en deux minutes environ [doc] :
    c'est la détection et la bascule ; le démarrage de la machine et de ses conteneurs s'y ajoute (non mesuré).
-4. **Quorum.** Trois nœuds, ou deux nœuds et un vote externe (QDevice) placé sur une troisième machine, par
-   exemple celle des sauvegardes [doc]. Jamais deux nœuds seuls : à la première coupure entre eux, aucun ne sait
+   Un portail redémarré sur une copie plus ancienne de son disque (réplication ZFS) doit être réinitialisé depuis
+   la console (`docs/deploiement-portail.md`, « Perte d'un portail ») jusqu'au lot « portail restauré » (0.21.2).
+4. **Quorum.** Trois nœuds, ou deux nœuds et un vote externe (QDevice) placé sur une troisième machine [doc]. Pour
+   un prestataire qualifié, pas sur la machine de sauvegarde : le PDIS veut un dispositif de sauvegarde dédié
+   (IV.3.6.c). Jamais deux nœuds seuls : à la première coupure entre eux, aucun ne sait
    s'il doit continuer.
 5. **Isolement d'un nœud en panne.** Proxmox s'appuie sur un chien de garde : un nœud qui perd le quorum redémarre
    de lui-même au bout de 60 secondes, avant que ses machines ne soient relancées ailleurs. Un chien de garde
@@ -364,8 +390,9 @@ forme, pas une procédure validée.
 6. **Stockage.**
    - Disques locaux : simple et rapide. La redondance vient alors de PostgreSQL et de Garage, pas du stockage.
    - Réplication ZFS entre nœuds : par intervalles (une minute au mieux, quinze par défaut). Ce qui a été écrit
-     depuis la dernière réplication est perdu au redémarrage [doc]. Bien pour l'API, le worker, Caddy et les
-     portails ; à éviter pour la machine de la base (ADR-0048, section 6).
+     depuis la dernière réplication est perdu au redémarrage [doc]. Bien pour l'API, le worker et Caddy ; à éviter
+     pour la machine de la base (ADR-0048, section 6). Pour les portails, seulement après le lot « portail
+     restauré » (0.21.2) : avant, un portail redémarré sur une copie ancienne n'est pas rattrapé par la console.
    - Ceph : rien n'est perdu de ce qui était écrit, mais il faut trois nœuds, un réseau de 10 Gbit/s réservé, et
      des disques sans contrôleur RAID [doc].
 7. **Réseaux.** Un réseau par usage, séparés au moins par VLAN : administration des hyperviseurs ; Corosync
@@ -430,7 +457,7 @@ Quatre machines : trois nœuds Proxmox et une machine de sauvegarde. Niveau 2.
 | Consensus (etcd) | 3, dont un témoin | Non | Un par nœud |
 | Garage | 3 | Non | Un par nœud |
 | Console (Caddy, API, worker, ClamAV) | 1 | Oui | Disque répliqué (ZFS) ou Ceph ; elle ne garde aucune donnée si les pièces sont sur Garage |
-| Keycloak | 1 | Oui | Base sur la grappe PostgreSQL ou à part |
+| Keycloak | 1 | Oui | Sa base à part, à côté de Keycloak, jamais sur la grappe de Keryx : elle contient en clair la clé qui signe les jetons (ADR-0048, section 16.1, décision 2) |
 | Portail | 1 par client | Oui | Un réseau par portail ; répartis sur les trois nœuds |
 | Sauvegarde | 1 machine physique | Sans objet | Hors de la grappe |
 
@@ -438,15 +465,28 @@ Chaque nœud doit pouvoir accueillir les machines d'un nœud voisin : prévoir u
 
 ### 3.4 Topologie C : prestataire qualifié PDIS
 
-Sept machines au moins, plus les équipements de filtrage. Niveau 3 pour la console.
+Six ou sept machines, plus les équipements de filtrage : trois en zone d'analyse, une ou deux en zone d'échange,
+deux en zone d'administration. Niveau 2 pour la console ; deux instances de l'API sont une cible après le lot 9 de
+l'ADR-0048, pas une condition.
 
-Choix prudent : **une grappe par niveau de confiance**. Le référentiel demande des zones cloisonnées par filtrage,
-authentification et contrôle d'accès (IV.3.8.b, c). Savoir si deux zones peuvent partager un hyperviseur est une
-question pour l'auditeur ; les guides de l'ANSSI sur la virtualisation n'ont pas été relus pour ce guide. Tant que
-la question n'est pas tranchée, ne pas mélanger.
+Choix retenu : **des hyperviseurs dédiés par zone** (ADR-0048, section 16.1, décision 3). Ce que dit chaque texte :
+
+- **Le PDIS n'impose pas** cette séparation : il demande des zones cloisonnées « notamment » par filtrage,
+  authentification et contrôle d'accès (IV.3.8.c) et admet une machine virtuelle par commanditaire (IV.3.13.b). Il
+  n'impose une séparation physique que vis-à-vis des prestations non qualifiées (IV.3.8.a) [lu].
+- **Les guides de l'ANSSI la recommandent par défaut** : un socle physique par zone de confiance et des socles
+  dédiés à l'administration (guide d'administration sécurisée PA-022, § 3.4 et R7), des grappes par zone (guide
+  de virtualisation BP-103, R8) [lu en ligne].
+- **Une grappe Proxmox forme un seul domaine d'administration** : sa configuration est répliquée sur tous les
+  nœuds et les clés SSH de root y sont partagées [doc].
+
+Keryx ne documente donc aucun schéma où deux zones partagent un hyperviseur. Un tel partage relève de l'analyse de
+risque du prestataire et de l'appréciation de son auditeur. Trois règles s'ajoutent : le plan de contrôle de chaque
+zone s'administre depuis la zone d'administration ; aucun conteneur LXC ne porte un rôle d'une autre zone ; une
+migration de machine virtuelle passe toujours par un lien chiffré.
 
 ```
- ZONE D'ANALYSE : grappe de 3 nœuds          ZONE D'ÉCHANGE : grappe de 2 nœuds + vote externe
+ ZONE D'ANALYSE : grappe de 3 nœuds          ZONE D'ÉCHANGE : 2 hôtes, sans grappe
  ┌──────────┬──────────┬──────────┐           ┌──────────────┬──────────────┐
  │ Nœud A   │ Nœud B   │ Nœud C   │  TLS      │ Nœud E1      │ Nœud E2      │
  │ api-1    │ api-2    │ worker-2 │  mutuel   │ portail-ACME*│ portail-DELTA*│
@@ -456,31 +496,36 @@ la question n'est pas tranchée, ne pas mélanger.
  │ cs-1     │ garage-2 │ garage-3 │
  │ garage-1 │          │          │           ZONE D'ADMINISTRATION : 2 machines
  └──────────┴──────────┴──────────┘           ┌──────────────┬──────────────┐
-   proxy-1 et proxy-2 : une adresse           │ sv-1         │ adm-1        │
-   flottante devant les deux Caddy            │ sauvegardes  │ Keycloak SOC │
-                                              │ dépôt des WAL│ bastion,     │
-                                              │ vote externe │ journaux,    │
-                                              │ de la zone   │ temps        │
-                                              │ d'échange    │              │
+   api-2, worker-2, proxy-2 : après le lot 9  │ sv-1         │ adm-1        │
+   (deux instances). D'ici là, une API, un    │ sauvegardes  │ Keycloak SOC │
+   worker et un Caddy redémarrés par Proxmox  │ dépôt des WAL│ et sa base,  │
+                                              │ (dédiée)     │ bastion,     │
+                                              │              │ journaux,    │
+                                              │              │ temps        │
                                               └──────────────┴──────────────┘
 ```
 
 | Zone | Machines physiques | Ce qu'elles portent |
 |---|---|---|
-| Analyse | 3 | Deux API, deux workers, deux Caddy, trois PostgreSQL (un primaire, deux réplicas, réplication synchrone sur l'un des deux), consensus, Garage, ClamAV |
-| Échange | 2, plus un vote externe | Un portail par commanditaire (IV.3.13.b), chacun sur son réseau, redémarré par Proxmox |
+| Analyse | 3 | Une API, un worker, un Caddy (deux de chaque après le lot 9), trois PostgreSQL (un primaire, deux réplicas, quorum synchrone un réplica sur deux, non strict ; ingestion en `local`), consensus, Garage, ClamAV |
+| Échange | 2 hôtes Proxmox indépendants, sans grappe ni vote externe ; un seul si l'indisponibilité mesurée est acceptée | Un portail par commanditaire (IV.3.13.b), chacun sur son réseau. Le portail d'un hôte en panne est repris à la main sur l'autre hôte, depuis sa sauvegarde, puis réinitialisé depuis la console |
 | Administration | 2 | Sauvegardes et dépôt des WAL (IV.3.6.c), annuaire des opérateurs, bastion, journaux, temps |
 | Notification, mise à jour | Selon l'infrastructure du prestataire | Relais de messagerie (IV.3.12), registre d'images relais (IV.3.11) : hors de ce guide |
 
-Le vote externe de la zone d'échange placé en zone d'administration crée un flux entre ces deux zones : à inscrire
-dans la matrice des flux, ou à remplacer par un troisième nœud dans la zone d'échange (huit machines).
+Sans grappe, la zone d'échange n'a pas de quorum à tenir : aucun vote externe, donc aucun flux de plus vers la
+zone d'administration. En échange, un portail ne redémarre pas seul sur l'autre hôte : la reprise est manuelle et
+écrite (`docs/deploiement-portail.md`, « Perte d'un portail »).
 
 La zone d'administration n'a que deux machines aux rôles différents : ce n'est pas une grappe. Keycloak n'y est
-donc pas redémarré ailleurs en cas de panne de `adm-1`. Pour qu'il le soit, il faut une seconde machine
-d'administration et un vote externe (neuf machines), ou accepter l'arrêt du SSO jusqu'à la réparation.
+donc pas redémarré ailleurs en cas de panne de `adm-1`, et Keycloak n'est pas redondant (ADR-0048, section 16.1,
+décision 2). Sa reprise est à froid, depuis sa sauvegarde chiffrée, sur une machine de remplacement de la zone
+d'administration, jamais sur `sv-1` ; elle est décrite et essayée à l'exercice annuel. Pendant l'arrêt du SSO,
+l'Admin garde sa connexion locale et les sessions déjà ouvertes continuent.
 
-Avec trois PostgreSQL, la perte d'un nœud laisse encore un réplica synchrone : le RPO reste nul pendant la
-réparation.
+Avec trois PostgreSQL en quorum, la perte d'un nœud laisse encore un réplica. Si le dernier réplica manque aussi,
+le primaire continue seul (mode non strict) : surveiller l'alerte « dernier réplica synchrone perdu » de Patroni.
+Recette à faire chez le prestataire : un réplica arrêté, aucune écriture bloquée plus d'une seconde ; primaire
+coupé, aucune action humaine acquittée absente après la promotion.
 
 ### 3.5 Ce que coûte chaque panne
 
@@ -489,22 +534,22 @@ la machine et des conteneurs, qui s'y ajoute. Les durées de bascule de la base 
 Patroni ne sont **pas mesurées** : elles dépendent de ses délais, à régler et à mesurer. Les durées de la
 topologie A dépendent de l'exercice de restauration.
 
-| Panne | Topologie A (2 machines) | Topologie B (4 machines) | Topologie C (7 machines) |
+| Panne | Topologie A (2 machines) | Topologie B (4 machines) | Topologie C (6 ou 7 machines) |
 |---|---|---|---|
-| Un conteneur ou un processus de Keryx s'arrête | Redémarré par Docker : quelques secondes. Rien de perdu | Idem | Aucune coupure : l'autre instance sert |
-| Le worker s'arrête en plein travail | Notifications et synchronisation reprennent à son redémarrage. Reprise des envois interrompus par la boîte d'envoi | Idem | L'autre worker reprend à l'échéance du bail : 2 min au plus |
-| L'hôte de l'API tombe | Service arrêté. Restauration sur la machine 2 : RTO de l'exercice (heures). Perte : jusqu'à 1 h (étape A) ou 5 min (étape B) | Console redémarrée sur un autre nœud : environ 2 min. Rien de perdu : les données sont en base et sur Garage | Aucune coupure pour les analystes (une requête en cours peut échouer). Tâches de fond : 2 min au plus |
-| Le PostgreSQL primaire tombe | Comme la ligne précédente | Bascule vers le réplica : durée non mesurée, visée sous 5 min. Rien de perdu si le réplica synchrone était en place au moment de la panne | Idem ; il reste un réplica synchrone |
+| Un conteneur ou un processus de Keryx s'arrête | Redémarré par Docker : quelques secondes. Rien de perdu | Idem | Idem (après le lot 9 : aucune coupure, l'autre instance sert) |
+| Le worker s'arrête en plein travail | Notifications et synchronisation reprennent à son redémarrage. Reprise des envois interrompus par la boîte d'envoi | Idem | Idem (après le lot 9 : l'autre worker reprend à l'échéance du bail, 2 min au plus) |
+| L'hôte de l'API tombe | Service arrêté. Restauration sur la machine 2 : RTO de l'exercice (un jour ouvré publié). Perte : jusqu'à 2 h (étape A) ou 15 min (étape B) | Console redémarrée sur un autre nœud : environ 2 min. Rien de perdu : les données sont en base et sur Garage | Idem (après le lot 9 : aucune coupure pour les analystes) |
+| Le PostgreSQL primaire tombe | Comme la ligne précédente | Bascule vers le réplica : durée non mesurée, visée sous 5 min. Réplication asynchrone : les dernières transactions validées peuvent être perdues ; alertes relues par le rattrapage ou le curseur ; `keryx apres-bascule` au lot 8 | Bascule par Patroni. Quorum synchrone : aucune action humaine acquittée perdue ; les dernières alertes ingérées (en `local`) peuvent l'être, relues par le rattrapage ou le curseur |
 | Un disque de la base est perdu | Restauration complète : heures | Le réplica prend le relais ; reconstruire l'autre | Idem |
 | La base est corrompue ou une table est effacée par erreur | Restauration à un instant : heures ; perte selon l'instant choisi | **La redondance n'aide pas** : le réplica a la même erreur. Restauration à un instant depuis le dépôt : heures | Idem |
 | Un nœud Garage tombe | Sans objet (pièces sur disque) | La grappe Garage continue de lire et d'écrire [doc]. Keryx aussi, seulement si son adresse de stockage suit les nœuds vivants (ADR-0048, A16) | Idem |
 | Keycloak tombe | Connexions SSO impossibles ; l'Admin garde la connexion locale | Redémarré : 2 min | Pas de redémarrage automatique (zone d'administration sans grappe, 3.4) : comme la topologie A |
 | ClamAV tombe | Les pièces déposées sont gardées avec la mention « non analysée » (`keryx/attachments.py:253`) [lu] | Idem | Idem |
-| L'hôte d'un portail tombe | Sans objet | Portail redémarré : 2 min. La console garde tout et rattrape | Idem |
-| Le portail d'un client est détruit | Sans objet | Restaurer sa sauvegarde, ou le réinstaller puis « Réinitialiser » : les comptes du client sont à réactiver | Idem |
+| L'hôte d'un portail tombe | Sans objet | Portail redémarré : 2 min. La console rattrape s'il repart sur son disque à jour ; sur une copie plus ancienne (ZFS), le réinitialiser comme ci-dessous | Pas de redémarrage automatique (zone d'échange sans grappe) : reprise manuelle sur l'autre hôte, comme la ligne suivante |
+| Le portail d'un client est détruit | Sans objet | Restaurer sa sauvegarde ou le réinstaller, puis dans les deux cas « Réinitialiser » et redonner un code d'activation à chaque compte actif (`docs/deploiement-portail.md`) | Idem |
 | La machine de sauvegarde tombe | Aucun arrêt, mais plus de filet : réparer avant tout | Idem ; l'archivage des WAL s'accumule sur le primaire : surveiller son disque | Idem |
 | Le réseau coupe la grappe en deux | Sans objet | Le côté minoritaire s'arrête de lui-même (quorum) ; le côté majoritaire continue | Idem |
-| Le site entier est perdu | Restauration ailleurs depuis la machine 2 si elle est ailleurs | **Arrêt.** Restauration depuis les sauvegardes, si elles sont sur un autre site | **Arrêt.** Idem : aucune de ces topologies ne couvre la perte du site |
+| Le site entier est perdu | Restauration ailleurs depuis la machine 2 si elle est ailleurs | **Arrêt.** Restauration depuis les sauvegardes, qui doivent être sur un autre site | **Arrêt.** Idem : aucune de ces topologies ne couvre la perte du site. C'est le plan de reprise, pas la haute disponibilité (ADR-0048, section 16.1, décision 4) ; le manager et l'indexeur Wazuh du site tombent aussi |
 | Mise à jour de Keryx avec changement de schéma | Arrêt de quelques minutes | Arrêt de quelques minutes | Arrêt de quelques minutes (toutes les instances) |
 | `KERYX_SECRET_KEY` perdue | **Irréparable** : sauvegardes, pièces et secrets TOTP illisibles | Idem | Idem |
 

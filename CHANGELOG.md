@@ -4,6 +4,11 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+### Documentation
+
+- **Portail restauré** (`docs/deploiement-portail.md`) : un portail restauré de sa sauvegarde, ou redémarré sur une copie plus ancienne de son disque, n'est pas rattrapé seul par la console. Un compte désactivé depuis la sauvegarde y redeviendrait actif, un ancien mot de passe ou second facteur y resterait valable. La documentation disait « rien d'autre à faire » : il faut « Réinitialiser » puis redonner un code d'activation à chaque compte actif. Correction dans le code prévue en 0.21.2.
+- **Guide de haute disponibilité** aligné sur les décisions du 24/12/2026 (ADR-0048, sections 14 et 16) : sauvegarde de Keycloak chiffrée à la source (elle contient en clair la clé qui signe les jetons) ; base de Keycloak toujours à part ; objectifs publiés (2 h et un jour ouvré, puis 15 min et 4 h après le lot 3) ; réplication asynchrone avec deux PostgreSQL, quorum synchrone seulement avec trois sur un site ; topologie qualifiée sur des hyperviseurs dédiés par zone, avec les références de l'ANSSI, zone d'échange sur deux hôtes sans grappe, vote externe hors de la machine de sauvegarde ; réplication ZFS déconseillée pour les portails jusqu'à la 0.21.2.
+
 ## [0.21.0] : 2026-12-24
 
 Haute disponibilité, premiers lots (ADR-0048) et rattrapage des alertes de Wazuh 4 (ADR-0049). La haute disponibilité reste à construire : une seule instance de l'API est prise en charge, et le guide `docs/guide-haute-disponibilite.md` décrit ce qui se fait dès maintenant (sauvegarde copiée hors de la machine, machine de secours, exercice de restauration).
