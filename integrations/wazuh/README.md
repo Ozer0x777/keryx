@@ -69,9 +69,11 @@ Wazuh** : à vérifier pour votre version.
   Et réduire la taille de ces alertes à la source (champs repris en double dans le décodeur ou la règle).
 - **Débit : une alerte à la fois.** Le manager lance le script une fois par alerte (environ 0,26 s chacune, soit
   quelque 14 000 alertes par heure au plus, Keryx en traitant une en 0,025 s). Une rafale plus rapide (campagne de
-  tests, attaque bruyante) est mise en file puis livrée dans l'ordre, sans perte : 30 minutes de retard ont été
-  mesurées après une rafale de 9 640 alertes en 3 minutes. Pour les règles très bavardes, regrouper côté Wazuh ou
-  relever leur niveau ; une seconde intégration sur les mêmes alertes ralentit aussi la file.
+  tests, attaque bruyante) est mise en file puis livrée dans l'ordre : 30 minutes de retard ont été mesurées après
+  une rafale de 9 640 alertes en 3 minutes. Cet arriéré n'est pas gardé sur disque : il est perdu si le manager
+  redémarre avant de l'avoir livré (lu dans le code de Wazuh 4.14.12 pour l'ADR-0048, non essayé). Pour les règles
+  très bavardes, regrouper côté Wazuh ou relever leur niveau ; une seconde intégration sur les mêmes alertes
+  ralentit aussi la file. Le rattrapage (section 8) relit dans l'indexeur ce que l'envoi a perdu.
 - **Horloge.** Le délai entre la production d'une alerte et sa réception se lit avec les heures du manager : mettre
   le manager à l'heure (NTP), sinon les délais affichés sont faussés.
 
@@ -172,12 +174,63 @@ Dans Keryx, le manager active le battement du client dans **Politique des client
 planifiée (5 minutes) et le délai d'alerte (15 minutes par défaut, au moins deux périodes). Le délai court dès
 l'activation : un client activé mais jamais branché est signalé. Le retour des battements est signalé aussi.
 
+## 8. Rattrapage : Keryx relit les alertes de Wazuh 4.x dans l'indexeur
+
+L'envoi par le manager peut perdre des alertes sans que Keryx en refuse aucune : arriéré d'une rafale perdu au
+redémarrage du manager, file sur disque du script pleine (`KERYX_SPOOL_MAX`, 50 000 fichiers) pendant une longue
+panne de Keryx, alertes de plus de 64 Kio. Ces alertes sont dans l'indexeur du client. Depuis la 0.21.0, Keryx les y
+relit et ingère celles que l'envoi n'a pas apportées (ADR-0049). L'envoi reste la voie normale : rien ne change sur
+le manager.
+
+**Ce que l'exploitant doit faire : rien de plus si l'indexeur du client est déjà réglé dans Keryx** (Admin,
+Administration > Clients > Paramétrer > Contexte Wazuh : adresse, compte de lecture, autorité). Le rattrapage est
+alors actif, pour chaque client en Wazuh 4. Si l'indexeur n'est pas réglé, le rattrapage ne fait rien pour ce
+client : le régler suffit à le mettre en route.
+
+- **Droits du compte de lecture** : l'action `read` sur `wazuh-alerts-*` (ou sur le motif d'index du client), sans
+  aucun droit de grappe. C'est le compte déjà demandé pour le contexte d'un ticket. Essayé le 24/12/2026 sur un
+  indexeur 4.14.10 avec ce rôle :
+
+  ```json
+  {"index_permissions": [{"index_patterns": ["wazuh-alerts-*"], "allowed_actions": ["read"]}]}
+  ```
+
+- **Indexeur partagé.** Dès que deux clients de Keryx peuvent lire les mêmes index, chacun doit avoir sa source
+  (« Manager » : nom du manager, champ `manager.name` ; « Cluster » : champ `cluster.name`), du même type et de nom
+  différent : sans elle, Keryx refuse de relire et l'affiche. Restreindre aussi le compte de lecture aux documents
+  du client dans l'indexeur (sécurité au niveau du document) quand l'indexeur sert d'autres clients.
+- **Plusieurs managers pour un client.** Une alerte se reconnaît à son identifiant et au manager qui l'a écrite :
+  donner à chaque manager son propre nom d'hôte. Le niveau du bloc `<integration>` doit rester celui de Keryx
+  (`KERYX_MIN_RULE_LEVEL`, 7).
+- **Délai.** Seules les alertes de plus de cinq minutes sont relues (`KERYX_RATTRAPAGE_W4_DELAI_S`), pour laisser
+  l'envoi arriver d'abord. Une alerte rattrapée ouvre donc son ticket avec au moins ce retard.
+- **Rien d'antérieur n'est relu** : à la mise à jour, ou quand l'indexeur d'un client vient d'être réglé, la relecture
+  part du premier passage. L'historique de l'indexeur ne devient pas des tickets.
+- **Ce qu'il faut regarder.** Administration > État du système, ligne « Alertes Wazuh 4 rattrapées (24 h) », et
+  l'état du rattrapage dans l'administration de chaque client. Un nombre non nul n'est pas une panne de Keryx : il
+  dit que l'envoi du manager a perdu ou retardé des alertes. Vérifier alors `/var/ossec/logs/integrations.log`, la
+  file `/var/ossec/var/keryx-spool`, les redémarrages du manager et le débit des règles bavardes. Chaque passage
+  qui rattrape des alertes écrit `rattrapage.alertes` au journal d'audit ; les tickets concernés portent l'acteur
+  `wazuh4:rattrapage`.
+- **Couper le rattrapage** d'un client : même écran, case « Relire dans l'indexeur les alertes de Wazuh 4.x que
+  l'envoi n'a pas apportées ». La coupure est tracée ; une alerte perdue par l'envoi n'ouvre alors plus de ticket.
+  `KERYX_RATTRAPAGE_W4_POLL_S=0` le coupe pour toute l'instance.
+- **Battement de cœur** (section 7) : inchangé et toujours utile. Le rattrapage rend les alertes perdues, il ne dit
+  pas qu'une chaîne est muette ; un battement n'est jamais rattrapé.
+
+Limites : un cluster de managers et plusieurs managers dans un même indexeur n'ont pas été essayés ; une alerte
+indexée avec plus de vingt minutes de retard alors que d'autres ont été relues entre-temps n'est pas rattrapée
+(`KERYX_RATTRAPAGE_W4_FENETRE_S`, jusqu'à 24 h) ; le rattrapage charge l'indexeur du client d'une recherche par
+minute et par page de cent alertes au-dessus du seuil.
+
 ## Wazuh 5 : Keryx lit les alertes dans l'indexeur
 
 Wazuh 5 n'a plus de bloc `<integration>` (un bloc restant empêche le manager de démarrer) : les sections 2 et 3 ne
 valent que pour Wazuh 4.x. Pour un client en Wazuh 5, Keryx lit lui-même ses alertes (« findings ») dans l'indexeur
 du client (ADR-0047). Rien n'est à installer sur le manager. Les deux versions fonctionnent en même temps : pendant
-la bascule d'un client, ses alertes 4.x continuent d'arriver par sa clé d'ingestion.
+la bascule d'un client, ses alertes 4.x continuent d'arriver par sa clé d'ingestion. Le rattrapage de la section 8
+ne vaut que tant que le client est tenu pour un Wazuh 4 : pendant une bascule, laisser la version sur « Wazuh 4 »
+dans la Politique jusqu'à l'arrêt du dernier manager 4.x.
 
 1. **Compte de lecture dans l'indexeur du client.** Créer un utilisateur dédié, avec un rôle limité à l'action
    `read` sur les motifs `wazuh-findings-v5-*` et `wazuh-events-v5-*`, sans aucun droit de grappe. Essayé le

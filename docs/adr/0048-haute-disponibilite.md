@@ -719,7 +719,10 @@ près) et corrigé deux recommandations. Le mainteneur a retenu ce qui suit.
    « aucune alerte perdue en Wazuh 4 » était donc fausse en rafale. Décidé :
    - **rattrapage Wazuh 4** : Keryx relit aussi les alertes 4.x dans l'indexeur du client et ingère celles que
      l'envoi n'a pas apportées (même mécanisme que la lecture des findings de Wazuh 5, ADR-0047) ; livré avec les
-     lots 1, 2 et 4 ;
+     lots 1, 2 et 4. **Livré en 0.21.0 (ADR-0049)** : actif par défaut pour un client en Wazuh 4 dont l'indexeur est
+     réglé, délai de grâce de cinq minutes, dédoublonnage sur l'identifiant de l'alerte et son manager, compteur
+     d'alertes rattrapées par client. Essayé sur un Wazuh 4.14.10 jetable hors cluster ; la perte d'un arriéré par
+     `integratord` au redémarrage du manager reste établie dans le code seulement ;
    - plus tard (lot 7) : limite par client et non plus par clé, route d'ingestion par lots, plafond propre aux
      alertes critiques et au battement de cœur (les exempter sans limite permettrait à une clé volée d'inonder
      Keryx), alerte à l'équipe après cinq minutes de limitation ;

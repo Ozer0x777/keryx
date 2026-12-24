@@ -1,5 +1,8 @@
 # ADR-0047 : Recevoir les alertes de Wazuh 5 en gardant Wazuh 4
 
+- **Complément du 24/12/2026** : le mécanisme de lecture (curseur, fenêtre, reprise, cloisonnement) est devenu un
+  moteur commun, `keryx/lecture_indexeur.py`, qui sert aussi au rattrapage des alertes de Wazuh 4.x (ADR-0049). Le
+  comportement décrit ici ne change pas.
 - **Statut** : accepté le 23/12/2026 (décisions du mainteneur A à F du même jour, sur la base de
   `docs/memo-wazuh5.md`). Codé le 23/12/2026. Essayé le même jour sur un Wazuh 5.0.0 jetable (indexeur avec son moteur
   de détection et manager), voir « Essais ». Complète les ADR-0003 (importance), 0021 et 0031 (indexeur), 0030 (parc),
