@@ -175,6 +175,16 @@ function Client({ c, canaux, onSaved, onDirty }) {
           </p>
         )}
 
+        {c.rattrapage?.concerne && (c.rattrapage.erreur || !c.rattrapage.active || c.rattrapage.rattrapees_24h > 0) && (
+          <p className={c.rattrapage.active && c.rattrapage.erreur ? 'banner danger' : 'banner warn'} role="alert" data-testid="rattrapage-politique">
+            {!c.rattrapage.active
+              ? tr("Rattrapage des alertes de Wazuh 4 coupé par un Admin : une alerte que l'envoi du manager n'apporte pas n'ouvre pas de ticket.")
+              : c.rattrapage.erreur
+                ? tr('Rattrapage des alertes de Wazuh 4 en échec : {e}', { e: c.rattrapage.erreur })
+                : tr("Alertes de Wazuh 4 rattrapées dans l'indexeur depuis 24 h : {n}. L'envoi par le manager ne les avait pas apportées : vérifier la chaîne d'envoi de ce client.", { n: c.rattrapage.rattrapees_24h })}
+          </p>
+        )}
+
         <h3>{tr('Réglage des règles de détection')}</h3>
         <label className="check"><input type="checkbox" checked={seuil.actif} onChange={(e) => setSeuil({ ...seuil, actif: e.target.checked })} />{' '}
           {tr('Ouvrir seul un réglage « à examiner » quand une règle devient trop bruyante')}</label>

@@ -8,6 +8,7 @@ import { formatUtc } from '../../labels.js'
 import { exportDetail, exportTone } from '../../exportAudit.js'
 import { tacheTone, tachesVue } from '../../taches.js'
 import { controleDetail, controleTone } from '../../controleAudit.js'
+import { rattrapageVue } from '../../rattrapage.js'
 
 export default function System() {
   const [s, setS] = useState(null)
@@ -49,6 +50,8 @@ export default function System() {
   const tf = s ? tachesVue(s.taches) : null
   // Contrôle automatique du journal d'audit : vérification, rupture, dernier point de contrôle.
   const ct = s ? controleDetail(s.audit_controle) : null
+  // Rattrapage des alertes de Wazuh 4.x (ADR-0049) : alertes que l'envoi du manager n'avait pas apportées.
+  const rw = s ? rattrapageVue(s.rattrapage_w4) : null
   return (
     <section className="card section" aria-label={tr("État du système")}>
       <header className="section-head"><h2>{tr("État du système")}</h2><button type="button" onClick={load}>{tr("Actualiser")}</button></header>
@@ -63,6 +66,7 @@ export default function System() {
           <div><dt>{tr("Notifications en échec (24 h)")}</dt><dd><span className={`pill ${s.notifications_failed_24h ? 'danger' : 'ok'}`}>{s.notifications_failed_24h}</span></dd></div>
           <div><dt>{tr("Notifications en attente d'envoi depuis plus de 10 min")}</dt><dd><span className={`pill ${s.notifications_en_souffrance ? 'danger' : 'ok'}`}>{s.notifications_en_souffrance ?? 0}</span></dd></div>
           <div><dt>{tr("Sources Wazuh muettes")}</dt><dd><span className={`pill ${s.silent_sources ? 'warn' : 'ok'}`}>{s.silent_sources}</span></dd></div>
+          {rw && <div><dt>{tr("Alertes Wazuh 4 rattrapées (24 h)")}</dt><dd><span className={`pill ${rw.total || rw.coupes.length ? 'warn' : rw.enEchec.length ? 'danger' : 'ok'}`} data-testid="rattrapage-w4">{rw.total}</span>{rw.enEchec.length > 0 && ` · ${tr('relecture en échec : {c}', { c: rw.enEchec.join(', ') })}`}{rw.coupes.length > 0 && ` · ${tr('coupé : {c}', { c: rw.coupes.join(', ') })}`}</dd></div>}
         </dl>
         {ex && (
           <p className="muted small">
@@ -79,6 +83,14 @@ export default function System() {
             {ex.details === 'complets' && <>{tr("Détails des entrées envoyés en entier (contenu de tickets compris).")}{' '}</>}
             {ex.tronquees > 0 && <>{tr('Entrées résumées car plus longues que {n} octets : {t}.', { n: ex.maxOctets, t: ex.tronquees })}{' '}</>}
             {!ex.tache && tr("Ce processus n'exporte pas lui-même (KERYX_SYSLOG_POLL_S=0) : un autre processus de l'API doit le faire.")}
+          </p>
+        )}
+        {rw && (
+          <p className="muted small">
+            {tr("Rattrapage des alertes de Wazuh 4 : Keryx relit dans l'indexeur de chaque client les alertes de plus de {n} min et ingère celles que l'envoi du manager n'a pas apportées. Clients suivis : {c}.", { n: rw.delaiMin, c: rw.suivis })}{' '}
+            {rw.coupeInstance && <>{tr("Coupé pour toute l'instance (KERYX_RATTRAPAGE_W4_POLL_S=0).")}{' '}</>}
+            {rw.avecRattrapage.length > 0 && <>{tr("Alertes rattrapées depuis 24 h : {l}. La chaîne d'envoi de ces clients en a perdu ou retardé : vérifier le manager Wazuh et son script d'envoi.", { l: rw.avecRattrapage.map((c) => `${c.client} (${c.rattrapees})`).join(', ') })}{' '}</>}
+            {rw.coupes.length > 0 && tr("Rattrapage coupé par un Admin : {c}. Une alerte perdue par l'envoi n'y ouvre pas de ticket.", { c: rw.coupes.join(', ') })}
           </p>
         )}
         {tf && <>
