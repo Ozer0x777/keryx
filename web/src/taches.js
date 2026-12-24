@@ -9,6 +9,7 @@ export const TACHE_LIBELLES = {
   'reglages-seuils': 'Seuils de faux positifs des règles',
   'parc-wazuh': "Relevé du parc d'agents Wazuh",
   'findings-wazuh5': 'Lecture des alertes de Wazuh 5',
+  'rattrapage-wazuh4': 'Rattrapage des alertes de Wazuh 4',
   'analyse-llm': 'Analyse par le modèle de langage',
   'synchro-portails': 'Synchronisation des portails',
   'export-audit': "Export syslog du journal d'audit",

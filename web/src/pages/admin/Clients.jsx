@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from '../../api.js'
 import { ActionStatus, useActionStatus } from '../../components/ActionStatus.jsx'
 import { DOMMAGES, IMPORTANCES, formatUtc } from '../../labels.js'
+import { rattrapageEtat } from '../../rattrapage.js'
 
 const SEVS = ['Faible', 'Moyenne', 'Élevée', 'Critique']
 const DEFAULT_GRID = {
@@ -83,6 +84,15 @@ function WazuhSettings({ client, v, set }) {
       <p className="field-hint wz-hint" id={`${id}-w5`}>{tr("Wazuh 5 n'envoie plus ses alertes : Keryx les lit dans wazuh-findings-v5-* avec le compte de lecture ci-dessus, qui doit pouvoir lire wazuh-findings-v5-* et wazuh-events-v5-*. La lecture commence à l'activation. Sur un indexeur partagé, elle est refusée tant que chaque client n'a pas sa source (cluster ou groupe d'agents). Les alertes de Wazuh 4.x continuent d'arriver par la clé d'API du client.")}</p>
       {client.wazuh5?.active && client.wazuh5.erreur && <p className="banner danger" role="alert">{client.wazuh5.erreur}</p>}
       {client.wazuh5?.active && !client.wazuh5.erreur && client.wazuh5.lu_le && <p className="muted small">{tr('Dernière lecture : {d}.', { d: formatUtc(client.wazuh5.lu_le) })}{client.wazuh5.en_reprise ? ` ${tr('Rattrapage en cours.')}` : ''}</p>}
+      {client.rattrapage && <>
+        <h3>{tr('Rattrapage des alertes de Wazuh 4')} <span className="muted small" data-testid="rattrapage-etat">({tr(rattrapageEtat(client.rattrapage))})</span></h3>
+        <label className="check"><input type="checkbox" checked={v.rattrapage} aria-describedby={`${id}-w4`} onChange={(e) => set({ rattrapage: e.target.checked })} />{' '}
+          {tr("Relire dans l'indexeur les alertes de Wazuh 4.x que l'envoi n'a pas apportées")}</label>
+        <p className="field-hint wz-hint" id={`${id}-w4`}>{tr("En Wazuh 4, le manager envoie chaque alerte à Keryx ; cet envoi peut en perdre (redémarrage du manager pendant une rafale, panne longue de Keryx). Keryx relit donc aussi les alertes dans l'indexeur du client, avec le compte de lecture ci-dessus (droit de lecture sur wazuh-alerts-*), après un délai de grâce de {n} min, sans doublon. Rien d'antérieur au premier passage n'est relu. Sur un indexeur partagé, la relecture est refusée tant que chaque client n'a pas sa source.", { n: Math.round((client.rattrapage.delai_s || 0) / 60) })}</p>
+        {!v.rattrapage && <p className="banner warn" role="alert">{tr("Rattrapage coupé : une alerte que l'envoi du manager n'apporte pas à Keryx n'ouvrira pas de ticket. La coupure est inscrite au journal d'audit.")}</p>}
+        {client.rattrapage.active && client.rattrapage.erreur && <p className="banner danger" role="alert">{client.rattrapage.erreur}</p>}
+        {client.rattrapage.active && client.rattrapage.concerne && !client.rattrapage.erreur && client.rattrapage.lu_le && <p className="muted small">{tr('Dernier passage : {d}.', { d: formatUtc(client.rattrapage.lu_le) })}{' '}{tr('Alertes rattrapées depuis 24 h : {n}.', { n: client.rattrapage.rattrapees_24h })}{client.rattrapage.rattrapees_24h > 0 ? ` ${tr("Vérifier la chaîne d'envoi du manager Wazuh de ce client.")}` : ''}{client.rattrapage.en_reprise ? ` ${tr('Rattrapage en cours.')}` : ''}</p>}
+      </>}
     </>
   )
 }
@@ -178,6 +188,7 @@ function ClientEditor({ client, onSaved }) {
     sourceKind: (client.wazuh_indexer_source || 'manager:').split(':')[0],
     sourceName: (client.wazuh_indexer_source || '').replace(/^(manager|cluster|groupe):/, ''),
     wazuh5: Boolean(client.wazuh5?.active),
+    rattrapage: client.rattrapage ? Boolean(client.rattrapage.active) : true,
     user: '', password: '', dropCredentials: false, verify: client.wazuh_tls_verify !== false, ca: client.wazuh_ca_pem || '',
     apiUrl: client.wazuh_api_url || '', apiGroup: client.wazuh_api_group || '', apiUser: '', apiPassword: '', apiDrop: false,
     accord: client.wazuh_regles_accord || '', regUser: '', regPassword: '', regDrop: false,
@@ -210,6 +221,7 @@ function ClientEditor({ client, onSaved }) {
       wazuh_api_url: wz.apiUrl.trim() || null, wazuh_api_group: wz.apiGroup.trim() || null,
       wazuh_regles_accord: wz.accord.trim() || null,
       ...(wz.wazuh5 !== Boolean(client.wazuh5?.active) ? { wazuh5_ingestion: wz.wazuh5 } : {}),
+      ...(client.rattrapage && wz.rattrapage !== Boolean(client.rattrapage.active) ? { rattrapage_wazuh4: wz.rattrapage } : {}),
       ...credentials, ...apiCredentials, ...regCredentials } }))
     if (!ok) return
     setWz((x) => ({ ...x, user: '', password: '', dropCredentials: false, apiUser: '', apiPassword: '', apiDrop: false, regUser: '', regPassword: '', regDrop: false }))   // un secret saisi ne reste pas dans le formulaire
