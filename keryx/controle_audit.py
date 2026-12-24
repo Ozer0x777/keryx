@@ -425,13 +425,15 @@ def etat(db: DbSession, settings: Settings) -> dict:
         .where(Portail.audit_rompu_seq.is_not(None)).order_by(Tenant.key))]
     # Portails revenus en arrière (ADR-0048, section 16.4) : comptes à réactiver, ou second retour en arrière à
     # examiner (synchronisation arrêtée).
-    revenus = [{"client": cle, "date": rfc3339(at), "a_examiner": bool(examen),
-                "comptes": len([x for x in (comptes or []) if isinstance(x, dict)])}
-               for cle, at, examen, comptes in db.execute(
-                   select(Tenant.key, Portail.recul_at, Portail.recul_a_examiner, Portail.recul_comptes)
-                   .join(Tenant, Tenant.id == Portail.tenant_id)
-                   .where(or_(Portail.recul_a_examiner.is_(True), Portail.recul_at.is_not(None))).order_by(Tenant.key))
-               if examen or comptes]
+    from .synchro import comptes_a_reactiver
+    revenus = []
+    for p, cle in db.execute(select(Portail, Tenant.key).join(Tenant, Tenant.id == Portail.tenant_id)
+                             .where(or_(Portail.recul_a_examiner.is_(True), Portail.recul_comptes.is_not(None)))
+                             .order_by(Tenant.key)):
+        n = len(comptes_a_reactiver(db, p))
+        if p.recul_a_examiner or n:
+            revenus.append({"client": cle, "date": rfc3339(p.recul_at), "a_examiner": bool(p.recul_a_examiner),
+                            "comptes": n})
     return {
         "etat": resume, "tache": intervalle > 0, "intervalle_s": intervalle,
         "seq_defaut": e.get("seq_defaut"), "motif": e.get("motif"), "rompu_depuis": e.get("rompu_depuis"),

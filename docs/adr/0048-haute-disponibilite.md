@@ -990,11 +990,14 @@ portail copié et vérifié) [lu].
 - **Journal.** La copie de l'installation est gardée telle quelle, partie perdue par le portail comprise (preuve). La
   suite est copiée sous le numéro d'installation suivant, à partir du point commun et enchaînée sur son sceau : rien
   n'est copié ni exporté en syslog deux fois.
-- **Portail défaillant ou compromis.** Un second retour en arrière en moins d'une heure n'est pas traité : la
-  synchronisation de ce portail s'arrête (`portail.recul_repete`, alerte dans l'administration) jusqu'à ce que
-  l'Admin l'examine et le réinitialise. Sinon un portail qui reviendrait en arrière à chaque cycle ferait tout
-  renvoyer et remettre ses comptes à zéro sans fin. Une rupture du scellement en cours d'examen n'est pas traitée
-  non plus : l'Admin reprend d'abord la copie.
+- **Retours en arrière répétés** (bascules successives, portail défaillant ou compromis). Un second retour en arrière
+  en moins d'une heure remet à zéro tous les comptes du client (`portail.recul_repete`) et signale le portail à
+  examiner (alerte dans l'administration). Au plus un renvoi complet toutes les cinq minutes : un retour en arrière
+  plus rapproché arrête seulement le cycle en cours, le suivant après l'intervalle rattrape. Sinon un portail qui
+  reviendrait en arrière à chaque cycle ferait tout renvoyer sans fin. Les envois continuent entre-temps (une
+  désactivation part). « Réinitialiser » clôt l'examen ; depuis la 0.21.1, elle remet à zéro tous les comptes du
+  client, pour qu'un portail restauré ne garde aucun ancien secret. Une rupture du scellement en cours d'examen
+  n'est pas traitée : l'Admin reprend d'abord la copie.
 - **Reste perdu** : les saisies faites après le dernier cycle et les changements de secret faits depuis la dernière
   copie du journal (un cycle, 15 s par défaut). Les sessions ouvertes avant le point commun et fermées depuis
   redeviennent valables sur le portail, sauf pour les comptes remis à zéro : écart accepté (la fermeture de toutes
@@ -1005,6 +1008,9 @@ renvoyés (compte rattaché à un autre client resté sur le portail) ; saisies 
 boucle sans fin sur un portail qui revient en arrière à chaque cycle ; codes de secours et fermeture des autres
 sessions non suivis ; retour en arrière non vu quand la copie du journal est en retard ; faux retour en arrière
 possible entre deux cycles croisés ; compte à réactiver affiché « activé » ; alerte absente ; affichage jamais effacé.
+Contre-revue des corrections : quatre défauts de plus, corrigés. Portail mis en examen qui ne recevait plus rien ;
+réinitialisation qui laissait valables les anciens secrets d'un portail restauré ; liste des comptes à réactiver
+remplacée au lieu d'être complétée ; compte désactivé resté dans la liste.
 
 Essais (`tests/test_portail_synchro.py`, base SQLite du portail sauvegardée puis restaurée par l'API de sauvegarde
 de SQLite) [essayé] : mot de passe changé, compte désactivé et réponse de l'analyste après la sauvegarde, puis

@@ -825,10 +825,11 @@ def test_saisie_faite_avec_un_ancien_secret_n_est_pas_rejouee(tmp_path, banc, al
 
 
 @pytest.mark.skipif(bool(os.environ.get("KERYX_TEST_PG_URL")), reason="instantané de la base du portail : SQLite seulement")
-def test_second_retour_en_arriere_rapproche_arrete_la_synchronisation(tmp_path, banc, alert):
-    """Revue du correctif : un portail qui revient en arrière à répétition (défaillant ou compromis) faisait tout
-    renvoyer et remettre les comptes à zéro à chaque cycle. Le second retour en arrière en moins d'une heure arrête la
-    synchronisation jusqu'à l'examen ; « Réinitialiser » la reprend."""
+def test_retours_en_arriere_repetes_bornes_et_tous_les_comptes_remis_a_zero(tmp_path, banc, alert, monkeypatch):
+    """Revue du correctif : un portail qui revient en arrière à répétition (défaillant, bascules successives, ou
+    compromis) faisait tout renvoyer et remettre les comptes à zéro à chaque cycle. Un second retour en arrière dans
+    l'heure remet à zéro tous les comptes et signale le portail à examiner ; au plus un renvoi complet toutes les cinq
+    minutes ; les envois continuent (une désactivation part) ; « Réinitialiser » rend les anciens secrets inutiles."""
     admin, c1 = _portail_avec_deux_comptes_actives(banc, alert)
     chemin = banc.ps.database_url.removeprefix("sqlite:///")
     sauvegarde = str(tmp_path / "sauvegarde-portail.db")
@@ -837,23 +838,39 @@ def test_second_retour_en_arriere_rapproche_arrete_la_synchronisation(tmp_path, 
     assert banc.cycle()["ok"]
     _copier_sqlite(sauvegarde, chemin)
     banc.remplacer_portail(banc.ps.database_url)
-    assert "recul" in banc.cycle()
+    r = banc.cycle()
+    assert r["ok"] and r["recul"]["comptes_a_reactiver"] == ["client_acme"] and not r["recul"]["a_examiner"], r
     assert banc.cycle()["ok"]                       # la copie de l'installation suivante avance
     _copier_sqlite(sauvegarde, chemin)
     banc.remplacer_portail(banc.ps.database_url)
+    r = banc.cycle()                                # moins de cinq minutes après le renvoi complet : ce cycle s'arrête
+    assert not r["ok"] and "plusieurs fois" in r["erreur"], r
+    assert banc.db.get(Portail, banc.portail_id).recul_a_examiner
+    monkeypatch.setattr(synchro, "RECUL_INTERVALLE", timedelta(0))
     r = banc.cycle()
-    assert not r["ok"] and "deux fois" in r["erreur"], r
-    p = banc.db.get(Portail, banc.portail_id)
-    assert p.recul_a_examiner and p.generation == 2
-    r = banc.cycle()
-    assert not r["ok"] and "deux fois" in r["erreur"], r       # arrêtée tant qu'elle n'est pas examinée
+    assert r["ok"] and r["recul"]["a_examiner"], r
+    assert sorted(r["recul"]["comptes_a_reactiver"]) == ["client_acme", "client_acme2"]
     actions = banc.db.scalars(select(audit.AuditEntry.action)).all()
-    assert actions.count("portail.recul") == 1 and "portail.recul_repete" in actions
+    assert actions.count("portail.recul") == 1 and actions.count("portail.recul_repete") == 1
     controle = admin.get("/api/v1/admin/system").json()["audit_controle"]
     assert [x["client"] for x in controle["portails_revenus"] if x["a_examiner"]] == ["ACME"]
+    # Les envois continuent : une désactivation part.
+    assert admin.patch("/api/v1/admin/users/client_acme2", json={"active": False}).status_code == 200
+    banc.db.rollback()
+    assert banc.cycle()["ok"]
+    second = banc.db.scalars(select(User).where(User.username == "client_acme2")).one()
+    assert banc.pdb.get(User, second.id).active is False
+    # Compte désactivé : il sort de la liste à réactiver.
+    vue = next(x for x in admin.get("/api/v1/admin/portails").json()["items"] if x["client"] == "ACME")
+    assert vue["comptes_a_reactiver"] == ["client_acme"] and vue["recul_a_examiner"]
+    # Réinitialisation après examen : l'examen est clos ; même restauré, le portail n'accepte plus l'ancien secret.
+    _copier_sqlite(sauvegarde, chemin)
+    banc.remplacer_portail(banc.ps.database_url)
     assert admin.post("/api/v1/admin/portails/ACME/reinitialiser", json={"confirmer": "ACME"}).status_code == 200
     banc.db.rollback()
     assert banc.cycle()["ok"]
+    assert not banc.db.get(Portail, banc.portail_id).recul_a_examiner
+    assert _connexion_portail(banc, "client_acme", PASSWORD + "-portail") == 401
 
 
 @pytest.mark.skipif(bool(os.environ.get("KERYX_TEST_PG_URL")), reason="instantané de la base du portail : SQLite seulement")

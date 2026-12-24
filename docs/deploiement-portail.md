@@ -193,8 +193,10 @@ portail. Une désactivation ferme aussitôt ses sessions.
     Avant la 0.21.1, la console ne voyait rien : un compte désactivé depuis la sauvegarde redevenait actif sur le
     portail. Ce qui reste perdu : les saisies du client faites après le dernier cycle (15 s par défaut) et les
     changements de secret faits depuis la dernière copie du journal. Si le journal du portail est signalé rompu, la
-    détection attend que l'Admin ait repris la copie. **Deux retours en arrière en moins d'une heure** arrêtent la
-    synchronisation de ce portail (portail défaillant ou compromis) : l'examiner, puis le réinitialiser.
+    détection attend que l'Admin ait repris la copie. **Plusieurs retours en arrière en moins d'une heure** (bascules
+    successives, portail défaillant ou compromis) : tous les comptes du client sont remis à zéro, le portail est
+    signalé à examiner, et il n'est rattrapé qu'une fois toutes les cinq minutes au plus ; les envois continuent
+    entre-temps. L'examiner, puis le réinitialiser.
   - **Portail perdu sans sauvegarde** : le réinstaller (section 4), puis le réinitialiser.
 
   Réinitialiser, dans la console : Administration >
@@ -202,7 +204,8 @@ portail. Une désactivation ferme aussitôt ses sessions.
   --cle-audit <clé>`), avec la clé de scellement du nouveau portail : sans elle, si la clé secrète du portail a
   changé, son journal est signalé rompu dès la première entrée. La console renvoie toute la projection du client,
   pièces comprises, avec des numéros de version supérieurs : une réinitialisation faite par erreur sur un portail en
-  place est sans danger. Le journal de l'ancienne installation reste dans la console ; celui de la nouvelle est copié
+  place ne perd rien, mais tous les comptes du client sont alors à réactiver (depuis la 0.21.1, leurs secrets sur le
+  portail sont effacés : un portail restauré ne garde ainsi aucun ancien secret). Le journal de l'ancienne installation reste dans la console ; celui de la nouvelle est copié
   et vérifié à part. Les comptes du client sont à réactiver avec un nouveau code d'activation (Administration >
   Comptes) : leurs secrets n'existaient que sur l'ancien portail, et les codes d'activation en cours sont annulés.
   Les saisies que la console n'avait pas encore rapatriées sont perdues.
