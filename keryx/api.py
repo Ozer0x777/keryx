@@ -29,7 +29,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, export_audit, modes, portee, security, synchro, synchro_portail, taches, timestamping
+from . import analyse_llm, audit, export_audit, modes, portee, pret, security, synchro, synchro_portail, taches, timestamping
 from . import (
     pris, routes_admin, routes_astreinte, routes_auth, routes_ingestion, routes_interface, routes_isi, routes_llm,
     routes_oidc, routes_ops, routes_parc, routes_pdf, routes_pieces, routes_politique, routes_portails, routes_regles,
@@ -424,6 +424,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
+
+    # Disponibilité (ADR-0048, constat A3) : /healthz dit que le processus vit, /readyz qu'il peut servir (base
+    # joignable, schéma au niveau attendu). Publique, réduite à un état ; la cause va au journal du serveur.
+    sonde_base = pret.SondeBase(engine, schema=not settings.auto_create_schema)
+    app.state.sonde_base = sonde_base
+
+    @app.get("/readyz", responses={503: {"description": "La base ne répond pas, ou son schéma n'est pas au niveau "
+                                                         "attendu par cette version."}})
+    async def readyz():
+        prete = await sonde_base.prete()
+        return JSONResponse({"status": "ok" if prete else "indisponible"}, status_code=200 if prete else 503,
+                            headers={"Cache-Control": "no-store"})
 
     routes_auth.register(app, ctx)
     routes_ingestion.register(app, ctx)

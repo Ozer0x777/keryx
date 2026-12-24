@@ -11,7 +11,7 @@ from .conftest import ALERT_SSH_BRUTEFORCE, ingest, login
 
 # Routes volontairement accessibles sans session (justification en commentaire) :
 PUBLIC = {
-    "/healthz",                               # supervision
+    "/healthz", "/readyz",                    # supervision : un état, sans donnée
     "/api/v1/auth/login", "/api/v1/auth/totp",  # authentification (étapes 1 et 2, session intermédiaire)
     "/api/v1/auth/providers",                 # liste des fournisseurs SSO (noms et libellés)
     "/api/v1/auth/enroll/start", "/api/v1/auth/enroll/finish",   # session « mot de passe » requise (contrôlée dans la route)
@@ -25,7 +25,7 @@ PUBLIC = {
 
 def routes(app):
     for r in app.routes:
-        if isinstance(r, APIRoute) and r.path.startswith(("/api/", "/healthz")):
+        if isinstance(r, APIRoute) and r.path.startswith(("/api/", "/healthz", "/readyz")):
             for m in sorted(r.methods - {"HEAD", "OPTIONS"}):
                 yield m, r.path
 

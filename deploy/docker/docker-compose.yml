@@ -278,6 +278,9 @@ services:
         condition: service_healthy
       migrations:
         condition: service_completed_successfully      # rôle applicatif créé, schéma à jour
+    # Sonde de vivacité : /healthz, et non /readyz (ADR-0048, lot 2). Cet état sert à « depends_on » (worker) et à
+    # install.sh : une base indisponible un instant ne doit pas faire passer keryx pour mort, ni entraîner les
+    # services qui l'attendent. La disponibilité réelle (base, schéma) se lit sur /readyz, par la surveillance externe.
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
       interval: 30s

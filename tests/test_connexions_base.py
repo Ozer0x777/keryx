@@ -5,9 +5,7 @@ import copy
 import os
 import shutil
 import subprocess
-import tempfile
 import threading
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -178,40 +176,7 @@ def test_connexions_fermees_par_le_serveur_aucune_erreur(app, db, world, setting
     db.rollback()                                      # la session du test a perdu sa connexion, elle aussi
 
 
-def _outils_serveur():
-    """initdb et pg_ctl : dans le PATH (scripts/pg_tests.py y met ceux de pgserver) ou dans le dossier KERYX_PG_BIN."""
-    dossier = os.environ.get("KERYX_PG_BIN")
-    trouve = [shutil.which(nom, path=dossier) if dossier else shutil.which(nom) for nom in ("initdb", "pg_ctl")]
-    return trouve if all(trouve) else None
-
-
-@pytest.fixture
-def grappe():
-    """Grappe PostgreSQL jetable, propre à l'essai, que l'essai peut arrêter et redémarrer : prise Unix seulement."""
-    outils = _outils_serveur()
-    if not outils:
-        pytest.skip("initdb et pg_ctl requis (PATH ou KERYX_PG_BIN)")
-    initdb, pg_ctl = outils
-    racine = tempfile.mkdtemp(prefix="kx-")
-    if len(racine) > 80:                                   # chemin d'une prise Unix : 107 octets au plus
-        shutil.rmtree(racine)
-        pytest.skip("dossier temporaire trop long pour une prise Unix")
-    donnees = str(Path(racine) / "d")
-    subprocess.run([initdb, "-D", donnees, "-U", "keryx", "--auth=trust", "-E", "UTF8"], check=True, capture_output=True)
-
-    def commande(action: str):
-        subprocess.run([pg_ctl, "-D", donnees, "-w", "-t", "60", "-m", "fast", "-l", str(Path(racine) / "journal"),
-                        "-o", f"-k {racine} -c listen_addresses='' -c fsync=off", action],
-                       check=True, capture_output=True)
-    commande("start")
-    try:
-        yield f"postgresql+psycopg://keryx@/postgres?host={racine}", commande
-    finally:
-        subprocess.run([pg_ctl, "-D", donnees, "-w", "-m", "immediate", "stop"], capture_output=True)
-        shutil.rmtree(racine, ignore_errors=True)
-
-
-@pytest.mark.skipif(not PG, reason="PostgreSQL requis (KERYX_TEST_PG_URL)")
+@postgresql
 def test_redemarrage_de_la_base_aucune_erreur_500(grappe, tmp_path):
     """Essai R2 de l'ADR-0048 : la base redémarre pendant que l'application tourne, au repos puis avec huit requêtes
     simultanées ; aucune réponse 500 ensuite. Base arrêtée : 503, jamais 500."""
@@ -251,7 +216,10 @@ def test_redemarrage_de_la_base_aucune_erreur_500(grappe, tmp_path):
         assert r.status_code == 503 and r.headers["Retry-After"] == "5", r.text
         assert "psycopg" not in r.text and "connection" not in r.text.lower()
         assert TestClient(app).get("/healthz").status_code == 200       # le processus vit
+        app.state.sonde_base.cache_s = 0
+        assert TestClient(app).get("/readyz").status_code == 503        # mais il ne peut pas servir
         commande("start")
         assert ingest(app, cle, _alerte(31)).status_code in (200, 201)
+        assert TestClient(app).get("/readyz").status_code == 200
     finally:
         app.state.engine.dispose()
