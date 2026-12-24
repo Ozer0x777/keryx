@@ -16,7 +16,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import rls
-from .db import make_engine
+from .db import MigrationEnCours, make_engine, verrou_migrations
 
 ALEMBIC = "alembic_version"
 
@@ -129,6 +129,8 @@ def preparer(url_proprietaire: str, url_application: str) -> dict:
     engine = make_engine(url_proprietaire)
     try:
         with engine.begin() as c:
+            # Deux préparations simultanées (deux machines, ADR-0048 constat A4) : l'une après l'autre.
+            verrou_migrations(c)
             cree = not existe(c, role)
             if cree:
                 attributs = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
@@ -145,6 +147,8 @@ def preparer(url_proprietaire: str, url_application: str) -> dict:
             c.exec_driver_sql(f"{'CREATE' if cree else 'ALTER'} ROLE {_q(role)} {attributs}")
             accorder(c, role)
             defauts = controler(c, role)
+    except MigrationEnCours as exc:
+        raise RolesError(str(exc)) from None
     except SQLAlchemyError as exc:
         raise RolesError(f"Préparation du rôle {role} impossible ({type(exc).__name__}) : le rôle de "
                          "KERYX_DATABASE_URL_MIGRATIONS doit posséder les tables et pouvoir créer un rôle "

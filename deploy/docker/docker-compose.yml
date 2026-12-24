@@ -219,6 +219,8 @@ services:
   # S'exécute à chaque « docker compose up » puis s'arrête (code 0). Seul service qui reçoit le mot de passe du rôle
   # propriétaire de la base (keryx, créé par l'image de PostgreSQL) : il crée ou met à jour le rôle applicatif
   # keryx_app avec le mot de passe de .env (keryx roles-base), puis applique les migrations (alembic upgrade head).
+  # Deux machines qui lancent ce service ensemble sur la même base passent l'une après l'autre (verrou consultatif,
+  # ADR-0048) ; le service keryx, qui relance « alembic upgrade head » avec le rôle applicatif, attend de même.
   # Base neuve ou base d'une version antérieure : même chemin. keryx, worker et sauvegarde attendent sa réussite et
   # ne se connectent qu'avec le rôle applicatif.
   migrations:
