@@ -65,6 +65,17 @@ x-env-keryx: &env-keryx
   KERYX_S3_REGION:
   KERYX_S3_PREFIX:
   KERYX_S3_ALLOW_HTTP:
+  # Connexions à PostgreSQL (ADR-0048, lot 1) : transmises seulement si elles sont définies dans .env (.env.example)
+  KERYX_DB_POOL_SIZE:
+  KERYX_DB_MAX_OVERFLOW:
+  KERYX_DB_POOL_TIMEOUT_S:
+  KERYX_DB_CONNECT_TIMEOUT_S:
+  KERYX_DB_KEEPALIVES_IDLE_S:
+  KERYX_DB_KEEPALIVES_INTERVAL_S:
+  KERYX_DB_KEEPALIVES_COUNT:
+  KERYX_DB_TCP_USER_TIMEOUT_MS:
+  KERYX_DB_STATEMENT_TIMEOUT_MS:
+  KERYX_MIGRATIONS_ATTENTE_S:
 
 # Réglages de l'application, communs à l'API (service keryx) et au worker : les deux lisent la même configuration.
 x-env-application: &env-application
@@ -230,6 +241,8 @@ services:
     environment:
       KERYX_DATABASE_URL: postgresql+psycopg://keryx_app:${POSTGRES_APP_PASSWORD:?Lancer ./install.sh (POSTGRES_APP_PASSWORD absent de .env)}@postgres:5432/keryx
       KERYX_DATABASE_URL_MIGRATIONS: postgresql+psycopg://keryx:${POSTGRES_PASSWORD:?Lancer ./install.sh (POSTGRES_PASSWORD absent de .env)}@postgres:5432/keryx
+      KERYX_DB_CONNECT_TIMEOUT_S:
+      KERYX_MIGRATIONS_ATTENTE_S:
       PYTHONDONTWRITEBYTECODE: "1"
     command: ["sh", "-c", "python -m keryx.cli roles-base && alembic upgrade head"]
     tmpfs:

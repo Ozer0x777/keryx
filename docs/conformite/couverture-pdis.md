@@ -84,7 +84,8 @@ règles les plus déclenchées ; comptes et authentifications du portail.
 
 Ajoutés le 27/11/2026 : taille de la base et remplissage du disque des pièces ; réussite de l'envoi des notifications
 par mois (disponibilité du système d'envoi). La disponibilité du portail lui-même se mesure hors de Keryx, par une
-sonde extérieure sur `/healthz` chaque minute (`docs/deploiement-docker.md`, matrice des flux, ligne 21).
+sonde extérieure sur `/readyz` chaque minute (`docs/deploiement-docker.md`, matrice des flux, ligne 21 ; depuis la
+0.21.0 cette route contrôle aussi la base, ADR-0048, lot 2).
 
 Ajoutés le 30/11/2026 pour les portails séparés (ADR-0037) : disponibilité de chaque portail vue par la console
 (part des cycles de synchronisation réussis, heure par heure), connexions réussies et échouées lues dans le journal

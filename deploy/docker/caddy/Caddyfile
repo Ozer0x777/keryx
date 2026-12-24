@@ -73,6 +73,7 @@
 		header Content-Type application/problem+json
 		header Cache-Control no-store
 		header Retry-After 10
+		header -Server
 		respond `{"type":"about:blank","title":"Service indisponible","status":503,"detail":"Keryx redémarre ou ne répond pas. Réessayer dans un instant."}` 503
 	}
 	# Caddy écrit lui-même X-Forwarded-For, -Proto et -Host et écarte ceux qu'un client aurait envoyés
