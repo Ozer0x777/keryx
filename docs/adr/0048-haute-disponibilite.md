@@ -858,3 +858,108 @@ puis celle du service `keryx` ; attente puis passage ; délai dépassé. Ces ess
   annonçant son attente. Base arrêtée, les tâches de fond écrivent encore une trace d'appel par passage au journal
   du conteneur : comportement antérieur à ces lots, non modifié.
 
+## 16. Décisions du mainteneur, second tour (24/12/2026)
+
+Les six questions laissées ouvertes en section 14 (rafale, base de Keycloak, zones sur des hyperviseurs communs, deux
+sites, portails séparés, réplication) ont été instruites par trois recherches indépendantes (code et sources en
+ligne), puis un débat contradictoire en deux tours entre une position « sécurité, conformité et preuve » et une
+position « pragmatisme et coût d'exploitation », puis un arbitrage qui a revérifié les faits où les deux positions
+divergeaient. Le mainteneur a retenu l'arbitrage et répondu oui aux quatre questions qu'il posait. Les faits marqués
+[lu] ont été relus dans le code ou le texte cité ; rien de cette section n'a encore été essayé.
+
+### 16.1 Les six décisions
+
+1. **Ticket « rafale » (D1).** Pas de ticket rafale dans la prochaine version.
+   - En 0.22 : au-delà de 20 nouveaux tickets d'une même règle chez un client en 10 minutes, un seul message à
+     l'équipe et un bandeau dans la console, rien ne change pour le client ; une requête qui compte les rafales
+     réelles ; un avertissement sur la fiche du client pour chaque contact sans seuil de criticité.
+   - Avec le lot 7 : clôture et qualification en lot, par tranches de 200, une entrée d'audit par ticket avec la
+     qualification et son motif, refus en lot des tickets protégés (équipement vital ou sensible, criticité Élevée
+     ou Critique, `CRITICITES_PROTEGEES`, `keryx/reglages.py`) [lu].
+   - La forme est fixée : un ticket parent porte le numéro notifié (PDIS IV.2.3.g, une notification ne porte que le
+     numéro du ticket [lu]), des tickets enfants par règle et par agent sans notification propre, la criticité du
+     parent est la plus haute de ses enfants et jamais le nombre (section 14). Elle n'est construite que si la
+     mesure le justifie, et elle est désactivée par défaut pour toutes les offres, activée client par client après
+     inscription dans la stratégie de notification. Reste à l'appréciation de l'auditeur : des enfants sans
+     notification propre face à IV.2.1.w.
+2. **Base de Keycloak (D2).** À part, à côté de Keycloak, dans toutes les topologies ; le kit le fait déjà
+   (service `keycloak-db`). Aucune variante « même grappe que Keryx » n'est documentée : les rôles PostgreSQL valent
+   pour toute la grappe, et la clé privée qui signe les jetons du realm est stockée en clair dans cette base (code
+   source de Keycloak, fournisseur de clés RSA générées ; demande d'évolution 39933 ouverte) [lu en ligne]. La
+   sauvegarde de cette base est un secret du même rang que `KERYX_SECRET_KEY` : chiffrée à la source, gardée en zone
+   d'administration. Pas de Keycloak redondant. Prestataire qualifié : Keycloak et sa base en zone d'administration,
+   reprise à froid sur une machine de cette zone autre que la machine de sauvegarde, que IV.3.6.c veut dédiée [lu].
+3. **Zones PDIS et hyperviseurs (D3).** La topologie qualifiée prudente est publiée sans attendre d'avis : des
+   hyperviseurs dédiés par zone, aucun schéma mutualisé. Le PDIS n'impose pas cette séparation (IV.3.8.c : zones
+   cloisonnées « notamment » par filtrage, authentification et contrôle d'accès ; IV.3.13.b admet une machine
+   virtuelle par commanditaire) [lu] ; les guides de l'ANSSI la recommandent par défaut (administration sécurisée
+   PA-022 § 3.4 et R7, virtualisation BP-103 R8) [lu en ligne], et une grappe Proxmox forme un seul domaine
+   d'administration [lu en ligne]. Le guide le dit comme une recommandation, pas comme une exigence ; un partage
+   relève de l'analyse de risque et de l'auditeur. Zone d'analyse : niveau 2, deux instances de l'API deviennent
+   une cible après le lot 9 et non une condition. Zone d'échange : deux hôtes sans grappe Proxmox. Six ou sept
+   machines au lieu de sept à neuf.
+4. **Deux sites (D4).** La perte d'un site est hors de la haute disponibilité et relève du plan de reprise : aucune
+   bascule de site automatique, aucune procédure de réplique continue sur un second site. Si le site tombe, le
+   manager et l'indexeur Wazuh du prestataire tombent aussi : un Keryx de secours n'aurait rien à ingérer. En 0.22,
+   pour toutes les offres : sauvegarde horaire par défaut, 48 archives (oui du mainteneur) ; `install.sh` demande une
+   destination hors machine et dit clairement à la fin s'il n'y en a pas ; une page « reprise sur un autre site »
+   avec une copie que le site principal ne peut pas effacer (copie tirée par la machine de sauvegarde, ou stockage à
+   verrouillage d'objet). Avec le lot 3 : second dépôt distant pour les journaux de transactions et exercice annuel
+   chronométré sur l'autre site. Qualifié : récepteur syslog et horodatage hors du site principal (documentation).
+5. **Portails séparés (D5).** Le redémarrage par l'hyperviseur et une sauvegarde quotidienne suffisent, une fois
+   corrigé le défaut de retour en arrière (16.2, défaut 1). Ni Ceph, ni deux portails par client. Le lot « portail
+   restauré » passe avant le lot 3 (oui du mainteneur).
+6. **Réplication (D6).** Au lot 8, **barrière de sortie** (oui du mainteneur, à confirmer par un essai) : avant
+   chaque lot d'envois vers l'extérieur (notifications, astreinte, export syslog, horodatage RFC 3161, envoi aux
+   portails), le worker valide une petite écriture dans une table dédiée, hors du verrou du journal d'audit, avec
+   `SET LOCAL synchronous_commit = on` et un délai borné. Seules les validations qui écrivent attendent le réplica
+   (PostgreSQL 16, 27.2.8, et `xact.c`) [lu en ligne] ; une lecture de `pg_stat_replication` demanderait un droit
+   que le rôle applicatif n'a pas. Délai dépassé : on envoie quand même et l'on écrit « envoyé sans réplica » au
+   journal. S'y ajoute `keryx apres-bascule`, qui avance la numérotation des tickets de chaque client et écrit une
+   entrée « bascule ».
+   - Topologie B (deux PostgreSQL) : réplica déclaré dans `synchronous_standby_names` et `synchronous_commit =
+     local` partout ; seule la barrière attend, bornée : aucune écriture ne bloque à la perte du réplica (décision 2
+     de la section 14 tenue).
+   - Topologie C (trois nœuds sur un site) : Patroni `synchronous_mode: quorum`, un réplica sur deux, non strict,
+     par défaut ; ingestion en `local`, actions humaines en `on`. Recette chez le prestataire : réplica arrêté,
+     aucune écriture bloquée plus d'une seconde ; primaire coupé, aucune action humaine acquittée absente après la
+     promotion.
+   - Vers un autre site : asynchrone. Mode strict écarté.
+   - À essayer au lot 8 : que le délai borne bien l'attente (une annulation de l'attente laisse la transaction
+     validée localement, avec un avertissement).
+
+### 16.2 Défauts trouvés pendant l'instruction, hors haute disponibilité
+
+Lus dans le code ou les textes, non reproduits par un essai.
+
+| # | Gravité | Défaut | Correction | Version |
+|---|---|---|---|---|
+| 1 | Élevée | Un portail restauré d'une sauvegarde, ou redémarré sur une copie répliquée, n'est pas rattrapé : la console saute un objet dont l'empreinte égale celle de son dernier envoi, sans lire ce que le portail détient (`keryx/synchro.py`, `_envoyer`) ; `reinitialiser` ne relève pas `activation_gen`. Un compte désactivé peut redevenir actif et d'anciens secrets rester valables. `docs/deploiement-portail.md` dit « rien d'autre à faire » | Documentation corrigée ; puis lot « portail restauré » : détection par la tête du journal rendue par `/sync/v1/etat` et par le sceau, renvoi complet, `activation_gen` relevé pour les comptes dont un secret a changé depuis la tête restaurée, entrée d'audit, essai en intégration continue | doc 0.21.1, code 0.21.2 |
+| 2 | Élevée | Le guide fait écrire la sauvegarde de Keycloak en clair (clé de signature du realm, secrets TOTP) | Sauvegarde chiffrée à la source, rangée en zone d'administration | 0.21.1 |
+| 3 | Moyenne à élevée | Après toute restauration, des numéros de ticket déjà notifiés sont réattribués : rien n'avance `next_seq` | `keryx restore` avance la numérotation et écrit une entrée « restauration » ; même code que `keryx apres-bascule` | 0.22 |
+| 4 | Moyenne | Sauvegarde du kit quotidienne, sur la machine qu'elle protège, alors que les objectifs publiés disent 1 h ou 2 h ; objectifs différents entre l'ADR et le guide | Guide aligné sur la décision 1 de la section 14 ; sauvegarde horaire et destination hors machine | 0.21.1 et 0.22 |
+| 5 | Moyenne | Un contact sans seuil reçoit toutes les criticités (`keryx/notify.py`) : une rafale envoie un courriel par ticket et par contact | Avertissement sur la fiche du client, seuil proposé dans le modèle de convention ; le défaut n'est pas changé en silence | 0.22 |
+| 6 | Moyenne | Le guide contredit la section 14 : synchrone recommandé, « rien de perdu » en topologie B, vote externe sur la machine de sauvegarde, « guides de l'ANSSI non relus » | Réécriture selon 16.1 | 0.21.1 |
+| 7 | Moyenne à basse | La disponibilité du portail du rapport mensuel mesure la synchronisation, pas le chemin du client | Libellé précisé, sonde externe sur le port 443 documentée | 0.22 |
+| 8 | Basse | Pendant une panne du portail, le courriel renvoie vers un portail qui ne répond pas | Clause type de conduite par le moyen de notification secondaire (IV.2.3.b) | 0.22 |
+| 9 | Basse | La sonde du conteneur `sauvegarde` ne regarde pas l'âge de la dernière sauvegarde | Tester l'âge du témoin | 0.22 |
+
+### 16.3 Ordre des lots révisé
+
+| Version | Contenu |
+|---|---|
+| 0.21.1 | Documentation : défauts 1 (texte), 2, 4 (objectifs), 6 ; textes de D2 et D3 dans le guide |
+| 0.21.2 | Lot « portail restauré » |
+| 0.22 | Défauts 3, 4, 5, 7, 8, 9 ; garde-fou rafale et requête de mesure ; pages de reprise |
+| 0.23 | Lot 3 (sauvegarde continue, second dépôt distant, exercice sur l'autre site) |
+| 0.24 | Lot 7, avec la clôture en lot encadrée |
+| 0.25 | Lot 8, avec la barrière de sortie et `keryx apres-bascule` |
+| ensuite | Lot 6 (il décrit des topologies réparties qui n'existent qu'après le lot 8) |
+| sur déclencheur | Ticket rafale |
+| en continu | Lot 10 |
+| en dernier | Lots 5 et 9 |
+
+Écarté parce que personne ne l'essaiera : Keycloak redondant dans le kit, variante « Keycloak sur la grappe de
+Keryx », schéma d'hyperviseurs mutualisés, procédure de réplique continue sur un second site, fonction privilégiée
+pour lire l'état du réplica (repli seulement si l'essai de la barrière échoue), deux instances de l'API comme
+condition de la topologie qualifiée.
