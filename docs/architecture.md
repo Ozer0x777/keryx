@@ -216,3 +216,24 @@ Limite : la haute disponibilité n'a pas été conçue ni testée. Les limites d
 PostgreSQL (en mémoire sous SQLite, ADR-0010), et chaque tâche de fond tient un bail en base : plusieurs processus
 de l'API, ou un worker à côté d'elle, n'exécutent jamais deux fois la même tâche en même temps. La redondance de la
 base, du reverse proxy et de l'hôte reste à la charge de l'exploitant.
+
+Une étude (ADR-0048, statut proposé, 24/12/2026) a audité le code pour le cas « plusieurs instances » et l'a essayé
+sur un poste, hors du kit. Elle ne change rien au produit et ne lève pas la limite ci-dessus. Ce qu'elle constate :
+
+- **Déjà sûr à deux instances de l'API sur une même base PostgreSQL** (essayé) : le journal d'audit reste une chaîne
+  unique, l'ingestion ne crée ni doublon ni numéro en double, les limites de débit sont communes, l'arrêt brutal
+  d'une instance ne perd aucune alerte acquittée si l'émetteur renvoie. Sessions, connexion SSO, WebAuthn et TOTP
+  gardent leur état en base (lu dans le code).
+- **Ce qui empêche de répartir sur deux machines** : les pièces sur disque local (il faut le stockage objet), et le
+  fichier des points de contrôle du journal, écrit sur la machine du worker.
+- **Ce qui casse à une coupure de la base** : le moteur ne teste pas ses connexions (une erreur 500 par instance
+  après un redémarrage ou une bascule), et `/healthz` répond 200 même base arrêtée. Il n'existe pas de sonde qui
+  interroge la base.
+- **États gardés dans la mémoire d'un processus**, à faible effet : jetons de déconnexion SSO déjà vus, délai de
+  24 h du rejeu des saisies de portail, verrou du relevé du parc, état de confirmation de l'export syslog.
+- **À la charge de l'exploitant, sans outil du kit** : archivage continu de la base, base redondante et bascule,
+  mise à jour de plusieurs instances (les migrations ne sont pas protégées contre deux lancements simultanés hors
+  du kit), synchronisation de l'heure entre machines (les baux se comparent à l'horloge du processus).
+
+Le détail, les essais et leurs limites, les lots proposés : `docs/adr/0048-haute-disponibilite.md`. Ce qu'un
+exploitant peut faire dès aujourd'hui pour repartir vite : `docs/guide-haute-disponibilite.md`.
