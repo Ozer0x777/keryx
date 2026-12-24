@@ -293,8 +293,11 @@ nouvelle alerte. Les commandes `docker compose` ci-dessous transposent cette sui
 - **Portails.** Ils sont en avance sur la console. La synchronisation renvoie les objets avec un numéro supérieur
   [lu, non essayé]. Les saisies de clients rejouées après l'instant restauré sont perdues côté console : prévenir
   les clients concernés.
-- **Wazuh 4.** Les alertes reçues après l'instant restauré sont perdues. Celles émises pendant la panne attendent
-  sur le manager : le script d'intégration les garde en file sur disque, 50 000 au plus, et les renvoie [lu].
+- **Wazuh 4.** Les alertes émises pendant la panne attendent sur le manager : le script d'intégration les garde en
+  file sur disque, 50 000 au plus, et les renvoie [lu]. Les alertes reçues après l'instant restauré ne sont plus
+  dans la base : depuis la 0.21.0, pour un client dont l'indexeur est réglé, le rattrapage (ADR-0049) les relit dans
+  l'indexeur depuis le curseur restauré, borné par `KERYX_RATTRAPAGE_W4_MAX_PAR_PASSAGE` à chaque passage [lu, non
+  essayé]. Pour un client sans indexeur réglé, elles restent perdues.
 - **Wazuh 5.** Les findings sont relus depuis le curseur restauré : rattrapage automatique, borné par
   `KERYX_WAZUH5_MAX_PAR_PASSAGE` à chaque passage [lu, non essayé].
 - **Notifications.** Un client a pu recevoir un courriel pour un ticket qui n'existe plus. Son numéro sera

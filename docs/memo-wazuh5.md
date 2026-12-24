@@ -77,6 +77,10 @@ ce qui est fait.
   ne vaut que pour la 4.x : Keryx lit la version du manager à chaque envoi et refuse un manager 5. En 5, il faudra
   écrire des documents Sigma dans l'espace Draft, avec un rôle d'écriture créé exprès (aucun rôle par défaut).
 - Un manager 5 ne produit que le nouveau format. Keryx verra les deux formats tant qu'un client reste en 4.x.
+- Rattrapage des alertes 4.x (ADR-0049, 0.21.0) : il ne vaut que pour un client tenu pour un Wazuh 4. Pendant la
+  bascule d'un client, laisser sa version sur « Wazuh 4 » dans la Politique jusqu'à l'arrêt du dernier manager 4.x :
+  ses findings sont lus en même temps dès que l'Admin a activé leur lecture. Une source de type groupe d'agents,
+  faite pour Wazuh 5, refuse la relecture des alertes 4.x.
 - Les anciens index restent en consultation : un ticket ancien doit continuer à lire l'ancien indexeur.
 
 ## Support de Wazuh 4 et 5 en même temps (décision du mainteneur, 21/12/2026)

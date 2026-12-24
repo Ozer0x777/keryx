@@ -161,6 +161,7 @@ Décision : ADR-0043. Code : `keryx/taches.py`.
 | `reglages-seuils` | Seuils de faux positifs des règles | 3 600 s (`KERYX_REGLAGES_SEUIL_S`) | hors portail |
 | `parc-wazuh` | Relevé des agents de chaque manager | 300 s (`KERYX_WAZUH_AGENTS_POLL_S`) | hors portail |
 | `findings-wazuh5` | Lecture des alertes de Wazuh 5 (findings) dans l'indexeur de chaque client qui l'a activée (ADR-0047) | 60 s (`KERYX_WAZUH5_POLL_S`) | hors portail |
+| `rattrapage-wazuh4` | Rattrapage des alertes de Wazuh 4.x : relecture de `wazuh-alerts-*` dans l'indexeur de chaque client en Wazuh 4 dont l'indexeur est réglé, pour ingérer les alertes que l'envoi par le manager n'a pas apportées (ADR-0049) | 60 s (`KERYX_RATTRAPAGE_W4_POLL_S`) | hors portail |
 | `analyse-llm` | File d'analyses du modèle local, une à la fois | 5 s (`KERYX_LLM_POLL_S`) | `KERYX_LLM_ACTIF`, hors portail |
 | `synchro-portails` | Cycle de chaque portail actif (chacun traité à part : l'erreur d'un portail n'arrête pas les autres), nettoyage de la file d'envoi | 15 s au plus (`KERYX_SYNC_INTERVAL_S`), aussitôt après un changement | console |
 | `export-audit` | Export syslog du journal d'audit | 2 s (`KERYX_SYSLOG_POLL_S`), aussitôt après une écriture de ce processus | `KERYX_SYSLOG_HOST` |

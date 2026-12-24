@@ -11,7 +11,9 @@ Wazuh appelle ce script pour chaque alerte correspondant au bloc <integration> :
   (la clé ne doit jamais partir vers un autre serveur).
 - Si Keryx est injoignable, l'alerte est mise en file d'attente sur disque et renvoyée aux
   appels suivants : aucune alerte perdue tant que le disque n'est pas plein (plafond configurable).
-- Keryx dédoublonne sur l'identifiant d'alerte Wazuh : un renvoi n'est jamais compté deux fois.
+- Keryx dédoublonne sur l'identifiant d'alerte Wazuh et le nom du manager : un renvoi n'est jamais compté deux fois.
+- Ce script n'est pas la seule voie : Keryx relit aussi les alertes dans l'indexeur du client et ingère celles que
+  l'envoi n'a pas apportées (file pleine, arriéré perdu au redémarrage du manager ; ADR-0049).
 """
 import fcntl
 import glob
