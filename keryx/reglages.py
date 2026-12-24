@@ -359,7 +359,8 @@ def actifs(db: DbSession, tenant_id: str, rule_id: str, now: datetime) -> list[R
 
 
 def ecarter(db: DbSession, tenant_id: str, alert: dict, *, rule_id: str, criticite: str, agent_name: str | None,
-            raw: str, sha256: str, wazuh_id: str | None, now: datetime, actor: str, format: str = "4") -> Reglage | None:
+            raw: str, sha256: str, wazuh_id: str | None, now: datetime, actor: str, format: str = "4",
+            origine: str | None = None) -> Reglage | None:
     """Écarte l'alerte si une exception appliquée par Keryx la vise : ni ticket ni notification, mais l'alerte est
     conservée, rattachée au réglage, et l'écart est inscrit au journal d'audit. Jamais pour une criticité Élevée ou
     Critique. Appelée sous le verrou d'ingestion du client."""
@@ -368,7 +369,7 @@ def ecarter(db: DbSession, tenant_id: str, alert: dict, *, rule_id: str, critici
     r = next((x for x in actifs(db, tenant_id, rule_id, now) if correspond(x, alert, format)), None)
     if r is None:
         return None
-    db.add(AlerteEcartee(reglage_id=r.id, tenant_id=tenant_id, wazuh_id=wazuh_id, sha256=sha256, received_at=now,
+    db.add(AlerteEcartee(reglage_id=r.id, tenant_id=tenant_id, wazuh_id=wazuh_id, origine=origine, sha256=sha256, received_at=now,
                          payload=raw, rule_id=rule_id, agent_name=agent_name, criticite=criticite))
     audit.record(db, actor, "reglage.alerte_ecartee", "reglage", r.ref, tenant_id,
                  {"rule_id": rule_id, "agent": agent_name, "alert_sha256": sha256, "wazuh_id": wazuh_id})

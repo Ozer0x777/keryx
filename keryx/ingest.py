@@ -11,7 +11,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from . import alerte_wazuh, analyse_llm, astreinte, audit, observables, reglages, regles
@@ -80,6 +80,33 @@ def next_ref(db: DbSession, tenant: Tenant) -> tuple[int, str]:
     return seq, f"{tenant.key}-{seq}"
 
 
+# ---------------------------------------------------------------- alerte déjà reçue
+def _meme_alerte(modele, tenant_id: str, wazuh_id: str, origine: str | None):
+    """Condition « cette alerte est déjà là » (ADR-0049). Une alerte 4.x se reconnaît à son identifiant ET au manager
+    qui l'a écrite : l'identifiant seul n'est unique que chez un manager, et un client peut en avoir plusieurs. Une
+    ligne sans origine (alerte reçue avant la 0.21.0, finding de Wazuh 5) ou une alerte sans nom de manager se
+    comparent sur l'identifiant seul, comme avant : dans le doute, l'alerte est tenue pour déjà reçue."""
+    conditions = [modele.tenant_id == tenant_id, modele.wazuh_id == wazuh_id]
+    if origine:
+        conditions.append(or_(modele.origine.is_(None), modele.origine == origine))
+    return conditions
+
+
+def deja_connues(db: DbSession, tenant_id: str, cles: list[tuple[str | None, str | None]]) -> set[tuple]:
+    """Parmi ces clés (identifiant, origine), celles d'alertes déjà reçues par ce client, gardées avec un ticket ou
+    écartées par un réglage. Lecture seule, pour la relecture de l'indexeur : une alerte déjà là ne repasse pas par
+    l'ingestion. L'ingestion refait ce contrôle sous le verrou du client : c'est lui qui fait foi."""
+    ids = sorted({i for i, _ in cles if i})
+    if not ids:
+        return set()
+    vues: dict[str, set] = {}
+    for modele in (RawAlert, AlerteEcartee):
+        for wazuh_id, origine in db.execute(select(modele.wazuh_id, modele.origine)
+                                            .where(modele.tenant_id == tenant_id, modele.wazuh_id.in_(ids))):
+            vues.setdefault(wazuh_id, set()).add(origine)
+    return {(i, o) for i, o in cles if i in vues and (not o or None in vues[i] or o in vues[i])}
+
+
 # ---------------------------------------------------------------- ingestion
 MAX_RAW_PER_TICKET = 500
 _CRIT_RANK = {"Faible": 1, "Moyenne": 2, "Élevée": 3, "Critique": 4}
@@ -125,23 +152,22 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
         raw = json.dumps(original, ensure_ascii=True, sort_keys=True)
         raw_bytes = raw.encode("ascii")
     raw_hash = hashlib.sha256(raw_bytes).hexdigest()
-    wazuh_id = a.wazuh_id
+    wazuh_id, origine = a.wazuh_id, a.origine
 
     # Sérialise l'ingestion par client (PostgreSQL : verrou de ligne ; SQLite : sans effet, déjà sérialisé) :
     # deux alertes simultanées de même règle et même agent ne créent plus deux tickets. FOR NO KEY UPDATE : les
     # ingestions s'excluent entre elles sans bloquer l'ajout de lignes rattachées au client par une autre requête.
     db.execute(select(Tenant.id).where(Tenant.id == tenant.id).with_for_update(key_share=True))
 
-    # Idempotence : une alerte déjà reçue (même identifiant Wazuh) n'est pas comptée deux fois
-    # (le script Wazuh réessaie après un délai dépassé).
+    # Idempotence : une alerte déjà reçue (même identifiant Wazuh, même manager d'origine) n'est pas comptée deux
+    # fois : le script Wazuh réessaie après un délai dépassé, et le rattrapage relit l'indexeur (ADR-0049).
     if wazuh_id:
-        dup = db.scalars(select(RawAlert).where(RawAlert.tenant_id == tenant.id,
-                                                RawAlert.wazuh_id == wazuh_id).limit(1)).first()
+        dup = db.scalars(select(RawAlert).where(*_meme_alerte(RawAlert, tenant.id, wazuh_id, origine)).limit(1)).first()
         if dup:
             return IngestResult("duplicate", db.get(Ticket, dup.ticket_id))
         if exceptions:
-            ecartee = db.scalars(select(AlerteEcartee).where(AlerteEcartee.tenant_id == tenant.id,
-                                                             AlerteEcartee.wazuh_id == wazuh_id).limit(1)).first()
+            ecartee = db.scalars(select(AlerteEcartee).where(*_meme_alerte(AlerteEcartee, tenant.id, wazuh_id, origine))
+                                 .limit(1)).first()
             if ecartee:
                 return IngestResult("ecartee", None, db.get(Reglage, ecartee.reglage_id).ref)
 
@@ -155,7 +181,7 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
     if exceptions:
         r = reglages.ecarter(db, tenant.id, a.corps, rule_id=rule_id, criticite=crit,
                              agent_name=a.agent_name or None, raw=raw, sha256=raw_hash,
-                             wazuh_id=wazuh_id, now=now, actor=actor, format=a.format)
+                             wazuh_id=wazuh_id, origine=origine, now=now, actor=actor, format=a.format)
         if r is not None:
             return IngestResult("ecartee", None, r.ref)
 
@@ -187,7 +213,8 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
         kept = db.scalar(select(func.count()).select_from(RawAlert).where(RawAlert.ticket_id == existing.id))
         # Plafond de stockage : au-delà, seule l'empreinte de l'alerte est conservée.
         payload = raw if kept < MAX_RAW_PER_TICKET else json.dumps({"non_conserve": "plafond atteint", "sha256": raw_hash})
-        db.add(RawAlert(ticket_id=existing.id, tenant_id=tenant.id, wazuh_id=wazuh_id, sha256=raw_hash, payload=payload))
+        db.add(RawAlert(ticket_id=existing.id, tenant_id=tenant.id, wazuh_id=wazuh_id, origine=origine, sha256=raw_hash,
+                        payload=payload))
         observables.enregistrer(db, existing.id, tenant.id, alert)   # même au-delà du plafond d'alertes conservées
         db.add(TicketEvent(ticket_id=existing.id, actor=actor, action="occurrence",
                            details={"occurrences": existing.occurrences, "wazuh_id": wazuh_id}))
@@ -216,7 +243,7 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
     )
     db.add(ticket)
     db.flush()
-    db.add(RawAlert(ticket_id=ticket.id, tenant_id=tenant.id, wazuh_id=wazuh_id, sha256=raw_hash, payload=raw))
+    db.add(RawAlert(ticket_id=ticket.id, tenant_id=tenant.id, wazuh_id=wazuh_id, origine=origine, sha256=raw_hash, payload=raw))
     observables.enregistrer(db, ticket.id, tenant.id, alert)
     db.add(TicketEvent(ticket_id=ticket.id, actor=actor, action="creation", visible_client=True,
                        details={"rule_id": rule_id, "rule_level": level, "criticite_initiale": crit, "criticite_source": crit_source,

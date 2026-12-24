@@ -113,6 +113,7 @@ class Alerte:
     format: str                      # « 4 » ou « 5 »
     corps: dict                      # document de l'alerte, valeurs nettoyées, sans enveloppe
     wazuh_id: str | None = None      # identifiant de dédoublonnage : champ id (4.x), _id du document (finding)
+    origine: str | None = None       # 4.x : manager qui a écrit l'alerte ; son champ id n'est unique que chez lui
     rule_id: str = ""
     description: str = "Alerte Wazuh"
     niveau: int | None = None        # 4.x : rule.level ; 5 : équivalent de la correspondance officielle
@@ -149,6 +150,25 @@ def lire(alerte) -> Alerte:
     return _lire_4(alerte)
 
 
+def origine_4(c: dict) -> str | None:
+    """Manager qui a écrit une alerte 4.x (ADR-0049) : son nom et, dans un cluster, le cluster et le nœud. Le champ
+    `id` d'une alerte (« 1703012345.123456 ») n'est unique que dans le fichier d'alertes d'un manager : deux managers
+    d'un même client peuvent écrire le même. L'origine le complète pour le dédoublonnage. Elle est lue dans des champs
+    que l'envoi par le manager et le document de l'indexeur portent à l'identique. None : alerte sans nom de manager."""
+    manager, cluster = _str(_dict(c.get("manager")).get("name"), 100), _dict(c.get("cluster"))
+    grappe, noeud = _str(cluster.get("name"), 60), _str(cluster.get("node"), 60)
+    if not (manager or grappe or noeud):
+        return None
+    return f"manager={manager};cluster={grappe};noeud={noeud}"
+
+
+def cle_4(c) -> tuple[str | None, str | None]:
+    """(identifiant, origine) d'une alerte 4.x, tels que l'ingestion les retient pour le dédoublonnage."""
+    if not isinstance(c, dict):
+        return None, None
+    return _str(c.get("id"), 64) or None, origine_4(c)
+
+
 def _lire_4(alerte: dict) -> Alerte:
     c = _sans_controle(alerte)
     rule = c.get("rule")
@@ -158,7 +178,7 @@ def _lire_4(alerte: dict) -> Alerte:
     manager = _dict(c.get("manager"))
     groupes_bruts = rule.get("groups")
     a = Alerte(
-        format=FORMAT_4, corps=c, wazuh_id=_str(c.get("id"), 64) or None, rule_id=_str(rule.get("id"), 64),
+        format=FORMAT_4, corps=c, wazuh_id=_str(c.get("id"), 64) or None, origine=origine_4(c), rule_id=_str(rule.get("id"), 64),
         description=_str(rule.get("description"), 500) or "Alerte Wazuh", niveau_origine=_str(rule.get("level"), 16),
         groupes=_str_list(rule.get("groups")), mitre=_dict(rule.get("mitre")),
         agent_id=_str(agent.get("id"), 32), agent_name=_str(agent.get("name"), 200), agent_ip=_str(agent.get("ip"), 64),
