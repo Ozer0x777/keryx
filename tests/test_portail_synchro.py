@@ -726,18 +726,26 @@ def test_portail_restaure_d_une_sauvegarde_est_rattrape(tmp_path, banc, alert):
     assert _connexion_portail(banc, "client_acme", nouveau_mdp) == 401
     # La console garde la preuve : journal de l'installation intact, entrée d'audit, état du portail.
     p = banc.db.get(Portail, banc.portail_id)
-    assert p.generation == 2 and p.recul_at is not None and p.recul_comptes == ["client_acme"]
+    assert p.generation == 2 and p.recul_at is not None and [x["username"] for x in p.recul_comptes] == ["client_acme"]
     assert banc.db.scalar(select(func.count()).select_from(AuditPortail).where(AuditPortail.generation == 1)) == ancien
     assert "portail.recul" in banc.db.scalars(select(audit.AuditEntry.action)).all()
     vue = next(x for x in admin.get("/api/v1/admin/portails").json()["items"] if x["client"] == "ACME")
-    assert vue["recul_at"] and vue["recul_comptes"] == ["client_acme"]
-    # Le cycle suivant ne revoit pas de retour en arrière ; le journal repart sous l'installation suivante, vérifié.
+    assert vue["recul_at"] and vue["comptes_a_reactiver"] == ["client_acme"] and not vue["recul_a_examiner"]
+    controle = admin.get("/api/v1/admin/system").json()["audit_controle"]
+    assert [x["client"] for x in controle["portails_revenus"]] == ["ACME"]
+    comptes = {x["username"]: x for x in admin.get("/api/v1/admin/users").json()["items"]}
+    assert comptes["client_acme"]["enrolled"] is False
+    # Le cycle suivant ne revoit pas de retour en arrière ; le journal repart sous l'installation suivante, depuis le
+    # point commun (rien n'est copié ni exporté deux fois), vérifié.
+    commun = r["recul"]["point_commun"]
     r = banc.cycle()
     assert r["ok"] and "recul" not in r, r
     copie = banc.db.scalars(select(AuditPortail).where(AuditPortail.generation == 2).order_by(AuditPortail.seq)).all()
-    assert copie and copie[0].seq == 1 and all(e.verifie for e in copie)
-    # Le compte touché se réactive avec un nouveau code.
+    assert copie and copie[0].seq == commun + 1 and all(e.verifie for e in copie)
+    # Le compte touché se réactive avec un nouveau code et sort de la liste.
     banc.activer(admin=admin).get("/api/v1/tickets")
+    banc.db.rollback()
+    assert banc.db.get(Portail, banc.portail_id).recul_comptes == []
 
 
 @pytest.mark.skipif(bool(os.environ.get("KERYX_TEST_PG_URL")), reason="instantané de la base du portail : SQLite seulement")
@@ -771,3 +779,120 @@ def test_un_portail_a_jour_n_est_pas_pris_pour_un_portail_restaure(banc, alert):
         assert r["ok"] and "recul" not in r, r
     p = banc.db.get(Portail, banc.portail_id)
     assert p.generation == 1 and p.recul_at is None
+
+
+@pytest.mark.skipif(bool(os.environ.get("KERYX_TEST_PG_URL")), reason="instantané de la base du portail : SQLite seulement")
+def test_portail_restaure_perd_aussi_ce_qui_lui_avait_ete_retire(tmp_path, banc, alert):
+    """Revue du correctif : après la sauvegarde, un compte est rattaché à un autre client et retiré du portail. Le
+    portail restauré l'a encore : le renvoi complet doit renvoyer aussi le retrait (fuite entre clients sinon)."""
+    admin, _c1 = _portail_avec_deux_comptes_actives(banc, alert)
+    chemin = banc.ps.database_url.removeprefix("sqlite:///")
+    sauvegarde = str(tmp_path / "sauvegarde-portail.db")
+    _copier_sqlite(chemin, sauvegarde)
+    assert admin.patch("/api/v1/admin/users/client_acme2", json={"clients": ["DELTA"]}).status_code == 200
+    banc.db.rollback()
+    assert banc.cycle()["ok"]
+    second = banc.db.scalars(select(User).where(User.username == "client_acme2")).one()
+    assert banc.pdb.get(User, second.id) is None
+    _copier_sqlite(sauvegarde, chemin)
+    banc.remplacer_portail(banc.ps.database_url)
+    assert banc.pdb.get(User, second.id) is not None                              # revenu avec la sauvegarde
+    r = banc.cycle()
+    assert r["ok"] and "recul" in r, r
+    assert banc.pdb.get(User, second.id) is None
+    assert _connexion_portail(banc, "client_acme2", PASSWORD + "-portail") == 401
+
+
+@pytest.mark.skipif(bool(os.environ.get("KERYX_TEST_PG_URL")), reason="instantané de la base du portail : SQLite seulement")
+def test_saisie_faite_avec_un_ancien_secret_n_est_pas_rejouee(tmp_path, banc, alert):
+    """Revue du correctif : le client change son mot de passe (il a fuité) ; le portail est restauré ; une session
+    ouverte avant la sauvegarde y revit et commente. Le compte est remis à zéro et la saisie n'est pas rejouée."""
+    admin, c1 = _portail_avec_deux_comptes_actives(banc, alert)
+    chemin = banc.ps.database_url.removeprefix("sqlite:///")
+    sauvegarde = str(tmp_path / "sauvegarde-portail.db")
+    _copier_sqlite(chemin, sauvegarde)
+    assert c1.post("/api/v1/me/password", json={"current": PASSWORD + "-portail", "new": PASSWORD + "-change"}).status_code == 200
+    assert banc.cycle()["ok"]
+    _copier_sqlite(sauvegarde, chemin)
+    banc.remplacer_portail(banc.ps.database_url)
+    assert c1.post("/api/v1/tickets/ACME-1/comments", json={"body_html": "<p>ANCIEN-SECRET</p>"}).status_code == 201
+    r = banc.cycle()
+    assert r["ok"] and r["recul"]["comptes_a_reactiver"] == ["client_acme"], r
+    assert not banc.db.scalars(select(Comment).where(Comment.body_html.contains("ANCIEN-SECRET"))).first()
+    refus = banc.db.scalars(select(audit.AuditEntry).where(audit.AuditEntry.action == "portail.saisie_refusee")).all()
+    assert refus and "ancien secret" in refus[-1].details["motif"]
+    assert c1.get("/api/v1/me").status_code == 401                                # session effacée par le portail
+
+
+@pytest.mark.skipif(bool(os.environ.get("KERYX_TEST_PG_URL")), reason="instantané de la base du portail : SQLite seulement")
+def test_second_retour_en_arriere_rapproche_arrete_la_synchronisation(tmp_path, banc, alert):
+    """Revue du correctif : un portail qui revient en arrière à répétition (défaillant ou compromis) faisait tout
+    renvoyer et remettre les comptes à zéro à chaque cycle. Le second retour en arrière en moins d'une heure arrête la
+    synchronisation jusqu'à l'examen ; « Réinitialiser » la reprend."""
+    admin, c1 = _portail_avec_deux_comptes_actives(banc, alert)
+    chemin = banc.ps.database_url.removeprefix("sqlite:///")
+    sauvegarde = str(tmp_path / "sauvegarde-portail.db")
+    _copier_sqlite(chemin, sauvegarde)
+    assert c1.post("/api/v1/me/password", json={"current": PASSWORD + "-portail", "new": PASSWORD + "-change"}).status_code == 200
+    assert banc.cycle()["ok"]
+    _copier_sqlite(sauvegarde, chemin)
+    banc.remplacer_portail(banc.ps.database_url)
+    assert "recul" in banc.cycle()
+    assert banc.cycle()["ok"]                       # la copie de l'installation suivante avance
+    _copier_sqlite(sauvegarde, chemin)
+    banc.remplacer_portail(banc.ps.database_url)
+    r = banc.cycle()
+    assert not r["ok"] and "deux fois" in r["erreur"], r
+    p = banc.db.get(Portail, banc.portail_id)
+    assert p.recul_a_examiner and p.generation == 2
+    r = banc.cycle()
+    assert not r["ok"] and "deux fois" in r["erreur"], r       # arrêtée tant qu'elle n'est pas examinée
+    actions = banc.db.scalars(select(audit.AuditEntry.action)).all()
+    assert actions.count("portail.recul") == 1 and "portail.recul_repete" in actions
+    controle = admin.get("/api/v1/admin/system").json()["audit_controle"]
+    assert [x["client"] for x in controle["portails_revenus"] if x["a_examiner"]] == ["ACME"]
+    assert admin.post("/api/v1/admin/portails/ACME/reinitialiser", json={"confirmer": "ACME"}).status_code == 200
+    banc.db.rollback()
+    assert banc.cycle()["ok"]
+
+
+@pytest.mark.skipif(bool(os.environ.get("KERYX_TEST_PG_URL")), reason="instantané de la base du portail : SQLite seulement")
+def test_retour_en_arriere_vu_meme_quand_la_copie_du_journal_est_en_retard(tmp_path, banc, alert, monkeypatch):
+    """Revue du correctif : la copie du journal avance par lots ; en retard, la dernière entrée copiée est sous la tête
+    restaurée. La plus haute tête vue sert alors de référence, et tous les comptes sont remis à zéro (les changements
+    de secret de la partie non copiée ne sont pas connus)."""
+    admin, c1 = _portail_avec_deux_comptes_actives(banc, alert)
+    monkeypatch.setattr(synchro, "AUDIT_PAR_APPEL", 1)
+    chemin = banc.ps.database_url.removeprefix("sqlite:///")
+    sauvegarde = str(tmp_path / "sauvegarde-portail.db")
+    mdp = PASSWORD + "-portail"
+    for i in range(3):
+        assert c1.post("/api/v1/me/password", json={"current": mdp, "new": f"{PASSWORD}-v{i}"}).status_code == 200
+        mdp = f"{PASSWORD}-v{i}"
+    _copier_sqlite(chemin, sauvegarde)
+    for i in range(3, 6):
+        assert c1.post("/api/v1/me/password", json={"current": mdp, "new": f"{PASSWORD}-v{i}"}).status_code == 200
+        mdp = f"{PASSWORD}-v{i}"
+    assert admin.patch("/api/v1/admin/users/client_acme2", json={"active": False}).status_code == 200
+    banc.db.rollback()
+    assert banc.cycle()["ok"]
+    p = banc.db.get(Portail, banc.portail_id)
+    copiees = banc.db.scalar(select(func.max(AuditPortail.seq)).where(AuditPortail.generation == 1))
+    sauve = sqlite_tete(sauvegarde)
+    assert copiees < sauve < p.tete_vue_seq                       # la copie est en retard sur la tête restaurée
+    _copier_sqlite(sauvegarde, chemin)
+    banc.remplacer_portail(banc.ps.database_url)
+    r = banc.cycle()
+    assert r["ok"] and "client_acme" in r["recul"]["comptes_a_reactiver"], r
+    second = banc.db.scalars(select(User).where(User.username == "client_acme2")).one()
+    assert banc.pdb.get(User, second.id).active is False
+    assert _connexion_portail(banc, "client_acme", f"{PASSWORD}-v2") == 401      # mot de passe de la sauvegarde
+
+
+def sqlite_tete(chemin: str) -> int:
+    import sqlite3
+    c = sqlite3.connect(chemin)
+    try:
+        return c.execute("SELECT max(seq) FROM audit_log").fetchone()[0]
+    finally:
+        c.close()

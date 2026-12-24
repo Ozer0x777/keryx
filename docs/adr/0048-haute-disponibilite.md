@@ -968,36 +968,48 @@ condition de la topologie qualifiée.
 Exigences : PDIS IV.3.6 (sauvegarde et restauration), IV.3.13.c (comptes des commanditaires), IV.3.9.c (journal du
 portail copié et vérifié) [lu].
 
-- **Détection, à chaque cycle, avant tout envoi** (`keryx/synchro.py`, `detecter_recul`). La tête du journal rendue
-  par `/sync/v1/etat` est comparée à la dernière entrée copiée de l'installation en cours : plus basse, ou de même
-  numéro mais d'un autre sceau (portail restauré qui a déjà écrit au-delà), c'est un retour en arrière. Le point de
-  retour est le dernier numéro où les deux chaînes portent le même sceau, trouvé par dichotomie (chaque sceau couvre
-  le précédent). Aucun changement du protocole `/sync/v1` : un portail d'une version antérieure est rattrapé de même.
-- **Traitement.** Toute la projection du client est renvoyée, comme par « Réinitialiser » (numéros de version gardés,
-  empreintes oubliées). Les comptes du client qui ont, dans la copie du journal, une entrée `auth.password_changed`,
-  `auth.enroll_done`, `auth.webauthn_registered` ou `auth.webauthn_removed` après le point de retour reçoivent une
-  nouvelle génération d'activation : le portail efface leurs secrets et leurs sessions, ils se réactivent avec un
-  nouveau code. Les autres comptes gardent leurs secrets. Entrée d'audit `portail.recul` ; date et comptes affichés
-  dans Administration > Portails (migration 0048, colonnes `recul_at` et `recul_comptes`).
+- **Détection, à chaque cycle, avant tout rapatriement et tout envoi** (`keryx/synchro.py`, `detecter_recul`). La
+  référence est la plus haute entrée connue de la chaîne de l'installation en cours : la dernière copiée, ou la plus
+  haute tête vue par `/sync/v1/etat` quand la copie du journal est en retard (`tete_vue_seq`, `tete_vue_hash`). Le
+  portail doit encore avoir cette entrée, avec le même sceau ; sinon il est revenu en arrière. La tête annoncée seule
+  ne suffit pas à conclure : deux cycles qui se croisent après la perte du bail ne font pas de faux retour en
+  arrière. Le point commun est le dernier numéro où les deux chaînes portent le même sceau, trouvé par dichotomie
+  (chaque sceau couvre le précédent). Aucun changement du protocole `/sync/v1` : un portail de la version
+  précédente est rattrapé de même.
+- **Traitement.** Toute la projection du client est renvoyée, retraits compris (la marque « retiré » est oubliée
+  comme les empreintes : un compte rattaché à un autre client depuis la sauvegarde est de nouveau retiré). Les
+  comptes du client qui ont, dans la copie du journal, une entrée `auth.password_changed`, `auth.enroll_done`,
+  `auth.webauthn_registered`, `auth.webauthn_removed`, `auth.recovery_codes_regenerated`,
+  `auth.sessions_revoked_others` ou une connexion par code de secours après le point commun reçoivent une nouvelle
+  génération d'activation : le portail efface leurs secrets et leurs sessions, ils se réactivent avec un nouveau
+  code. Copie du journal en retard sur la référence : tous les comptes du client sont remis à zéro (les changements
+  de la partie non copiée ne sont pas connus). Les saisies de ces comptes faites après le point commun sont
+  refusées (faites avec un ancien secret), jusqu'à leur réactivation. Entrée d'audit `portail.recul` ; date et
+  comptes à réactiver affichés dans Administration > Portails et dans les alertes de l'administration ; un compte
+  à réactiver n'apparaît plus « activé » dans Administration > Comptes (migration 0048).
 - **Journal.** La copie de l'installation est gardée telle quelle, partie perdue par le portail comprise (preuve). La
-  suite est copiée sous le numéro d'installation suivant, depuis le début de la chaîne du portail : les entrées
-  communes y figurent deux fois, et sont exportées deux fois en syslog. Écart au plan de l'arbitrage, qui gardait le
-  numéro d'installation : la copie est indexée par installation et numéro, la suite d'un portail revenu en arrière
-  réutilise des numéros déjà copiés.
-- **Limite.** Une rupture du scellement en cours d'examen n'est pas traitée : l'Admin reprend d'abord la copie. Un
-  portail compromis pourrait simuler un retour en arrière ; il n'obtient rien qu'il n'ait déjà (la projection de son
-  client), et ne peut faire que remettre à zéro des comptes de son client.
+  suite est copiée sous le numéro d'installation suivant, à partir du point commun et enchaînée sur son sceau : rien
+  n'est copié ni exporté en syslog deux fois.
+- **Portail défaillant ou compromis.** Un second retour en arrière en moins d'une heure n'est pas traité : la
+  synchronisation de ce portail s'arrête (`portail.recul_repete`, alerte dans l'administration) jusqu'à ce que
+  l'Admin l'examine et le réinitialise. Sinon un portail qui reviendrait en arrière à chaque cycle ferait tout
+  renvoyer et remettre ses comptes à zéro sans fin. Une rupture du scellement en cours d'examen n'est pas traitée
+  non plus : l'Admin reprend d'abord la copie.
 - **Reste perdu** : les saisies faites après le dernier cycle et les changements de secret faits depuis la dernière
-  copie du journal (un cycle, 15 s par défaut). Les sessions ouvertes avant le point de retour et fermées depuis
-  redeviennent valables sur le portail, sauf pour les comptes remis à zéro : écart accepté (section 2 de
-  l'arbitrage : la fermeture de toutes les sessions d'un portail demanderait un nouveau message du protocole).
+  copie du journal (un cycle, 15 s par défaut). Les sessions ouvertes avant le point commun et fermées depuis
+  redeviennent valables sur le portail, sauf pour les comptes remis à zéro : écart accepté (la fermeture de toutes
+  les sessions d'un portail demanderait un nouveau message du protocole).
+
+Revue indépendante du premier jet (24/12/2026) : neuf défauts, tous corrigés avant la publication. Retraits non
+renvoyés (compte rattaché à un autre client resté sur le portail) ; saisies faites avec un ancien secret rejouées ;
+boucle sans fin sur un portail qui revient en arrière à chaque cycle ; codes de secours et fermeture des autres
+sessions non suivis ; retour en arrière non vu quand la copie du journal est en retard ; faux retour en arrière
+possible entre deux cycles croisés ; compte à réactiver affiché « activé » ; alerte absente ; affichage jamais effacé.
 
 Essais (`tests/test_portail_synchro.py`, base SQLite du portail sauvegardée puis restaurée par l'API de sauvegarde
-de SQLite) [essayé] : après la sauvegarde, un client change son mot de passe, l'Admin désactive un second compte,
-l'analyste répond ; portail restauré : avant le cycle, l'ancien mot de passe ouvre le compte (le défaut) ; après,
-le compte désactivé l'est resté, la réponse est là, ni l'ancien ni le nouveau mot de passe n'ouvrent le compte
-touché, il se réactive avec un nouveau code, la copie de l'installation est intacte et la suite est vérifiée.
-Portail restauré qui a écrit au-delà : détecté par le sceau. Portail à jour : aucun faux retour en arrière. Portail
-réinstallé sur une base neuve sans réinitialisation : détecté aussi, tout lui est renvoyé. Non essayé : la même
-chose sous PostgreSQL (l'instantané de la base du portail n'est fait que sous SQLite dans les essais) et sur un kit
-réel.
+de SQLite) [essayé] : mot de passe changé, compte désactivé et réponse de l'analyste après la sauvegarde, puis
+restauration ; compte rattaché à un autre client après la sauvegarde ; session d'avant la sauvegarde qui commente
+sur le portail restauré ; deux retours en arrière rapprochés ; copie du journal en retard ; portail restauré qui a
+écrit au-delà du numéro copié ; portail à jour sans faux retour en arrière ; portail réinstallé sur une base neuve
+sans réinitialisation. Non essayé : la même chose sous PostgreSQL (l'instantané de la base du portail n'est fait que
+sous SQLite dans les essais) et sur un kit réel.

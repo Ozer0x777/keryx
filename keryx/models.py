@@ -1077,10 +1077,20 @@ class Portail(Base):
     # journal de chaque installation est copié à part, sa chaîne repartant de zéro. Augmenté aussi quand le portail
     # revient en arrière (synchro.detecter_recul).
     generation: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
-    # Dernier retour en arrière détecté (portail restauré d'une sauvegarde, ou redémarré sur une copie plus ancienne
-    # de son disque) et comptes remis à zéro à cette occasion, à réactiver (ADR-0048, section 16.2).
+    # Portail revenu en arrière (restauré d'une sauvegarde, redémarré sur une copie plus ancienne de son disque ;
+    # synchro.detecter_recul, ADR-0048, section 16.4) : date du dernier retour en arrière traité ; comptes à réactiver
+    # ({id, username}, aussi après une réinitialisation) ; date du point commun, au-delà de laquelle les saisies de ces
+    # comptes sont refusées (vide : toutes ; NULL : aucune) ; second retour en arrière rapproché, à examiner.
     recul_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     recul_comptes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    recul_limite: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    recul_a_examiner: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Début de la copie du journal de l'installation en cours (point commun d'un retour en arrière ; 0 : début de la
+    # chaîne) et plus haute tête vue quand la copie est en retard : références de la détection.
+    audit_base_seq: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    audit_base_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tete_vue_seq: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tete_vue_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

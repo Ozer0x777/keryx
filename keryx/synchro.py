@@ -358,6 +358,7 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
         saisies = [_SaisieRecue.model_validate(x).model_dump()
                    for x in _liste(_objet_json(r, "saisies"), "items", "saisies")]
         accuses = []
+        bloques, limite = _a_refuser(db, tenant_id)
         # Pièce provisoire du portail -> pièce de la console : une image insérée dans un commentaire est déposée avant
         # lui ; son adresse est remplacée dans le commentaire rejoué.
         remplacees: dict[str, str] = {}
@@ -390,6 +391,9 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
                 db.rollback()
                 accuses.append({"id": s["id"], "etat": "refusee", "motif": "Ticket hors du client de ce portail."})
                 continue
+            if s.get("user_id") in bloques and _apres(s.get("created_at"), limite):
+                refus_fichier = HTTPException(403, "Compte remis à zéro après le retour en arrière du portail : saisie "
+                                                   "faite avec un ancien secret, non rejouée.")
             # La marque est écrite avant le rejeu : la route rejouée valide elle-même sa transaction, marque comprise.
             marque = _marquer(db, tenant_id, s["id"], "appliquee")
             if marque is None:
@@ -689,7 +693,9 @@ def rapatrier_audit(SessionLocal, box, http, sni: dict, portail_id: str) -> int:
         dernier = db.scalars(select(AuditPortail).where(AuditPortail.tenant_id == p.tenant_id,
                                                         AuditPortail.generation == p.generation)
                              .order_by(AuditPortail.seq.desc()).limit(1)).first()
-        seq, prev = (dernier.seq, dernier.hash) if dernier else (0, audit.GENESIS)
+        # Après un retour en arrière, la copie de l'installation suivante part du point commun (`_traiter_recul`).
+        seq, prev = (dernier.seq, dernier.hash) if dernier else ((p.audit_base_seq or 0, p.audit_base_hash)
+                                                                if p.audit_base_hash else (0, audit.GENESIS))
         r = http.get("/sync/v1/audit", params={"apres": seq, "limite": AUDIT_PAR_APPEL}, extensions=sni)
         r.raise_for_status()
         cle = base64.b64decode(box.decrypt(p.cle_audit, f"portail_audit:{p.id}")) if p.cle_audit else None
@@ -721,8 +727,15 @@ def rapatrier_audit(SessionLocal, box, http, sni: dict, portail_id: str) -> int:
 
 # ---------------------------------------------------------------------------------------------- portail revenu en arrière
 # Actions du journal du portail qui changent un secret de compte : après un retour en arrière, le portail a perdu
-# ces changements, et l'ancien secret y redevient valable (ADR-0048, section 16.2, défaut 1).
-SECRETS_DE_COMPTE = ("auth.password_changed", "auth.enroll_done", "auth.webauthn_registered", "auth.webauthn_removed")
+# ces changements, et l'ancien secret y redevient valable (ADR-0048, sections 16.2 et 16.4). S'y ajoute la connexion
+# par un code de secours (consommé : à nouveau valable sur le portail revenu en arrière).
+SECRETS_DE_COMPTE = ("auth.password_changed", "auth.enroll_done", "auth.webauthn_registered", "auth.webauthn_removed",
+                     "auth.recovery_codes_regenerated", "auth.sessions_revoked_others")
+RECUL_REPETE = timedelta(hours=1)        # second retour en arrière dans ce délai : synchronisation arrêtée, à examiner
+
+
+class PortailAExaminer(ValueError):
+    """Portail revenu en arrière deux fois de suite en peu de temps : la console ne le rattrape plus seule."""
 
 
 def _entree_portail(http, sni: dict, seq: int) -> dict | None:
@@ -736,16 +749,41 @@ def _entree_portail(http, sni: dict, seq: int) -> dict | None:
     return e if isinstance(e, dict) and e.get("seq") == seq else None
 
 
-def _point_commun(db: DbSession, p: Portail, http, sni: dict, haut: int) -> int:
-    """Plus grand numéro, jusqu'à haut, où l'entrée du portail porte le même sceau que la copie de la console (0 si
-    aucun). Chaque sceau couvre le précédent : une fois les deux chaînes séparées, elles ne se rejoignent plus. La
-    recherche se fait donc par dichotomie, une vingtaine d'appels au plus."""
-    bas = 0
+def _derniere_copiee(db: DbSession, p: Portail) -> tuple[int, str] | None:
+    """Dernière entrée connue de la chaîne de l'installation en cours : la dernière copiée, sinon le point de départ
+    de la copie (point commun d'un retour en arrière), sinon rien."""
+    d = db.scalars(select(AuditPortail).where(AuditPortail.tenant_id == p.tenant_id,
+                                              AuditPortail.generation == p.generation)
+                   .order_by(AuditPortail.seq.desc()).limit(1)).first()
+    if d is not None:
+        return d.seq, d.hash
+    if p.audit_base_seq and p.audit_base_hash:
+        return p.audit_base_seq, p.audit_base_hash
+    return None
+
+
+def _sceau_copie(db: DbSession, p: Portail, k: int) -> str | None:
+    if k == (p.audit_base_seq or 0) and p.audit_base_hash:
+        return p.audit_base_hash
+    c = db.get(AuditPortail, (p.tenant_id, p.generation, k))
+    return c.hash if c is not None else None
+
+
+def _point_commun(db: DbSession, p: Portail, http, sni: dict, haut: int) -> int | None:
+    """Plus grand numéro, jusqu'à haut, où l'entrée du portail porte le même sceau que la copie de la console. Chaque
+    sceau couvre le précédent : une fois les deux chaînes séparées, elles ne se rejoignent plus, d'où la recherche par
+    dichotomie (une trentaine d'appels au plus). None : le portail est revenu avant le début de la copie de cette
+    installation, le point commun n'est pas connu."""
+    bas = p.audit_base_seq or 0
+    if bas:
+        e = _entree_portail(http, sni, bas)
+        if e is None or e.get("hash") != p.audit_base_hash:
+            return None
     while bas < haut:
         k = (bas + haut + 1) // 2
-        copie = db.get(AuditPortail, (p.tenant_id, p.generation, k))
-        e = _entree_portail(http, sni, k)
-        if copie is not None and e is not None and e.get("hash") == copie.hash:
+        sceau = _sceau_copie(db, p, k)
+        e = _entree_portail(http, sni, k) if sceau is not None else None
+        if e is not None and e.get("hash") == sceau:
             bas = k
         else:
             haut = k - 1
@@ -755,41 +793,78 @@ def _point_commun(db: DbSession, p: Portail, http, sni: dict, haut: int) -> int:
 def detecter_recul(SessionLocal, http, sni: dict, portail_id: str, tete) -> dict | None:
     """Portail revenu en arrière : restauré d'une sauvegarde, ou redémarré sur une copie plus ancienne de son disque.
     La console ne compare ce qu'elle envoie qu'à son propre dernier envoi : sans ce contrôle, elle ne renverrait pas
-    ce que le portail a perdu (un compte désactivé depuis y redeviendrait actif) et un ancien mot de passe ou un
-    ancien second facteur y resterait valable. Deux signes, lus à chaque cycle : la tête du journal du portail
-    (`/sync/v1/etat`) est plus basse que la dernière entrée copiée, ou l'entrée de ce numéro n'a plus le même sceau
-    (portail restauré qui a déjà écrit au-delà). Une rupture du scellement en cours d'examen n'est pas traitée ici :
-    l'Admin la reprend d'abord. [PDIS IV.3.6, IV.3.13.c ; ADR-0048, section 16.2]"""
+    ce que le portail a perdu (un compte désactivé depuis y redeviendrait actif) et un ancien mot de passe ou un ancien
+    second facteur y resterait valable.
+
+    Référence : la plus haute entrée connue de la chaîne de l'installation (dernière copiée, ou plus haute tête vue
+    par `/sync/v1/etat` quand la copie est en retard). Le portail doit encore l'avoir, avec le même sceau ; sinon il
+    est revenu en arrière. La tête annoncée seule ne suffit pas à conclure (deux cycles qui se croisent après la perte
+    du bail). Une rupture du scellement en cours d'examen n'est pas traitée ici : l'Admin la reprend d'abord.
+    [PDIS IV.3.6, IV.3.9.c, IV.3.13.c ; ADR-0048, section 16.4]"""
     db = portee.session_systeme(SessionLocal, "synchronisation des portails")
     try:
         p = db.get(Portail, portail_id)
+        if p.recul_a_examiner:
+            raise PortailAExaminer("Portail revenu en arrière deux fois en moins d'une heure : synchronisation arrêtée "
+                                   "jusqu'à son examen (Administration > Portails, Réinitialiser).")
         if p.audit_rompu_seq or type(tete) is not int or tete < 0:
             return None
-        dernier = db.scalars(select(AuditPortail).where(AuditPortail.tenant_id == p.tenant_id,
-                                                        AuditPortail.generation == p.generation)
-                             .order_by(AuditPortail.seq.desc()).limit(1)).first()
-        if dernier is None:
-            return None
-        if tete >= dernier.seq:
-            e = _entree_portail(http, sni, dernier.seq)
-            if e is not None and e.get("hash") == dernier.hash:
-                return None
-        commun = _point_commun(db, p, http, sni, min(tete, dernier.seq))
-        return _traiter_recul(db, p, tete, dernier.seq, commun)
+        ref = _derniere_copiee(db, p)
+        if p.tete_vue_seq and p.tete_vue_hash and (ref is None or p.tete_vue_seq > ref[0]):
+            ref = (p.tete_vue_seq, p.tete_vue_hash)
+        if ref is not None:
+            e = _entree_portail(http, sni, ref[0])
+            if e is None or e.get("hash") != ref[1]:
+                return _traiter_recul(db, p, http, sni, tete, ref[0])
+        if tete > (ref[0] if ref else 0):
+            # Copie en retard : la tête vue sert de référence au prochain cycle.
+            e = _entree_portail(http, sni, tete)
+            if e is not None and audit.sceau_bien_forme(e.get("hash")):
+                p.tete_vue_seq, p.tete_vue_hash = tete, e["hash"]
+                db.commit()
+        return None
     finally:
         db.close()
 
 
-def _traiter_recul(db: DbSession, p: Portail, tete: int, copie: int, commun: int) -> dict:
-    """Tout renvoyer, et remettre à zéro les seuls comptes dont un secret a changé sur le portail après le point
-    commun : leur nouvelle génération d'activation fait effacer au portail mot de passe, second facteur, clés
-    WebAuthn et sessions ; ils se réactivent avec un nouveau code. Le journal copié de l'installation est gardé tel
-    quel, partie perdue par le portail comprise (preuve) ; la suite est copiée sous le numéro d'installation
-    suivant, depuis le début de la chaîne du portail."""
+def _comptes_touches(db: DbSession, p: Portail, commun: int | None) -> set[str]:
+    """Comptes dont un secret a changé sur le portail après le point commun, d'après la copie de son journal. Point
+    commun inconnu : tous les comptes du client."""
+    if commun is None:
+        return {u.id for u in projection.comptes_du_client(db, p.tenant_id)}
+    ids = set()
+    for action, oid, details in db.execute(select(AuditPortail.action, AuditPortail.object_id, AuditPortail.details).where(
+            AuditPortail.tenant_id == p.tenant_id, AuditPortail.generation == p.generation, AuditPortail.seq > commun,
+            AuditPortail.object_type == "user",
+            AuditPortail.action.in_((*SECRETS_DE_COMPTE, "auth.login_success")))):
+        if action != "auth.login_success" or (details or {}).get("method") == "recovery_code":
+            ids.add(oid)
+    return ids
+
+
+def _traiter_recul(db: DbSession, p: Portail, http, sni: dict, tete: int, reference: int) -> dict | None:
+    """Tout renvoyer (retraits compris), et remettre à zéro les seuls comptes dont un secret a changé sur le portail
+    après le point commun : leur nouvelle génération d'activation fait effacer au portail mot de passe, second facteur,
+    codes de secours, clés WebAuthn et sessions ; ils se réactivent avec un nouveau code, et leurs saisies faites
+    depuis le point commun sont refusées. Le journal copié de l'installation est gardé tel quel, partie perdue par le
+    portail comprise (preuve) ; la suite est copiée sous le numéro d'installation suivant, à partir du point commun.
+    Un second retour en arrière en moins d'une heure n'est pas traité : la synchronisation s'arrête jusqu'à l'examen
+    de l'Admin (portail défaillant ou compromis, qui ferait sinon tout renvoyer à chaque cycle)."""
     tenant = db.get(Tenant, p.tenant_id)
-    ids = set(db.scalars(select(AuditPortail.object_id).where(
-        AuditPortail.tenant_id == p.tenant_id, AuditPortail.generation == p.generation, AuditPortail.seq > commun,
-        AuditPortail.action.in_(SECRETS_DE_COMPTE), AuditPortail.object_type == "user")))
+    if p.recul_at and as_utc(p.recul_at) > utcnow() - RECUL_REPETE:
+        p.recul_a_examiner = True
+        audit.record(db, "keryx", "portail.recul_repete", "tenant", None, p.tenant_id,
+                     {"tete_portail": tete, "reference": reference, "precedent": rfc3339(p.recul_at)})
+        db.commit()
+        log.warning("Portail %s revenu en arrière une seconde fois depuis %s : synchronisation arrêtée, à examiner.",
+                    tenant.key, rfc3339(p.recul_at))
+        raise PortailAExaminer("Portail revenu en arrière deux fois en moins d'une heure : synchronisation arrêtée "
+                               "jusqu'à son examen (Administration > Portails, Réinitialiser).")
+    commun = _point_commun(db, p, http, sni, min(tete, reference))
+    copie = _derniere_copiee(db, p)
+    # Copie du journal en retard sur la référence : les changements de secret de la partie non copiée ne sont pas
+    # connus, tous les comptes du client sont remis à zéro.
+    ids = _comptes_touches(db, p, None if copie is None or copie[0] < reference else commun)
     touches = []
     for u in projection.comptes_du_client(db, tenant.id):
         if u.id not in ids:
@@ -798,21 +873,40 @@ def _traiter_recul(db: DbSession, p: Portail, tete: int, copie: int, commun: int
         u.password_hash = projection.INUTILISABLE
         u.totp_secret, u.recovery_codes, u.last_totp_step, u.enrolled = "", [], None, False
         u.enroll_code_hash = u.enroll_code_expires = None
-        touches.append(u.username)
-    # Comme `reinitialiser` : les numéros de version sont gardés, plus élevés que ceux du portail revenu en arrière.
-    db.execute(update(SyncVersion).where(SyncVersion.tenant_id == p.tenant_id).values(empreinte=None, contenu=None))
+        touches.append({"id": u.id, "username": u.username})
+    if commun is None:
+        base_seq, base_hash, limite = 0, None, ""
+    else:
+        base_seq, base_hash = commun, (_sceau_copie(db, p, commun) if commun else None)
+        c = db.get(AuditPortail, (p.tenant_id, p.generation, commun)) if commun else None
+        limite = c.ts if c is not None else ""
+    _tout_renvoyer(db, p)
     installation = p.generation or 1
     p.generation = installation + 1
-    p.reconcilie_at = None
+    p.audit_base_seq, p.audit_base_hash = base_seq, base_hash
     p.recul_at = utcnow()
-    p.recul_comptes = sorted(touches)
+    p.recul_comptes = sorted(touches, key=lambda x: x["username"])
+    p.recul_limite = limite
     audit.record(db, "keryx", "portail.recul", "tenant", None, p.tenant_id,
-                 {"tete_portail": tete, "derniere_copiee": copie, "point_commun": commun, "installation": installation,
-                  "comptes_a_reactiver": len(touches)})
+                 {"tete_portail": tete, "reference": reference, "point_commun": commun, "installation": installation,
+                  "comptes_a_reactiver": [x["username"] for x in p.recul_comptes]})
     db.commit()
-    log.warning("Portail %s revenu en arrière (journal : tête %d, %d copiées, point commun %d) : tout lui est renvoyé, "
-                "%d compte(s) à réactiver.", tenant.key, tete, copie, commun, len(touches))
-    return {"tete_portail": tete, "point_commun": commun, "comptes_a_reactiver": sorted(touches)}
+    log.warning("Portail %s revenu en arrière (journal : tête %d, référence %d, point commun %s) : tout lui est renvoyé, "
+                "%d compte(s) à réactiver.", tenant.key, tete, reference, commun, len(touches))
+    return {"tete_portail": tete, "point_commun": commun, "comptes_a_reactiver": [x["username"] for x in p.recul_comptes]}
+
+
+def _tout_renvoyer(db: DbSession, p: Portail) -> None:
+    """Le prochain cycle, complet, renvoie toute la projection du client, contenu des pièces et retraits compris. Les
+    numéros de version sont gardés, seules les empreintes et la marque « retiré » sont oubliées : tout repart avec un
+    numéro supérieur, qu'un portail neuf ou revenu en arrière accepte. Effacer les versions ferait repartir les numéros
+    de 1 : un portail en place ignorerait alors tout envoi, désactivation d'un compte et retraits compris, et la console
+    le croirait à jour. Oublier la marque « retiré » fait renvoyer le retrait de ce qui a quitté la projection (compte
+    rattaché à un autre client, commentaire rendu interne…) : un portail revenu en arrière l'aurait encore."""
+    db.execute(update(SyncVersion).where(SyncVersion.tenant_id == p.tenant_id)
+               .values(empreinte=None, contenu=None, supprime=False))
+    p.reconcilie_at = None
+    p.tete_vue_seq = p.tete_vue_hash = None
 
 
 # ---------------------------------------------------------------------------------------------- cycle
@@ -879,6 +973,8 @@ def motif_erreur(exc: Exception) -> str:
         return "Portail injoignable (ConnectError)."
     if isinstance(exc, httpx.TimeoutException):
         return "Portail trop lent à répondre (délai dépassé)."
+    if isinstance(exc, PortailAExaminer):
+        return str(exc)
     if isinstance(exc, ArchiveIllisible):
         return ("Dépôt isolé illisible : mot de passe de quarantaine différent entre la console et le portail, "
                 "ou archive altérée.")
@@ -1007,22 +1103,20 @@ def reinitialiser(db: DbSession, p: Portail) -> list[str]:
     n'existaient que sur l'ancien portail : rend les comptes à réactiver (nouveau code d'activation).
     [PDIS IV.3.6, IV.3.13.c ; ADR-0037]"""
     tenant = db.get(Tenant, p.tenant_id)
-    # Les numéros de version sont gardés, seules les empreintes sont oubliées : tout est renvoyé avec un numéro
-    # supérieur, qu'un portail neuf accepte comme un portail encore en place (réinitialisation par erreur, portail
-    # restauré, second clic). Effacer les versions ferait repartir les numéros de 1 : un portail en place ignorerait
-    # alors tout envoi, désactivation d'un compte et retraits compris, et la console le croirait à jour.
-    db.execute(update(SyncVersion).where(SyncVersion.tenant_id == p.tenant_id)
-               .values(empreinte=None, contenu=None))
+    _tout_renvoyer(db, p)
     p.generation = (p.generation or 1) + 1
-    p.reconcilie_at = None
+    p.audit_base_seq, p.audit_base_hash = 0, None          # base neuve : sa chaîne repart de zéro
     p.audit_rompu_seq = None
     p.derniere_erreur = None
+    p.recul_at, p.recul_limite, p.recul_a_examiner = None, None, False
     comptes = list(projection.comptes_du_client(db, tenant.id))
     for u in comptes:
         # Un code d'activation déjà utilisé sur l'ancien portail n'y était effacé que localement : renvoyé à un
         # portail neuf, il redeviendrait valable jusqu'à son échéance. Un nouveau code est à demander (IV.3.13.c).
         u.enroll_code_hash = u.enroll_code_expires = None
-    return sorted(u.username for u in comptes if u.active)
+    actifs = sorted((u for u in comptes if u.active), key=lambda u: u.username)
+    p.recul_comptes = [{"id": u.id, "username": u.username} for u in actifs]      # à réactiver, affichés à l'Admin
+    return [u.username for u in actifs]
 
 
 def etat_portail(db: DbSession, p: Portail) -> dict:
@@ -1041,7 +1135,36 @@ def etat_portail(db: DbSession, p: Portail) -> dict:
             "retard_s": retard, "en_file": en_file, "notifications_en_attente": attente,
             "reconcilie_at": rfc3339(p.reconcilie_at), "cle_audit": bool(p.cle_audit),
             "audit_rompu_seq": p.audit_rompu_seq, "generation": p.generation, "created_at": rfc3339(p.created_at),
-            "recul_at": rfc3339(p.recul_at), "recul_comptes": p.recul_comptes or []}
+            "recul_at": rfc3339(p.recul_at), "recul_a_examiner": bool(p.recul_a_examiner),
+            "comptes_a_reactiver": [x.get("username") for x in (p.recul_comptes or []) if isinstance(x, dict)]}
+
+
+def compte_reactive(db: DbSession, u: User) -> None:
+    """Nouveau code d'activation délivré à un compte client : il sort de la liste des comptes à réactiver de son
+    portail (et ses saisies ne sont plus refusées)."""
+    for p in db.scalars(select(Portail).where(Portail.tenant_id.in_([t.id for t in u.tenants]))):
+        reste = [x for x in (p.recul_comptes or []) if isinstance(x, dict) and x.get("id") != u.id]
+        if reste != (p.recul_comptes or []):
+            p.recul_comptes = reste
+
+
+def _apres(date: str | None, limite: str | None) -> bool:
+    """La saisie est postérieure au point commun (limite vide : point commun inconnu, toute saisie l'est)."""
+    if not limite:
+        return True
+    try:
+        return datetime.fromisoformat(str(date).replace("Z", "+00:00")) > datetime.fromisoformat(limite.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return True
+
+
+def _a_refuser(db: DbSession, tenant_id: str) -> tuple[set[str], str | None]:
+    """Comptes remis à zéro après un retour en arrière du portail et date du point commun : leurs saisies faites
+    depuis ont été faites avec un ancien secret, elles ne sont pas rejouées."""
+    p = db.scalars(select(Portail).where(Portail.tenant_id == tenant_id)).first()
+    if p is None or p.recul_limite is None:
+        return set(), None
+    return {x.get("id") for x in (p.recul_comptes or []) if isinstance(x, dict)}, p.recul_limite
 
 
 def disponibilite(db: DbSession, tenant_id: str, debut: datetime, fin: datetime) -> dict:

@@ -423,6 +423,15 @@ def etat(db: DbSession, settings: Settings) -> dict:
     portails = [{"client": cle, "seq": seq} for cle, seq in db.execute(
         select(Tenant.key, Portail.audit_rompu_seq).join(Tenant, Tenant.id == Portail.tenant_id)
         .where(Portail.audit_rompu_seq.is_not(None)).order_by(Tenant.key))]
+    # Portails revenus en arrière (ADR-0048, section 16.4) : comptes à réactiver, ou second retour en arrière à
+    # examiner (synchronisation arrêtée).
+    revenus = [{"client": cle, "date": rfc3339(at), "a_examiner": bool(examen),
+                "comptes": len([x for x in (comptes or []) if isinstance(x, dict)])}
+               for cle, at, examen, comptes in db.execute(
+                   select(Tenant.key, Portail.recul_at, Portail.recul_a_examiner, Portail.recul_comptes)
+                   .join(Tenant, Tenant.id == Portail.tenant_id)
+                   .where(or_(Portail.recul_a_examiner.is_(True), Portail.recul_at.is_not(None))).order_by(Tenant.key))
+               if examen or comptes]
     return {
         "etat": resume, "tache": intervalle > 0, "intervalle_s": intervalle,
         "seq_defaut": e.get("seq_defaut"), "motif": e.get("motif"), "rompu_depuis": e.get("rompu_depuis"),
@@ -432,4 +441,5 @@ def etat(db: DbSession, settings: Settings) -> dict:
         "fichier": chemin_fichier(settings), "erreur_fichier": e.get("erreur_fichier"),
         "horodatage": bool(settings.tsa_url), "erreur_horodatage": e.get("erreur_horodatage"),
         "portails_rompus": portails,
+        "portails_revenus": revenus,
     }
