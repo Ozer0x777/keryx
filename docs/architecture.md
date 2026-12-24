@@ -224,8 +224,10 @@ sur un poste, hors du kit. Elle ne change rien au produit et ne lève pas la lim
   unique, l'ingestion ne crée ni doublon ni numéro en double, les limites de débit sont communes, l'arrêt brutal
   d'une instance ne perd aucune alerte acquittée si l'émetteur renvoie. Sessions, connexion SSO, WebAuthn et TOTP
   gardent leur état en base (lu dans le code).
-- **Ce qui empêche de répartir sur deux machines** : les pièces sur disque local (il faut le stockage objet), et le
-  fichier des points de contrôle du journal, écrit sur la machine du worker.
+- **Ce qui empêche de répartir sur deux machines** : les pièces sur disque local (il faut le stockage objet), le
+  fichier des points de contrôle du journal, écrit sur la machine du worker, et les fichiers locaux à recopier à
+  l'identique (`.env`, autorités de confiance, certificat et clé de la console pour les portails). Keryx ne connaît
+  aussi qu'un point d'accès au stockage objet : s'il désigne un nœud qui tombe, les pièces sont inaccessibles.
 - **Ce qui casse à une coupure de la base** : le moteur ne teste pas ses connexions (une erreur 500 par instance
   après un redémarrage ou une bascule), et `/healthz` répond 200 même base arrêtée. Il n'existe pas de sonde qui
   interroge la base.
@@ -233,7 +235,11 @@ sur un poste, hors du kit. Elle ne change rien au produit et ne lève pas la lim
   24 h du rejeu des saisies de portail, verrou du relevé du parc, état de confirmation de l'export syslog.
 - **À la charge de l'exploitant, sans outil du kit** : archivage continu de la base, base redondante et bascule,
   mise à jour de plusieurs instances (les migrations ne sont pas protégées contre deux lancements simultanés hors
-  du kit), synchronisation de l'heure entre machines (les baux se comparent à l'horloge du processus).
+  du kit), synchronisation de l'heure entre machines (les baux, les limites de débit, les sessions et les dates du journal
+  se comparent à l'horloge du processus).
+
+L'étude a été relue le jour même (ADR-0048, section 13) : une base redondante ne garantit pas une perte nulle, et
+aucune durée de reprise n'a été mesurée.
 
 Le détail, les essais et leurs limites, les lots proposés : `docs/adr/0048-haute-disponibilite.md`. Ce qu'un
 exploitant peut faire dès aujourd'hui pour repartir vite : `docs/guide-haute-disponibilite.md`.
