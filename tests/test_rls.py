@@ -494,7 +494,7 @@ def test_roles_base_puis_migrations_puis_application(monkeypatch, tmp_path, caps
         engine = make_engine(appli)
         with engine.connect() as c:
             assert c.execute(text("SELECT current_user")).scalar() == role
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0046"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0047"
             assert roles_pg.controler(c, role) == []
             for interdit in ("ALTER TABLE tickets DISABLE ROW LEVEL SECURITY", "CREATE TEMPORARY TABLE intrus (id integer)"):
                 with pytest.raises(DBAPIError):

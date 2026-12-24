@@ -175,6 +175,18 @@ class Tenant(Base):
     wazuh5_reprise: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     wazuh5_lu_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     wazuh5_erreur: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Rattrapage des alertes de Wazuh 4.x (ADR-0049) : Keryx relit wazuh-alerts-* dans l'indexeur du client et ingère
+    # les alertes que l'envoi par le manager n'a pas apportées. Actif par défaut dès que l'indexeur est réglé ; un
+    # Admin peut le couper. Mêmes colonnes d'état que la lecture des findings, plus : la date avant laquelle rien
+    # n'est relu (début du rattrapage), le nombre d'alertes rattrapées par heure (25 dernières heures) et au total.
+    rattrapage_actif: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    rattrapage_depuis: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rattrapage_curseur: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rattrapage_reprise: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    rattrapage_lu_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rattrapage_erreur: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    rattrapage_compteurs: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    rattrapage_total: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Importance des équipements tenue dans Keryx (ADR-0047, remplace le label d'agent de l'ADR-0003 quand elle est
     # réglée) : nom de l'agent -> standard | sensible | vital, réglée par le manager sur la fiche de l'agent.
     importance_equipements: Mapped[dict | None] = mapped_column(JSON, nullable=True)
@@ -362,6 +374,9 @@ class RawAlert(Base):
     ticket_id: Mapped[str] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"), index=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     wazuh_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Manager d'origine d'une alerte 4.x (ADR-0049) : avec wazuh_id, la clé de dédoublonnage. Vide : alerte reçue
+    # avant la 0.21.0, finding de Wazuh 5 (son identifiant est unique dans l'indexeur) ou alerte sans nom de manager.
+    origine: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sha256: Mapped[str] = mapped_column(String(64))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     payload: Mapped[str] = mapped_column(Text)
@@ -685,6 +700,7 @@ class AlerteEcartee(Base):
     reglage_id: Mapped[str] = mapped_column(ForeignKey("reglages.id"), index=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     wazuh_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    origine: Mapped[str | None] = mapped_column(String(255), nullable=True)   # comme raw_alerts.origine (ADR-0049)
     sha256: Mapped[str] = mapped_column(String(64))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     payload: Mapped[str] = mapped_column(Text)
