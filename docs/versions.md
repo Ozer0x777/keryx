@@ -25,28 +25,29 @@ identifiant CVE s'il existe (voir `SECURITY.md`).
 
 | Version | Correctifs de sécurité |
 |---|---|
-| 0.20.0 (dernière publiée) et `main` | oui |
-| 0.19.1 | non : mettre à jour vers 0.20.0 (réception des alertes de Wazuh 5, Wazuh 4 inchangé ; migration 0046) |
-| 0.19.0 | non : mettre à jour vers 0.20.0 (34 correctifs de la revue de sécurité, dont trois élevés : compte client désactivé resté actif sur un portail, ticket gonflé par une alerte, synchronisation arrêtée par un portail ; migrations 0045 et 0046 ; portails : relais de synchronisation) |
-| 0.18.1 | non : mettre à jour vers 0.20.0 (Row-Level Security et rôles PostgreSQL séparés, réglage des règles Wazuh 5 ; migrations 0044 à 0046 ; kit Docker : relancer `./install.sh`) |
-| 0.18.0 | non : mettre à jour vers 0.20.0 (kit Docker : Caddy démarre avec les constructeurs qui conservent les capabilities, corrigé dans la 0.18.1 ; puis Row-Level Security et rôles PostgreSQL séparés, migrations 0044 à 0046 ; relancer `./install.sh`) |
-| 0.17.0 | non : mettre à jour vers 0.20.0 (seconde barrière du cloisonnement dans l'ORM, contrôle automatique du journal d'audit, worker ; migrations 0042 à 0046 ; console : ajouter le profil worker avant la mise à jour) |
-| 0.16.1 | non : mettre à jour vers 0.20.0 (notifications reprises après un arrêt, saisies du portail jamais rejouées deux fois, export du journal d'audit complet et en TLS, sortie HTTP commune ; migrations 0040 à 0046) |
-| 0.16.0 | non : mettre à jour vers 0.20.0 (redirections du serveur du modèle, contrôle de son adresse, horodatage en https, notifications d'un compte retiré d'un client, échecs de l'export syslog visibles, puis migrations 0040 à 0046 ; voir les notes « À lire avant la mise à jour » des sections [0.16.1] et [0.17.0] du `CHANGELOG.md`) |
-| 0.15.1 | non : mettre à jour vers 0.20.0 (analyse par un modèle de langage local, réglage des règles de détection Wazuh, correctifs de sécurité de l'archive de restitution, des archives ZIP et du contexte Wazuh conservé ; migrations 0038 à 0046, lire la note « À lire avant la mise à jour » de la section [0.16.0] du `CHANGELOG.md`) |
-| 0.15.0 | non : mettre à jour vers 0.20.0 (deux failles de la reprise d'un portail réinstallé corrigées dans la 0.15.1, puis migrations 0038 à 0046) |
-| 0.14.0 | non : mettre à jour vers 0.20.0 (portail séparé sur PostgreSQL, base du portail à recopier avec `keryx copier-base`, reprise d'un portail réinstallé ; migrations 0037 à 0046) |
-| 0.13.0 | non : mettre à jour vers 0.20.0 (portail séparé par client en option, mises à jour des dépendances ; migrations 0036 à 0046) |
-| 0.12.0 | non : mettre à jour vers 0.20.0 (pare-feu applicatif dans le kit, déconnexion par Keycloak, exports IODEF conformes, PDF côté serveur, portail séparé par client ; migrations 0035 à 0046) |
-| 0.11.1 | non : mettre à jour vers 0.20.0 (portail client, recherche par champ et liens, revue de l'interface, thème sombre en option ; migrations 0033 à 0046) |
-| 0.11.0 | non : mettre à jour vers 0.20.0 (corrections de la 0.11.1, puis migrations 0033 à 0046) |
-| 0.10.0 | non : mettre à jour vers 0.20.0 (réponse aux incidents PRIS, criticité par règle, fichiers non analysables ; migrations 0031 à 0046) |
-| 0.9.0 | non : mettre à jour vers 0.20.0 (écarts PDIS corrigés, migrations 0026 à 0046 ; lire l'avertissement de la section [0.10.0] du `CHANGELOG.md`) |
-| 0.8.4 | non : mettre à jour vers 0.20.0 (migrations de base 0022 à 0037 appliquées par l'image au démarrage) |
-| 0.8.3 | non : mettre à jour vers 0.20.0 (cloisonnement d'un indexeur Wazuh partagé, correctifs de sécurité, voir `CHANGELOG.md`) |
-| 0.8.2 | non : mettre à jour vers 0.20.0 (correctif de l'ingestion d'une alerte contenant un caractère nul, voir `CHANGELOG.md`) |
-| 0.8.1 | non : publication incomplète (image seule), mettre à jour vers 0.20.0 |
-| 0.8.0 | non : mettre à jour vers 0.20.0 (image touchée par des failles élevées de Debian, voir `CHANGELOG.md`) |
+| 0.21.0 (dernière publiée) et `main` | oui |
+| 0.20.0 | non : mettre à jour vers 0.21.0 (mot de passe de la base visible dans la liste des processus pendant `keryx backup`, V-2026-007 ; rattrapage des alertes Wazuh 4 perdues en rafale ; migration 0047) |
+| 0.19.1 | non : mettre à jour vers 0.21.0 (réception des alertes de Wazuh 5, Wazuh 4 inchangé ; migrations 0046 et 0047) |
+| 0.19.0 | non : mettre à jour vers 0.21.0 (34 correctifs de la revue de sécurité, dont trois élevés : compte client désactivé resté actif sur un portail, ticket gonflé par une alerte, synchronisation arrêtée par un portail ; migrations 0045 à 0047 ; portails : relais de synchronisation) |
+| 0.18.1 | non : mettre à jour vers 0.21.0 (Row-Level Security et rôles PostgreSQL séparés, réglage des règles Wazuh 5 ; migrations 0044 à 0047 ; kit Docker : relancer `./install.sh`) |
+| 0.18.0 | non : mettre à jour vers 0.21.0 (kit Docker : Caddy démarre avec les constructeurs qui conservent les capabilities, corrigé dans la 0.18.1 ; puis Row-Level Security et rôles PostgreSQL séparés, migrations 0044 à 0047 ; relancer `./install.sh`) |
+| 0.17.0 | non : mettre à jour vers 0.21.0 (seconde barrière du cloisonnement dans l'ORM, contrôle automatique du journal d'audit, worker ; migrations 0042 à 0047 ; console : ajouter le profil worker avant la mise à jour) |
+| 0.16.1 | non : mettre à jour vers 0.21.0 (notifications reprises après un arrêt, saisies du portail jamais rejouées deux fois, export du journal d'audit complet et en TLS, sortie HTTP commune ; migrations 0040 à 0047) |
+| 0.16.0 | non : mettre à jour vers 0.21.0 (redirections du serveur du modèle, contrôle de son adresse, horodatage en https, notifications d'un compte retiré d'un client, échecs de l'export syslog visibles, puis migrations 0040 à 0047 ; voir les notes « À lire avant la mise à jour » des sections [0.16.1] et [0.17.0] du `CHANGELOG.md`) |
+| 0.15.1 | non : mettre à jour vers 0.21.0 (analyse par un modèle de langage local, réglage des règles de détection Wazuh, correctifs de sécurité de l'archive de restitution, des archives ZIP et du contexte Wazuh conservé ; migrations 0038 à 0047, lire la note « À lire avant la mise à jour » de la section [0.16.0] du `CHANGELOG.md`) |
+| 0.15.0 | non : mettre à jour vers 0.21.0 (deux failles de la reprise d'un portail réinstallé corrigées dans la 0.15.1, puis migrations 0038 à 0047) |
+| 0.14.0 | non : mettre à jour vers 0.21.0 (portail séparé sur PostgreSQL, base du portail à recopier avec `keryx copier-base`, reprise d'un portail réinstallé ; migrations 0037 à 0047) |
+| 0.13.0 | non : mettre à jour vers 0.21.0 (portail séparé par client en option, mises à jour des dépendances ; migrations 0036 à 0047) |
+| 0.12.0 | non : mettre à jour vers 0.21.0 (pare-feu applicatif dans le kit, déconnexion par Keycloak, exports IODEF conformes, PDF côté serveur, portail séparé par client ; migrations 0035 à 0047) |
+| 0.11.1 | non : mettre à jour vers 0.21.0 (portail client, recherche par champ et liens, revue de l'interface, thème sombre en option ; migrations 0033 à 0047) |
+| 0.11.0 | non : mettre à jour vers 0.21.0 (corrections de la 0.11.1, puis migrations 0033 à 0047) |
+| 0.10.0 | non : mettre à jour vers 0.21.0 (réponse aux incidents PRIS, criticité par règle, fichiers non analysables ; migrations 0031 à 0047) |
+| 0.9.0 | non : mettre à jour vers 0.21.0 (écarts PDIS corrigés, migrations 0026 à 0047 ; lire l'avertissement de la section [0.10.0] du `CHANGELOG.md`) |
+| 0.8.4 | non : mettre à jour vers 0.21.0 (migrations de base 0022 à 0037 appliquées par l'image au démarrage) |
+| 0.8.3 | non : mettre à jour vers 0.21.0 (cloisonnement d'un indexeur Wazuh partagé, correctifs de sécurité, voir `CHANGELOG.md`) |
+| 0.8.2 | non : mettre à jour vers 0.21.0 (correctif de l'ingestion d'une alerte contenant un caractère nul, voir `CHANGELOG.md`) |
+| 0.8.1 | non : publication incomplète (image seule), mettre à jour vers 0.21.0 |
+| 0.8.0 | non : mettre à jour vers 0.21.0 (image touchée par des failles élevées de Debian, voir `CHANGELOG.md`) |
 | numéros antérieurs (jamais publiés) | non |
 
 Aucune durée de maintenance n'est promise pour une version ancienne : un correctif de sécurité sort dans une

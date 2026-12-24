@@ -4,6 +4,44 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.21.0] : 2026-12-24
+
+Haute disponibilité, premiers lots (ADR-0048) et rattrapage des alertes de Wazuh 4 (ADR-0049). La haute disponibilité reste à construire : une seule instance de l'API est prise en charge, et le guide `docs/guide-haute-disponibilite.md` décrit ce qui se fait dès maintenant (sauvegarde copiée hors de la machine, machine de secours, exercice de restauration).
+
+**À lire avant la mise à jour** : migration 0047 (colonne `origine` sur `raw_alerts` et `alertes_ecartees`, colonnes `rattrapage_*` sur `tenants` ; aucune table nouvelle, aucune donnée réécrite), appliquée par le service `migrations` du kit. Relancer `./install.sh`.
+- **Rattrapage Wazuh 4 actif par défaut** pour chaque client en Wazuh 4 dont l'indexeur est déjà réglé (« Contexte Wazuh »). Il part du premier passage après la mise à jour : l'historique ne devient pas des tickets. Le compte de lecture doit pouvoir lire `wazuh-alerts-*`, ce que le contexte demandait déjà ; Keryx interroge l'indexeur de ces clients une fois par minute. Sur un indexeur partagé, chaque client doit avoir sa source (manager ou cluster). Coupure par client dans Administration > Clients > Paramétrer, ou pour l'instance avec `KERYX_RATTRAPAGE_W4_POLL_S=0`.
+- **Plusieurs managers pour un client** : chaque manager doit avoir son propre nom d'hôte.
+- **`/readyz`**, nouvelle route publique : y pointer la surveillance externe. Elle répond 503 tant que la base ne répond pas ou que son schéma n'est pas à la révision du code. Un reverse proxy autre que celui du kit doit la laisser passer.
+- **Réponses 503** avec `Retry-After` quand la base est injoignable (au lieu de 500) : un client de l'API qui réessayait sur 500 doit réessayer sur 503. Le script d'intégration Wazuh 4 le fait déjà.
+- **Règle de mise à jour** (`docs/exploitation.md`) : une seule version du schéma à la fois, arrêt court et annoncé ; sur plusieurs machines, arrêter toutes les instances, migrer une fois, redémarrer partout.
+- Nouveaux réglages, tous facultatifs : `KERYX_DB_*` (pool, délais, keepalives, `KERYX_DB_STATEMENT_TIMEOUT_MS` coupé par défaut), `KERYX_MIGRATIONS_ATTENTE_S` (600), `KERYX_RATTRAPAGE_W4_POLL_S` (60), `KERYX_RATTRAPAGE_W4_DELAI_S` (300), `KERYX_RATTRAPAGE_W4_FENETRE_S` (900), `KERYX_RATTRAPAGE_W4_MAX_PAR_PASSAGE` (20000). Sans réglage, chaque connexion à PostgreSQL est contrôlée avant usage, avec un délai de connexion de 5 s et des keepalives.
+
+### Ajouté
+
+- **Rattrapage des alertes de Wazuh 4.x** (ADR-0049) : Keryx relit les alertes dans l'indexeur du client et ingère celles que l'envoi du manager n'a pas apportées. `integratord` lance un processus par alerte et reprend la lecture de `alerts.json` à la fin du fichier quand le manager redémarre : en rafale, l'arriéré était perdu. Tâche de fond `rattrapage-wazuh4`, délai de grâce de cinq minutes, curseur par client, reprise exacte après une panne, aucun doublon avec l'envoi dans les deux ordres [PDIS IV.2.1.w, IV.2.1.aa]. Les alertes rattrapées sont comptées par client (administration, État du système, Politique) : un nombre non nul signale un problème dans la chaîne d'envoi. Essayé sur un manager et un indexeur Wazuh 4.14.10 jetables.
+- `GET /readyz` : sonde de disponibilité ; `/healthz` reste le signe de vie (ADR-0048, lot 2 ; PDIS IV.5.1.e).
+- Connexions à PostgreSQL robustes (ADR-0048, lot 1) : contrôle avant usage, délai de connexion, keepalives, pool réglable ; URL à plusieurs hôtes avec `target_session_attrs=read-write` lue partout où l'URL sert (moteur, migrations, sauvegarde, restauration, copie de base, rôles).
+- Migrations sous verrou (ADR-0048, lot 4) : deux lancements simultanés réussissent, le second attend le premier.
+- Étude de haute disponibilité (ADR-0048) et guide d'exploitation : audit « plusieurs instances », topologies physiques et Proxmox VE, objectifs publiés (aujourd'hui 2 h de perte au plus et reprise en un jour ouvré), décisions du mainteneur.
+
+### Modifié
+
+- Kit Docker : `install.sh` termine son attente sur `/readyz` ; Caddy répond 503 avec `Retry-After` quand Keryx est injoignable, au lieu d'une page 502 vide. La sonde du conteneur `keryx` reste sur `/healthz`.
+- La lecture des findings de Wazuh 5 et le rattrapage partagent un moteur de lecture de l'indexeur (`keryx/lecture_indexeur.py`), sans changement de comportement.
+
+### Corrigé
+
+- Après un redémarrage ou une bascule de la base, la première requête de chaque instance finissait en erreur 500.
+- Deux migrations lancées ensemble : l'une échouait.
+- Deux managers d'un même client qui écrivaient le même identifiant d'alerte : la seconde alerte était prise pour un renvoi et perdue, sans trace. La clé de dédoublonnage est maintenant l'identifiant et le manager (nom, cluster, nœud).
+- `keryx backup` avec une URL à plusieurs hôtes : `pg_dump` ne la comprenait pas.
+
+### Sécurité
+
+- `keryx backup` et `keryx restore --pg-url` passaient le mot de passe de la base dans l'argument `--dbname` de `pg_dump` et `pg_restore`, lisible dans la liste des processus de la machine le temps de la commande. Il ne passe plus que par `PGPASSWORD` (V-2026-007).
+- Cloisonnement du rattrapage [PDIS IV.3.8.g] : relecture refusée sur un indexeur partagé sans source distincte par client, requête bornée par la source, chaque document revérifié, document hors source écarté et tracé. Un battement de cœur n'est jamais rattrapé (il masquerait une chaîne muette).
+- Journal d'audit : activation, coupure, échecs, rétablissement et alertes rattrapées [PDIS IV.3.9.c].
+
 ## [0.20.0] : 2026-12-24
 
 Réception des alertes de Wazuh 5 (ADR-0047). Wazuh 4.x continue de fonctionner sans changement : les deux versions sont prises en charge en même temps, avec une détection automatique par client.
