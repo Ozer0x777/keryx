@@ -35,6 +35,7 @@ Haute disponibilité, premiers lots (ADR-0048) et rattrapage des alertes de Wazu
 - Deux migrations lancées ensemble : l'une échouait.
 - Deux managers d'un même client qui écrivaient le même identifiant d'alerte : la seconde alerte était prise pour un renvoi et perdue, sans trace. La clé de dédoublonnage est maintenant l'identifiant et le manager (nom, cluster, nœud).
 - `keryx backup` avec une URL à plusieurs hôtes : `pg_dump` ne la comprenait pas.
+- Kit Docker, pare-feu applicatif : un utilisateur pouvait être bloqué au hasard (403) juste après sa connexion, quand la valeur aléatoire de son cookie de session ou CSRF ressemblait à une injection SQL pour la règle 942100 du CRS (constaté en intégration continue). Ces deux cookies, tirés et vérifiés par Keryx, sont retirés des règles d'attaque (règle 10050) ; les autres cookies restent inspectés. Relancer `./install.sh` (ou redémarrer Caddy) pour l'appliquer.
 
 ### Sécurité
 
