@@ -3,7 +3,7 @@
 *In English: planned work for the next twelve months, in priority order. No date is promised; security fixes always
 come first (`SECURITY.md`).*
 
-État au 24/12/2026, version 0.20.0 publiée (architecture issue de l'audit de la 0.16.0 terminée, ADR-0041 à 0045) : analyse des
+État au 24/12/2026, version 0.21.0 publiée (architecture issue de l'audit de la 0.16.0 terminée, ADR-0041 à 0045) : analyse des
 tickets par un modèle de langage local et réglage des règles de détection Wazuh. Le portail séparé par client est livré, sur
 PostgreSQL depuis la 0.15.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une préproduction
 Wazuh réelle (188 alertes reçues sur 188, 63 tickets). Une idée nouvelle se propose en issue ; un choix technique
@@ -22,7 +22,10 @@ valider sur un modèle réel). Fait dans la 0.18.0 : registre des tâches de fon
 dédié au modèle, portée de session et filtre de l'ORM. Fait dans la 0.19.0 : rôles PostgreSQL séparés et Row-Level
 Security (ADR-0045), découpage de `keryx/api.py` sous un test qui fige la description OpenAPI, réglage des règles
 Wazuh 5 (générateur Sigma et envoi par l'API Content Manager). Fait dans la 0.20.0 : réception des alertes de Wazuh 5
-(ADR-0047). Reste pour Wazuh 5 : la validation sur une préproduction avec de vrais agents.
+(ADR-0047). Reste pour Wazuh 5 : la validation sur une préproduction avec de vrais agents. Fait dans la 0.21.0 :
+rattrapage des alertes de Wazuh 4 dans l'indexeur (ADR-0049) et premiers lots de haute disponibilité (ADR-0048 :
+connexions robustes, `/readyz`, migrations sous verrou). Suite de la haute disponibilité : lot 3 (archivage continu
+de la base dans le kit), puis les lots 6, 5, 7, 8 et 9 de l'ADR-0048.
 
 ## 1. Aide au triage
 
