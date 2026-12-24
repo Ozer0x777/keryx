@@ -50,6 +50,8 @@ EXPOSE 8000 8443
 # Rôles PostgreSQL séparés (ADR-0045, kit Docker) : les migrations sont alors faites avant, par le service
 # « migrations », avec le rôle propriétaire ; « alembic upgrade head », lancé ici avec le rôle applicatif, ne trouve
 # rien à faire, et échoue si la base n'est pas à jour.
+# Plusieurs conteneurs peuvent démarrer ensemble sur la même base PostgreSQL : la migration se fait sous un verrou
+# consultatif (keryx/db.py, verrou_migrations ; ADR-0048), le second attend le premier puis ne trouve rien à faire.
 # Migrations puis démarrage. TLS terminé par le reverse proxy (TLS 1.2 minimum, 1.3 préféré — RFC 9325).
 # Portail séparé (KERYX_MODE=portail, ADR-0037) : l'interface du client sur 8000 et l'interface de synchronisation
 # sur 8443, en TLS 1.3 mutuel, dans le même processus.

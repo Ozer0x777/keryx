@@ -1,6 +1,9 @@
 """Accès base de données (SQLAlchemy 2). SQLite en test, PostgreSQL en production."""
 from __future__ import annotations
 
+import sys
+import time
+
 from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
@@ -89,6 +92,37 @@ def annoncer_systeme(engine: Engine) -> Engine:
         def _portee_systeme(conn):
             conn.exec_driver_sql("SELECT set_config('keryx.portee', 'systeme', true)")
     return engine
+
+
+VERROU_MIGRATIONS = 0x6B72786D6967  # « krxmig » : verrou consultatif des migrations et de la préparation des rôles
+
+
+class MigrationEnCours(RuntimeError):
+    pass
+
+
+def verrou_migrations(connexion, attente_s: int | None = None) -> None:
+    """Une seule modification du schéma à la fois sur une base (ADR-0048, lot 4, constat A4). À appeler au début de
+    la transaction qui migre ou qui prépare les rôles : verrou consultatif de transaction, rendu par PostgreSQL à la
+    validation, à l'annulation ou à la perte de la connexion ; rien à libérer, et il passe à travers un répartiteur de
+    connexions en mode transaction. Un second lancement (autre service, autre machine) attend ici la fin du premier,
+    puis lit le niveau du schéma : il ne trouve alors plus rien à faire. Attente bornée (KERYX_MIGRATIONS_ATTENTE_S) :
+    au-delà, MigrationEnCours. Sans effet sous SQLite, où une seule écriture passe à la fois."""
+    if connexion.dialect.name != "postgresql":
+        return
+    if attente_s is None:
+        from .config import Settings
+        attente_s = Settings().migrations_attente_s
+    fin, annonce = time.monotonic() + attente_s, False
+    while not connexion.execute(text("SELECT pg_try_advisory_xact_lock(:k)"), {"k": VERROU_MIGRATIONS}).scalar():
+        if time.monotonic() >= fin:
+            raise MigrationEnCours(f"Une autre migration de cette base est en cours depuis plus de {attente_s} s "
+                                   "(KERYX_MIGRATIONS_ATTENTE_S) : rien n'a été modifié, relancer quand elle a fini.")
+        if not annonce:
+            print(f"Une autre migration de cette base est en cours : attente de sa fin ({attente_s} s au plus).",
+                  file=sys.stderr, flush=True)
+            annonce = True
+        time.sleep(0.5)
 
 
 def make_session_factory(engine: Engine):

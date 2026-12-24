@@ -5,7 +5,7 @@ from sqlalchemy import event
 
 from keryx import models  # noqa: F401  (enregistre les tables)
 from keryx.config import Settings, url_migrations
-from keryx.db import Base, annoncer_systeme, make_engine
+from keryx.db import Base, annoncer_systeme, make_engine, verrou_migrations
 
 config = context.config
 target_metadata = Base.metadata
@@ -22,7 +22,7 @@ def run_migrations_online() -> None:
     settings = Settings()
     # Portée système : une migration de données voit toutes les lignes malgré la Row-Level Security, même menée par
     # un rôle propriétaire sans droit de superutilisateur (politiques forcées, migration 0044).
-    engine = annoncer_systeme(make_engine(url_migrations(settings)))
+    engine = annoncer_systeme(make_engine(url_migrations(settings), settings=settings))
     sqlite = engine.dialect.name == "sqlite"
     if sqlite:
         # SQLite recrée une table pour certaines modifications (mode « batch » : copie, suppression, renommage).
@@ -36,6 +36,10 @@ def run_migrations_online() -> None:
         # render_as_batch : modifications de colonnes compatibles SQLite
         context.configure(connection=connection, target_metadata=target_metadata, render_as_batch=True)
         with context.begin_transaction():
+            # PostgreSQL : une migration à la fois (ADR-0048, constat A4). Le verrou est pris avant qu'Alembic lise le
+            # niveau du schéma : un second lancement simultané attend ici, puis ne trouve rien à faire. Il couvre
+            # aussi les droits accordés plus bas, et il est rendu à la fin de la transaction.
+            verrou_migrations(connection, settings.migrations_attente_s)
             context.run_migrations()
             if sqlite:
                 broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()

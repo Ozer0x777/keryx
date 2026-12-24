@@ -55,6 +55,9 @@ class Settings:
     # commandes d'exploitation (migrations, sauvegarde, restauration, copie de base, roles-base, verify-audit) ne la
     # reçoivent jamais. L'attente d'un verrou compte dans cette durée.
     db_statement_timeout_ms: int = field(default_factory=lambda: _int("KERYX_DB_STATEMENT_TIMEOUT_MS", 0))
+    # Migrations simultanées (ADR-0048, constat A4) : attente maximale, en secondes, du verrou tenu par une autre
+    # migration de la même base (0 : aucune attente, échec immédiat).
+    migrations_attente_s: int = field(default_factory=lambda: _int("KERYX_MIGRATIONS_ATTENTE_S", 600))
     # Création directe du schéma : réservée aux tests. En déploiement, `alembic upgrade head` (ADR-0005).
     auto_create_schema: bool = field(default_factory=lambda: _bool("KERYX_AUTO_CREATE_SCHEMA", False))
     # Clé de chiffrement des secrets au repos (secrets TOTP) : 32 octets en base64 (ADR-0006).
