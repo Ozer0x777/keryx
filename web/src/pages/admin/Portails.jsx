@@ -48,7 +48,9 @@ function Portail({ p, reload }) {
       <td className="small">{p.dernier_succes_at ? formatUtc(p.dernier_succes_at) : tr('jamais')}<div className="muted">{tr('il y a {d}', { d: duree(p.retard_s) })}</div></td>
       <td className="small">{p.derniere_erreur ? <span className="error">{p.derniere_erreur}</span> : '—'}{p.dernier_echec_at && <div className="muted">{formatUtc(p.dernier_echec_at)}</div>}</td>
       <td className="small">{tr('{n} en file', { n: p.en_file })}<div className="muted">{tr('{n} notification(s) retenue(s)', { n: p.notifications_en_attente })}</div></td>
-      <td className="small">{p.audit_rompu_seq ? <span className="error">{tr('Scellement rompu à l’entrée {n}', { n: p.audit_rompu_seq })}</span> : (p.cle_audit ? tr('vérifié') : tr('copié, sans clé de vérification'))}</td>
+      <td className="small">{p.audit_rompu_seq ? <span className="error">{tr('Scellement rompu à l’entrée {n}', { n: p.audit_rompu_seq })}</span> : (p.cle_audit ? tr('vérifié') : tr('copié, sans clé de vérification'))}
+        {p.recul_at && <div className="warn-text" role="status">{tr('Revenu en arrière le {d} (sauvegarde restaurée ou copie ancienne) : tout lui a été renvoyé. Comptes à réactiver : {c}.', { d: formatUtc(p.recul_at), c: p.recul_comptes.length ? p.recul_comptes.join(', ') : tr('aucun') })}</div>}
+      </td>
       <td>
         <div className="row wrap gap">
           <button type="button" onClick={sync} disabled={!p.actif}>{tr('Synchroniser maintenant')}</button>

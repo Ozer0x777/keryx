@@ -1603,6 +1603,7 @@ export default {
   '{n} en file': '{n} queued',
   '{n} notification(s) retenue(s)': '{n} notification(s) held back',
   'Scellement rompu à l’entrée {n}': 'Seal broken at entry {n}',
+  'Revenu en arrière le {d} (sauvegarde restaurée ou copie ancienne) : tout lui a été renvoyé. Comptes à réactiver : {c}.': 'Rolled back on {d} (backup restored or older copy): everything was sent again. Accounts to reactivate: {c}.',
   'vérifié': 'verified',
   'copié, sans clé de vérification': 'copied, without a verification key',
   'Synchroniser maintenant': 'Synchronise now',
