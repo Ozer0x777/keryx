@@ -1,0 +1,562 @@
+# ADR-0048 : Haute disponibilité, étude et proposition par niveaux
+
+- **Statut** : proposé le 24/12/2026. Étude sans code : aucun fichier du produit n'est modifié par cet ADR. Rien de
+  ce qui suit n'est promis tant que le mainteneur n'a pas tranché les questions de la fin et que les lots ne sont pas
+  livrés et essayés. Guide associé : `docs/guide-haute-disponibilite.md`.
+- **Versions** : Keryx 0.20.0 (main `815fd35`). Kit : PostgreSQL 16.16, Caddy 2.11.9, Keycloak 26.8.2, Garage 1.3.1.
+
+## 1. Contexte
+
+La haute disponibilité n'est ni conçue ni testée (`docs/architecture.md`, « Limite » ; `docs/securite.md` ;
+ADR-0023 ; ADR-0043). Aujourd'hui une installation tient sur une machine : si elle tombe, le service s'arrête
+jusqu'à sa réparation ou jusqu'à la restauration de la dernière sauvegarde, qui est par défaut quotidienne et rangée
+sur la même machine (`deploy/docker/sauvegarde.sh`).
+
+Le mainteneur a reçu une proposition en trois niveaux (redémarrer vite sans rien perdre ; base redondante ;
+plusieurs instances actives) et demande : une étude fondée sur le code, un fichier de configuration qui décrive le
+déploiement et protège un client ou un serveur de la surcharge, et la façon de répartir les rôles sur des serveurs
+physiques ou des machines virtuelles Proxmox VE.
+
+Chaque affirmation de cet ADR porte sa source :
+
+- **[lu]** : lu dans le code ou la documentation du dépôt, avec le fichier et la ligne ;
+- **[essayé]** : constaté par un essai fait pour cette étude (section 4) ;
+- **[doc]** : lu dans une documentation officielle externe le 24/12/2026 (section 12) ;
+- **[supposé]** : raisonnement non vérifié, à confirmer par un essai.
+
+## 2. Exigences
+
+Texte du référentiel PDIS (version 2.0 du 21/12/2017) : les exigences IV.3.6, IV.3.8.a et IV.5.1.e ont été relues
+le 24/12/2026 dans une copie du référentiel gardée hors du dépôt. Les autres sont reprises de ce que le dépôt en
+cite déjà, sans relecture.
+
+| Exigence | Ce qu'elle demande | Où le dépôt la cite | Lien avec cet ADR |
+|---|---|---|---|
+| PDIS IV.3.6.a | Plan de sauvegarde et de restauration, en trois volets au moins : systèmes, configurations, données | `docs/conformite/couverture-pdis.md` (IV.3.6, « Partiel ») | Niveau 1 : les trois volets sont listés dans le guide |
+| PDIS IV.3.6.b | Tester le plan au minimum une fois par an | `docs/deploiement-docker.md`, profil sauvegarde | Niveau 1 : exercice de restauration chronométré |
+| PDIS IV.3.6.c | Confidentialité et intégrité des sauvegardes ; dispositif de sauvegarde dédié, dans une zone d'administration | `docs/matrice-tracabilite.md` (écart noté : volume sur la même machine) | Niveau 1 : dépôt de sauvegarde sur une autre machine, en zone d'administration |
+| PDIS IV.5.1.e, g | Indicateurs, dont le taux de disponibilité du portail web de la zone d'échange et du système d'envoi des notifications | `docs/conformite/couverture-pdis.md` | Les portails et l'envoi des notifications ont une disponibilité mesurée : c'est elle que la redondance améliore |
+| PDIS IV.3.8.b, c | Zones de confiance cloisonnées par filtrage, authentification et contrôle d'accès | `docs/deploiement-docker.md` section 6 | Topologies : une zone ne se mélange pas à une autre pour gagner de la redondance |
+| PDIS IV.3.8.d | Matrice des flux, flux strictement nécessaires | ADR-0043 | Tout nouveau flux (réplication, archivage, quorum) s'ajoute à la matrice |
+| PDIS IV.3.13.b | Une machine physique ou virtuelle par commanditaire pour le portail et son stockage | `docs/deploiement-portail.md` | Portails : redondance par machine virtuelle, pas par mutualisation |
+| PDIS IV.3.9.l | Serveur de temps de référence | `docs/deploiement-docker.md` section 6 | Les baux des tâches et le TOTP dépendent de l'heure |
+| OWASP ASVS 5.0.0 15.4.1 à 15.4.3, 16.5.2 | Accès sûrs aux objets partagés, opérations atomiques, fonctionnement sûr quand une ressource ne répond pas | ADR-0043 (texte non relu ici) | Audit « plusieurs instances » |
+
+Constat : dans les passages relus, le référentiel PDIS ne fixe aucun taux de disponibilité ni aucun délai de reprise
+pour l'outil de tickets. Il exige un plan de sauvegarde testé et des indicateurs de disponibilité, et il demande que
+la convention de service fixe la fréquence des tests de restauration. Les objectifs chiffrés de cet ADR sont donc
+des propositions, à inscrire dans cette convention.
+
+**Textes non consultés** : ISO/IEC 27001:2022 et 27002:2022 sont payantes et n'ont pas été lues. Les mesures que le
+mainteneur a en vue (5.29, 5.30, 8.13, 8.14) sont à confronter à la norme avant d'être citées comme couvertes. Le
+référentiel PRIS et les guides de l'ANSSI sur la virtualisation et sur l'administration sécurisée n'ont pas été
+relus pour cette étude. `docs/conformite/couverture-pris.md` ne cite aucune exigence de disponibilité.
+
+## 3. Audit « plusieurs instances »
+
+Question posée : que se passe-t-il si deux processus de l'API, ou deux workers, tournent en même temps sur la même
+base PostgreSQL, sur une ou sur deux machines ?
+
+Gravité : **bloquant** (interdit le cas), **élevée** (panne ou erreur visible), **moyenne**, **faible**, **aucune**
+(déjà sûr). Taille du correctif : S (moins d'une journée), M (quelques jours), L (plus d'une semaine).
+
+### 3.1 Ce qui pose problème
+
+| N° | Fichier et ligne | Constat | Effet avec deux instances | Gravité | Correctif proposé | Taille |
+|---|---|---|---|---|---|---|
+| A1 | `keryx/attachments.py:264`, `:302`, `:318` ; `keryx/config.py:127` | Pièces écrites sur le disque local quand `KERYX_STORAGE=disk` (valeur par défaut) [lu] | Sur une même machine : aucun, l'API et le worker montent le même volume. Sur deux machines : une pièce déposée sur l'une est introuvable sur l'autre, et le worker ne peut pas rejouer les dépôts venus des portails | Bloquant pour deux machines | Imposer `KERYX_STORAGE=s3` dès que deux machines portent l'API ou le worker (contrôle au démarrage et dans le fichier de déploiement). `keryx migrate-attachments` existe déjà | S |
+| A2 | `keryx/db.py:15` | Moteur SQLAlchemy sans `pool_pre_ping`, sans délai de connexion, sans réglage de keepalive, taille de pool fixe (5 connexions plus 10 de débordement, valeurs par défaut de SQLAlchemy [doc]) | Après un redémarrage ou une bascule de la base, la première requête de chaque instance échoue en erreur 500, puis le pool se renouvelle [essayé]. Si l'hôte de la base disparaît sans fermer les connexions, les fils attendent les délais TCP du système [supposé] | Élevée | `pool_pre_ping=True`, `connect_timeout`, keepalives et `tcp_user_timeout` de libpq, taille du pool réglable | S |
+| A3 | `keryx/api.py:408` | `/healthz` répond toujours « ok », sans interroger la base [lu] | Base arrêtée : `/healthz` répond toujours 200 [essayé]. Un répartiteur garde une instance inutilisable, et une surveillance externe de `/healthz` ne voit pas la panne la plus probable | Élevée | Ajouter `/readyz` : base joignable, schéma au bon niveau. Garder `/healthz` comme simple signe de vie | S |
+| A4 | `Dockerfile:56` ; `migrations/env.py:21` | Hors du kit, chaque conteneur de l'API lance `alembic upgrade head` à son démarrage, sans verrou [lu] | Deux migrations simultanées sur une base vide : l'une échoue (`UniqueViolation` sur `pg_type`), l'autre réussit, le schéma final est correct [essayé]. Le kit n'est pas concerné : un seul service `migrations`. Aucune règle n'existe pour mettre à jour une instance pendant que l'autre sert encore l'ancienne version | Moyenne | Verrou consultatif de session autour de la migration ; règle écrite : arrêt de toutes les instances pendant une migration | S |
+| A5 | `keryx/routes_oidc.py:146`, `:171` | Les jetons de déconnexion déjà reçus (`jti`) sont gardés dix minutes dans la mémoire du processus [lu] | Un jeton de déconnexion valide, rejoué vers l'autre instance, est accepté une seconde fois : il ferme une session rouverte entre-temps. Il faut avoir capté un jeton signé par le fournisseur d'identité | Faible | Table des jetons vus, contrainte d'unicité, purge à dix minutes | S |
+| A6 | `keryx/synchro.py:72`, `:301`, `:304` | Le délai de 24 h du rejeu d'une saisie de portail part d'un instant gardé en mémoire (`_reports`) [lu] | Deux workers qui se relaient comptent chacun leur propre début : le délai s'allonge, il ne raccourcit jamais. L'entrée d'audit `portail.saisie_reportee` peut être écrite une fois par processus. Un redémarrage remet le délai à zéro | Faible | Garder le premier report en base (une ligne par saisie reportée) | S |
+| A7 | `keryx/routes_parc.py:42`, `:125`, `:326` | Verrou par client du relevé du parc Wazuh, local au processus [lu ; point ouvert de l'ADR-0043] | Un relevé demandé sur une instance pendant la tâche sur une autre : deux relevés du même client en même temps, donc deux appels à l'API Wazuh et deux écritures du parc. Erreur possible sur la contrainte `uq_wazuh_agent` [supposé] | Faible | Passer le relevé à la demande sous le bail de la tâche | S |
+| A8 | `keryx/export_audit.py:287` à `:303` | L'état du curseur « confirmé » de l'export syslog et la connexion au récepteur sont dans la mémoire du processus [lu] | La tâche est sous bail : un seul processus exporte à la fois. À chaque changement de processus, ce qui n'était pas confirmé est renvoyé : doublons, que le récepteur écarte sur le couple numéro et sceau. Aucune entrée n'est perdue | Faible | Le documenter ; garder la sémantique « au moins une fois » | S |
+| A9 | `keryx/controle_audit.py:196`, `:221` ; `KERYX_AUDIT_CONTROLE_DIR` | Le fichier des points de contrôle du journal est écrit dans un répertoire monté sur la machine du worker [lu] | Deux workers sur deux machines : chaque machine garde une partie des points. La vérification reste juste, mais la copie externe est incomplète sur chaque machine. Sur un partage commun, l'écriture en ajout (`O_APPEND`, une seule écriture par passage) est sûre | Moyenne | Monter le même partage sur tous les workers, ou n'écrire le fichier que sur un worker désigné | S |
+| A10 | `keryx/taches.py:112` | L'échéance d'un bail se compare à l'horloge du processus (`utcnow()`), pas à celle de la base [lu ; noté dans l'ADR-0043] | Une machine en avance de plus d'un bail (120 s) reprend une tâche encore en cours ailleurs | Moyenne sans synchronisation de l'heure | Comparer avec l'heure de la base dans la mise à jour conditionnelle ; synchronisation de l'heure obligatoire | S |
+| A11 | `keryx/api.py:117` ; `keryx/debit.py:22` | `KERYX_RATE_LIMIT_BACKEND=memory` reste possible sous PostgreSQL [lu] | Chaque instance compte de son côté : la limite réelle est multipliée par le nombre d'instances | Moyenne si mal réglé | Refuser `memory` quand le déploiement déclare plusieurs instances | S |
+| A12 | `keryx/config.py:45` ; `Dockerfile` (`FORWARDED_ALLOW_IPS`) | La clé maîtresse et l'adresse du reverse proxy sont des réglages de chaque instance [lu] | Deux instances avec deux clés : sceaux du journal invérifiables, pièces et secrets TOTP illisibles. Un répartiteur absent de `FORWARDED_ALLOW_IPS` : toutes les requêtes ont la même adresse, les limites par adresse deviennent communes | Élevée si mal réglé | Contrôle de cohérence par le fichier de déploiement (section 7) ; empreinte de la clé comparée au démarrage à une valeur gardée en base | S |
+| A13 | `Dockerfile:56` ; `deploy/docker/docker-compose.yml:211`, `:240`, `:290` et suivantes | Un seul processus uvicorn ; limites de mémoire, de processeur et de processus écrites en dur dans le fichier Compose [lu] | Pas de défaut de cohérence. Le dimensionnement ne se règle qu'en modifiant le kit | Moyenne | Fichier de dimensionnement (section 7) | M |
+| A14 | `keryx/db.py:21` à `:35` | SQLite : un fichier, une écriture à la fois (`BEGIN IMMEDIATE`) [lu] | SQLite ne permet aucun des niveaux 2 et 3. Niveau 1 : `keryx backup` seulement | Sans objet | Écrire que la haute disponibilité suppose PostgreSQL | S |
+| A15 | `keryx/config.py:219`, `:266` | Commentaires « avec plusieurs processus, un seul doit l'avoir non nul » : périmés depuis les baux de l'ADR-0043 [lu] | Aucun, sinon une consigne fausse | Faible | Corriger les deux commentaires | S |
+
+### 3.2 Ce qui est déjà sûr
+
+| N° | Fichier et ligne | Mécanisme | Vérification |
+|---|---|---|---|
+| B1 | `keryx/audit.py:118` ; `keryx/db.py:75` ; `keryx/models.py:758` | Journal d'audit chaîné : verrou consultatif de transaction (`pg_advisory_xact_lock`) avant de lire la dernière entrée, tenu jusqu'à la validation ; le numéro est la clé primaire | [essayé] 2753 entrées écrites par deux instances, arrêt brutal d'une instance et bascule de la base compris : chaîne linéaire, aucun trou, `keryx verify-audit` : « Chaîne d'audit intègre » |
+| B2 | `keryx/ingest.py:133`, `:163` à `:178` | Ingestion : verrou de la ligne du client, puis idempotence sur l'identifiant Wazuh, puis dédoublonnage sur 15 minutes | [essayé] plus de 2700 alertes envoyées à deux instances, 20 couples règle et agent par client : 20 tickets par client, aucun doublon, aucune alerte comptée deux fois |
+| B3 | `keryx/debit.py:63` à `:130` | Limites de débit en base, verrou consultatif par clé | [essayé] 700 alertes d'une même clé en 7 s sur deux instances : 600 acceptées, 100 refusées (429), exactement la limite |
+| B4 | `keryx/api.py:229` à `:262` | Sessions et jeton CSRF dans la table des sessions : aucune affinité de session n'est nécessaire | [lu] |
+| B5 | `keryx/routes_oidc.py:67` à `:73` | État, nonce et vérificateur PKCE d'une connexion SSO dans la table `OidcFlow` | [lu] |
+| B6 | `keryx/routes_webauthn.py:69`, `:130` | Défi WebAuthn gardé dans la ligne de la session | [lu] |
+| B7 | `keryx/routes_auth.py:246` à `:272` ; `keryx/security.py:79` | Anti-rejeu TOTP : dernier pas utilisé en base, relu sous verrou de la ligne du compte | [lu] |
+| B8 | `keryx/taches.py:109` à `:159` | Baux des tâches de fond : mise à jour conditionnelle, jeton, reprise à l'échéance | [lu] `tests/test_taches.py` (deux exécuteurs, une seule exécution). [essayé] deux instances en mode `api` sur la même base, sans anomalie relevée ; la double exécution n'a pas été mesurée finement |
+| B9 | `keryx/boite_envoi.py:66` ; `keryx/notify.py:93` | Boîte d'envoi des notifications : prise atomique de chaque ligne | [lu] |
+| B10 | `keryx/analyse_llm.py:221`, `:1507` à `:1516` | File d'analyses : une seule analyse « en cours » pour toute l'instance, sous verrou | [lu] |
+| B11 | `keryx/synchro.py:84`, `:889` ; `keryx/taches.py:171` | Synchronisation des portails : file d'envoi en base, réveil local après validation, sonde de la tête de file toutes les 2 s pour les autres processus | [lu] |
+| B12 | `keryx/wazuh_findings.py:203` à `:300` | Lecture des findings Wazuh 5 : curseur et position de reprise dans la ligne du client, tâche sous bail, idempotence sur l'identifiant | [lu] |
+| B13 | `keryx/portee.py:39` ; `keryx/rls.py` | Portée de la session annoncée à PostgreSQL par un réglage de transaction : rien ne reste sur la connexion | [essayé] avec un rôle applicatif sans `BYPASSRLS` : ingestion et vérification du journal après renouvellement des connexions et après promotion du réplica |
+| B14 | `keryx/oidc.py:112` ; `keryx/export_audit.py:105` ; `keryx/pdf.py:35` | Caches par processus (métadonnées OIDC dix minutes, résolution de nom du récepteur syslog, polices) | [lu] sans effet sur la cohérence |
+
+### 3.3 Base : réplica en lecture, bascule, rôles et Row-Level Security
+
+- **Réplica en lecture.** Keryx n'a pas de routage des lectures : presque toute requête écrit (date de dernière
+  activité de la session, compteurs de débit, journal des accès). Un réplica ne décharge donc pas l'API. Il sert à
+  la bascule, aux sauvegardes et aux contrôles : `keryx verify-audit` fonctionne sur un réplica en lecture seule,
+  et toute écriture y est refusée [essayé].
+- **Verrous consultatifs.** Ils sont de transaction : ils disparaissent avec elle. Une bascule annule les
+  transactions en cours, donc aucun verrou ne reste [lu pour la portée des verrous ; essayé pour le résultat].
+- **Séquences.** Les seules séquences sont celles des identifiants automatiques (`rate_hits`, file d'envoi). Les
+  numéros de ticket et du journal ne sont pas des séquences : ils sont calculés sous verrou (`keryx/ingest.py:75`,
+  `keryx/audit.py:123`) [lu]. Aucune erreur de numérotation après promotion [essayé].
+- **Rôles (ADR-0045).** Les rôles et les politiques sont répliqués par la réplication physique [supposé, conforme à
+  l'essai E7 où le rôle applicatif a servi sur le réplica promu]. Ils ne sont pas dans un `pg_dump` : après une
+  restauration logique, `keryx roles-base` est à relancer (déjà écrit dans `docs/exploitation.md`) [lu].
+- **Adresse qui suit le primaire.** Une URL à plusieurs hôtes avec `target_session_attrs=read-write` suffit : libpq
+  essaie les hôtes dans l'ordre et ne garde que celui qui accepte les écritures [doc]. Les deux instances se sont
+  reconnectées seules au réplica promu, sans redémarrage [essayé].
+- **Perte de transactions validées.** La réplication en flux est asynchrone par défaut : des transactions validées
+  peuvent manquer sur le réplica au moment de la bascule [doc]. Pour Keryx, perdre des transactions déjà acquittées
+  aurait quatre effets [supposé] : une notification partie pour un ticket qui n'existe plus, et dont le numéro sera
+  réattribué ; des entrées du journal déjà exportées en syslog ou couvertes par un point de contrôle externe, puis
+  remplacées par d'autres de même numéro (le contrôle automatique signalera une rupture, à juste titre) ; une saisie
+  de portail acquittée puis perdue ; des alertes Wazuh 4 acquittées puis perdues. D'où la recommandation de
+  réplication synchrone au niveau 2. Dans l'essai E7, aucune des 560 alertes acquittées n'a été perdue, mais
+  l'essai ne prouve rien sur ce point : le réplica était sur la même machine, sans retard.
+
+## 4. Essais faits pour cette étude
+
+Le 24/12/2026, sur un poste, hors de toute préproduction. Scripts gardés hors du dépôt. Limites à garder en tête :
+PostgreSQL 18.7 et Python 3.14 du poste (le kit emploie PostgreSQL 16 et Python 3.12) ; connexions par socket Unix ;
+tout sur une seule machine ; ni Caddy, ni worker séparé, ni export syslog, ni portail.
+
+| N° | Essai | Résultat |
+|---|---|---|
+| E1 | Deux `alembic upgrade head` lancés ensemble sur une base vide | Un échec (`UniqueViolation` sur `pg_type`), une réussite ; schéma à la révision 0046, 54 tables |
+| E2 | Deux processus uvicorn (mode `api`), une base, rôle applicatif sans `BYPASSRLS` ; 500 alertes pour chacun de deux clients, en parallèle | 20 tickets par client, 500 occurrences chacun, 0 doublon, journal sans trou, chaîne intègre. Environ 55 alertes par seconde et par client, 110 au total |
+| E3 | 700 alertes d'une seule clé d'API en 7 s, réparties sur les deux instances | 600 acceptées, 100 refusées (429) : la limite de 600 par minute est bien commune |
+| E4 | Arrêt brutal (`kill -9`) d'une instance pendant 550 alertes, le client renvoyant vers l'autre | 550 acceptées, 168 renvoyées, aucune perte, aucun doublon, chaîne intègre |
+| E5 | Base arrêtée, puis redémarrée pendant que les instances sont au repos | `/healthz` répond 200 base arrêtée. Après redémarrage : une erreur 500 par instance, puis retour à la normale |
+| E6 | Réplica en flux (asynchrone), lecture seule | `keryx verify-audit` : intègre. `keryx add-client` : refusé |
+| E7 | URL à deux hôtes et `target_session_attrs=read-write` ; arrêt immédiat du primaire pendant 560 alertes, promotion du réplica 1,2 s plus tard | Les deux instances se reconnectent seules. 560 alertes acquittées, 560 présentes après bascule, 32 renvoyées, 0 doublon, chaîne intègre (2753 entrées) |
+| E9 | `keryx backup`, puis `keryx restore --pg-url` dans une base vide avec le rôle propriétaire, `keryx roles-base`, démarrage d'une instance sur la base restaurée | Empreintes vérifiées, chaîne intègre, rôle applicatif sans `BYPASSRLS` recréé, nouvelle alerte acceptée. La restauration avertit qu'elle n'a pas pu s'inscrire au journal de l'instance courante |
+| E8 | `docker compose config` sur un fichier d'essai dont `mem_limit`, `cpus` et `pids_limit` viennent de variables | Les trois valeurs sont bien remplacées (Compose 5.8.1) |
+
+Débit observé : de l'ordre de 100 alertes par seconde au total, qu'elles viennent d'un client ou de deux. Le
+facteur limitant n'a pas été isolé (verrou du journal, validation sur disque, ou le générateur de charge lui-même).
+
+## 5. Décision proposée, par niveau
+
+Chaque niveau contient le précédent. Les objectifs sont des propositions (question 1).
+
+### Niveau 1 : repartir vite, en perdant peu
+
+Objectif proposé : perte de données (RPO) de 5 minutes au plus, reprise (RTO) de 4 heures au plus, à mesurer.
+
+Ce qui a été proposé au mainteneur est juste dans l'ensemble. Quatre précisions :
+
+1. **L'archivage des WAL ne se branche pas sur le kit tel qu'il est.** PostgreSQL y tourne dans l'image officielle,
+   en lecture seule, sans pgBackRest. Il faut une image du kit (comme pour Caddy, Keycloak et Garage) qui ajoute
+   pgBackRest, et un profil `archivage`. D'ici là, le niveau 1 se fait avec ce qui existe : sauvegarde horaire au
+   lieu de quotidienne, copiée hors de la machine (RPO d'une heure).
+2. **Les WAL ne couvrent que la base.** Restent à sauvegarder : les pièces (volume ou Garage), `.env` et surtout
+   `KERYX_SECRET_KEY`, les certificats et l'autorité de synchronisation, la base de Keycloak, les données de Caddy,
+   le fichier des points de contrôle. Ce sont les trois volets de PDIS IV.3.6.a.
+3. **`/healthz` ne suffit pas pour la surveillance externe** (constat A3). Tant que `/readyz` n'existe pas,
+   surveiller aussi l'état des conteneurs, `keryx worker --etat` et le battement de cœur d'un client d'essai.
+4. **Garder `keryx backup` en plus des WAL.** L'export logique ne dépend pas de la version de PostgreSQL et
+   contient les pièces sur disque : c'est une seconde ligne, pas un doublon.
+
+Une restauration à un instant passé a des effets propres à Keryx, à écrire dans la procédure : le journal d'audit
+recule (les entrées exportées en syslog après cet instant n'existent plus en base, et le contrôle automatique
+signalera la rupture) ; les portails sont en avance sur la console (la synchronisation renvoie alors les objets avec
+un numéro supérieur) ; les alertes Wazuh 4 reçues entre-temps sont perdues, alors que celles émises pendant la panne
+attendent en file sur le manager (`integrations/wazuh/custom-keryx.py:81`) ; les findings Wazuh 5 sont relus depuis
+le curseur restauré [lu, non essayé].
+
+### Niveau 2 : base redondante
+
+Objectif proposé : RPO nul (réplication synchrone), RTO de 5 minutes au plus pour une panne de la base ou d'un hôte.
+
+1. **PostgreSQL hors du kit.** Un primaire et un réplica en flux sur deux machines virtuelles dédiées, sur deux
+   hôtes. Le kit reçoit une option « base externe » (aujourd'hui le service `postgres` démarre toujours).
+2. **Bascule.** Patroni exige un magasin de consensus de 3 ou 5 nœuds (etcd, Consul ou ZooKeeper) [doc] : la bascule
+   automatique demande donc trois machines. Avec deux machines seulement, la bascule reste manuelle et écrite. Dans
+   les deux cas l'ancien primaire ne doit jamais revenir comme primaire, et PostgreSQL ne fournit pas ce mécanisme
+   [doc] : Patroni et son chien de garde s'en chargent ; en manuel, la procédure commence par l'arrêter.
+3. **Adresse.** URL à plusieurs hôtes et `target_session_attrs=read-write` dans `KERYX_DATABASE_URL` : ni
+   répartiteur ni adresse flottante à ajouter [essayé, E7]. À vérifier pour `keryx backup` (`keryx/backup.py:103`
+   passe l'URL à `pg_dump`) et pour Alembic [supposé].
+4. **Réplication synchrone.** Mode synchrone de Patroni, non strict : sans réplica synchrone disponible, le primaire
+   continue d'accepter les écritures, sans garantie de réplication [doc]. Le mode strict bloquerait les écritures :
+   non retenu.
+5. **Pièces sur Garage à 3 nœuds**, facteur de réplication 3 : lecture et écriture continuent avec un nœud ou une
+   zone en panne [doc]. La réplication n'est pas une sauvegarde : les métadonnées et les données de Garage se
+   sauvegardent aussi.
+6. **Keycloak.** « Sur la même base redondante » est à nuancer. Techniquement, une base et un rôle à part dans la
+   même grappe PostgreSQL conviennent. Mais dans l'architecture cible de `docs/deploiement-docker.md`, l'annuaire
+   des opérateurs est en zone d'administration et la console en zone d'analyse : partager la grappe crée un flux
+   entre ces zones. Proposition : même grappe pour une équipe qui ne vise pas la qualification ; base à part en
+   zone d'administration sinon (question 8). Keycloak garde ses sessions en base par défaut [doc] : un seul
+   Keycloak redémarré par l'hyperviseur suffit à ce niveau. Si le SSO est imposé, l'Admin garde la connexion locale
+   (`keryx/api.py:356`) : c'est l'accès de secours.
+7. **Reverse proxy.** Deux Caddy et une adresse flottante, ou un seul Caddy redémarré par l'hyperviseur. Avec deux
+   Caddy, employer le mode de certificat « fourni », sinon chacun demande son certificat [supposé].
+
+### Niveau 3 : plusieurs instances actives
+
+Objectif proposé : aucune interruption visible pour la perte d'une machine applicative ; RTO d'une minute.
+
+L'audit montre que le cœur est prêt : journal, ingestion, limites, sessions et tâches tiennent à deux instances
+[essayé ou lu]. Restent à faire avant de l'annoncer : A1 (pièces), A2 (connexions), A3 (`/readyz`), A4
+(migrations), A5 à A7 (états en mémoire), A9 à A12 (réglages), puis un test en intégration continue avec deux API
+et deux workers, dont un arrêté en plein travail.
+
+Trois limites restent après ces lots :
+
+- la base reste le seul point d'écriture : le niveau 3 ne vaut rien sans le niveau 2 ;
+- une mise à jour qui change le schéma arrête toutes les instances (question 10) ;
+- quand le worker qui tient un bail tombe, l'autre reprend à l'échéance du bail : 120 s au plus
+  (`KERYX_TACHES_BAIL_S`). Les notifications et la synchronisation attendent ce délai.
+
+Avis : pour un outil de tickets employé par quelques dizaines d'analystes, le niveau 3 ne répond pas à un besoin de
+capacité. Il sert à entretenir un hôte sans arrêt de service et à gagner les deux minutes d'un redémarrage par
+l'hyperviseur. Il est à réserver au prestataire qualifié.
+
+### Portails des clients : après
+
+D'accord avec la proposition. Un portail arrêté ne perd rien de ce que détient la console
+(`docs/deploiement-portail.md`, section 5). Le référentiel impose une machine par commanditaire (IV.3.13.b) : la
+réponse simple est le redémarrage de la machine virtuelle par l'hyperviseur, plus la sauvegarde du portail. La
+sauvegarde compte : sans elle, les comptes du client sont à réactiver et les saisies non rapatriées sont perdues.
+La disponibilité de chaque portail est déjà mesurée (IV.5.1.e).
+
+## 6. Ce que la haute disponibilité de Proxmox VE fait, et ne fait pas
+
+- Elle redémarre une machine virtuelle sur un autre nœud quand le sien tombe, en deux minutes environ [doc]. Ce
+  n'est pas une migration à chaud : la machine redémarre comme après une coupure de courant.
+- Elle demande au moins trois nœuds pour un quorum fiable, ou deux nœuds et un vote externe (QDevice) [doc].
+- Avec un stockage partagé (Ceph : trois nœuds, réseau réservé de 10 Gbit/s au moins [doc]), le disque redémarré est
+  à jour : rien n'est perdu de ce qui était écrit sur disque.
+- Avec la réplication ZFS (par intervalles, une minute au mieux, quinze par défaut [doc]), la machine redémarre sur
+  une copie plus ancienne : ce qui a été écrit depuis la dernière réplication est perdu [doc].
+- Elle ne remplace pas la réplication de PostgreSQL : pas de RPO nul sans stockage partagé, deux minutes d'arrêt à
+  chaque panne d'hôte, aucune protection contre une base corrompue ou une erreur humaine (la copie est corrompue
+  aussi), aucune bascule pendant une mise à jour de PostgreSQL.
+- Piège [supposé, à essayer] : une base redémarrée sur une copie ZFS plus ancienne écrit une histoire différente de
+  celle déjà archivée. L'archivage des WAL peut alors refuser des segments de même nom et de contenu différent.
+  Après un tel redémarrage, restaurer depuis le dépôt de sauvegarde plutôt que continuer. Pour la machine de la
+  base, préférer un stockage partagé ou la réplication de PostgreSQL à la réplication ZFS.
+
+Les topologies chiffrées et le coût de chaque panne sont dans le guide.
+
+## 7. Fichier de configuration du déploiement
+
+### 7.1 Principe
+
+Deux sens ont été demandés. Ils reçoivent deux réponses.
+
+- **(a) Topologie et dimensionnement** : un fichier `deploiement.toml`, lu par une commande du kit, qui le contrôle
+  et produit ce que Docker Compose sait lire.
+- **(b) Limites par client** : des valeurs par défaut et des plafonds dans ce même fichier ; la valeur de chaque
+  client en base, réglée par l'Admin dans l'interface.
+
+L'application continue de ne lire que des variables d'environnement (`keryx/config.py`, ADR-0023). Le fichier
+décrit ; les variables appliquent.
+
+### 7.2 Pourquoi TOML
+
+| Format | Pour | Contre |
+|---|---|---|
+| `.env` étendu | Déjà lu par Compose et par `install.sh` | Plat : ni machines, ni rôles, ni tableaux. Mélangerait les secrets et la description |
+| YAML | Familier aux exploitants de Compose | Une dépendance de plus à l'exécution (PyYAML n'est qu'une dépendance de test, `requirements-dev.txt`) ; conversions implicites des valeurs |
+| **TOML** | Lu par la bibliothèque standard de Python 3.12 (`tomllib`) : aucune dépendance ; types explicites ; commentaires ; déjà employé par le kit pour Garage | Moins connu ; l'écriture n'est pas dans la bibliothèque standard (inutile ici : le fichier est écrit à la main) |
+
+### 7.3 Secrets
+
+Le fichier ne contient aucun secret et peut être versionné par l'exploitant. Les secrets restent dans `.env` (écrit
+une fois par `install.sh`, jamais remplacé), à recopier par un canal sûr sur les autres machines. Le contrôle refuse
+toute clé dont le nom contient `password`, `secret`, `cle`, `key` ou `token`, et toute valeur qui a la forme d'un
+secret (mêmes motifs que `scripts/verif_depot.py`). Une URL de base ne s'y écrit pas : le fichier donne les hôtes,
+la commande compose l'URL avec le mot de passe de `.env`.
+
+### 7.4 Exemple commenté
+
+```toml
+# deploiement.toml : topologie et dimensionnement d'un déploiement Keryx. AUCUN SECRET ICI.
+version = 1
+niveau = 2                      # 1, 2 ou 3 : règle les contrôles de cohérence
+
+# ---------------------------------------------------------------- machines
+[machines.an-1]
+adresse = "10.10.20.11"
+zone = "analyse"                # analyse, echange, administration, notification, mise-a-jour
+hote = "pve-a"                  # hôte physique ou nœud Proxmox : sert à contrôler l'anti-affinité
+memoire = "16g"
+processeurs = 8
+roles = ["proxy", "api", "worker", "antivirus"]
+
+[machines.bd-1]
+adresse = "10.10.20.21"
+zone = "analyse"
+hote = "pve-a"
+memoire = "8g"
+processeurs = 4
+roles = ["postgres"]
+
+[machines.bd-2]
+adresse = "10.10.20.22"
+zone = "analyse"
+hote = "pve-b"
+memoire = "8g"
+processeurs = 4
+roles = ["postgres"]
+
+[machines.sv-1]
+adresse = "10.10.90.5"
+zone = "administration"
+hote = "srv-sauvegarde"
+roles = ["sauvegarde"]
+
+# ---------------------------------------------------------------- base
+[base]
+hotes = ["bd-1", "bd-2"]        # rend une URL à plusieurs hôtes, target_session_attrs=read-write
+port = 5432
+replication = "synchrone"       # aucune, asynchrone, synchrone
+connexions_max = 200            # max_connections du serveur
+
+# ---------------------------------------------------------------- services
+[services.api]
+processus = 2                   # processus uvicorn
+fils = 40                       # fils de traitement par processus
+pool = 10                       # connexions gardées par processus
+pool_debordement = 10
+memoire = "1g"
+processeurs = 2.0
+processus_max = 256             # pids_limit du conteneur
+
+[services.worker]
+pool = 5
+pool_debordement = 5
+memoire = "1g"
+processeurs = 2.0
+
+[services.postgres]
+memoire = "6g"
+processeurs = 4.0
+
+[services.antivirus]
+memoire = "3g"
+
+[taches]
+bail_s = 120                    # KERYX_TACHES_BAIL_S
+arret_s = 25                    # KERYX_TACHES_ARRET_S
+
+# ---------------------------------------------------------------- sauvegarde
+[sauvegarde]
+archivage_wal = true
+depot = "sv-1"
+rpo_s = 300                     # objectif : règle archive_timeout et le seuil d'alerte
+rto_s = 14400
+completes_gardees = 4
+
+# ---------------------------------------------------------------- limites (section 8)
+[limites.instance]              # tous clients confondus : protège le serveur
+ingestion_par_minute = 3000
+
+[limites.defaut]                # valeur d'un client sans réglage propre
+ingestion_par_minute = 600
+tickets_crees_par_heure = 300
+findings_par_passage = 5000
+analyses_en_attente = 50
+pieces_octets = "20g"
+exports_par_heure = 30
+
+[limites.plafond]               # ce qu'un Admin peut accorder au plus à un client
+ingestion_par_minute = 2000
+pieces_octets = "200g"
+```
+
+Les valeurs de cet exemple illustrent la forme du fichier. Elles ne sont pas des recommandations mesurées.
+
+### 7.5 Commande et sorties
+
+`keryx deploiement verifier deploiement.toml` : contrôle, sans rien écrire.
+
+`keryx deploiement rendre deploiement.toml --machine an-1` : écrit `docker-compose.deploiement.yml`, un fichier de
+surcharge qui s'ajoute à `COMPOSE_FILE` comme le font déjà `docker-compose.console.yml` et
+`docker-compose.portail.yml`. Il porte, pour cette machine : les services à démarrer, leurs limites de mémoire, de
+processeur et de processus, et les variables non secrètes. Le remplacement des limites par des variables a été
+essayé (E8). La commande n'a besoin que de Python et tourne dans l'image de Keryx.
+
+### 7.6 Contrôles de validation
+
+- version connue ; clé inconnue refusée (une faute de frappe ne passe pas en silence) ;
+- chaque rôle obligatoire présent une fois au moins ; `sauvegarde` jamais sur l'hôte qui porte la base ;
+- niveau 2 : deux machines `postgres` sur deux hôtes différents ; niveau 3 : deux machines `api` sur deux hôtes
+  différents, stockage objet obligatoire (constat A1), limites de débit en base (A11) ;
+- trois nœuds Garage sur trois hôtes si le rôle `objets` est réparti ;
+- somme des connexions (processus × (pool + débordement), pour l'API et les workers, plus une marge pour les
+  migrations, la sauvegarde et l'administration) inférieure à `connexions_max` ;
+- somme des mémoires des services d'une machine inférieure à sa mémoire, avec une marge pour le système ;
+- un portail seul dans sa machine, en zone d'échange ; aucune machine dans deux zones ;
+- `arret_s` inférieur au délai d'arrêt du conteneur ; bail des tâches dans ses bornes (15 à 3600 s) ;
+- aucun secret (7.3) ; chaque plafond supérieur ou égal à la valeur par défaut.
+
+### 7.7 Ce qui reste en variables d'environnement
+
+Tout ce que lit `keryx/config.py` aujourd'hui, les secrets, et les réglages fonctionnels (seuils, SMTP, SSO,
+horodatage, modèle). Variables nouvelles à créer, rendues par la commande : taille du pool, délai de connexion à la
+base, nombre de processus et de fils de l'API, valeurs par défaut et plafonds des limites. Le fichier reste
+facultatif : sans lui, le kit se comporte comme aujourd'hui.
+
+## 8. Limites par client
+
+### 8.1 Ce qui existe
+
+| Ressource | Limite actuelle | Où | Réglable |
+|---|---|---|---|
+| Ingestion Wazuh 4 | 600 alertes par minute et par clé d'API (pas par client : un client à trois clés a trois fois la limite) | `keryx/routes_ingestion.py:31` | Non (constante) |
+| Clé d'API refusée | 20 par minute et par adresse | `keryx/routes_ingestion.py:30` | Non |
+| Findings Wazuh 5 | 5000 par client et par passage, un passage par minute ; les clients sont lus l'un après l'autre | `keryx/config.py:227` ; `keryx/wazuh_findings.py:233`, `:390` | Oui, pour toute l'instance |
+| Alertes gardées par ticket | 500, puis l'empreinte seule | `keryx/ingest.py:84` | Non |
+| Contexte Wazuh | 60 lectures par minute et par client | `keryx/routes_wazuh.py:52` | Oui, pour toute l'instance |
+| VirusTotal | 20 recherches par minute et par client | `keryx/routes_virustotal.py:118` | Oui, pour toute l'instance |
+| Relevé du parc | 2 par minute et par client | `keryx/routes_parc.py:150` | Non |
+| Dépôt de pièces | 30 par minute et par utilisateur ; 20 Mio par pièce | `keryx/routes_pieces.py:53` ; `keryx/config.py:128` | Le débit, pour toute l'instance |
+| Journaux joints pour l'analyse | 20 dépôts et 2 Mo par ticket | `keryx/routes_llm.py:28` | Non |
+| Analyse par le modèle | Une analyse à la fois pour toute l'instance ; ordre : origine, criticité, ticket récent | `keryx/analyse_llm.py:1499`, `:1513` | Non |
+| Rapports | 366 jours et 20 000 tickets par export | `keryx/routes_reports.py:23` | Non |
+| Synchronisation d'un portail | 50 saisies par cycle, 1000 entrées de journal par appel, un portail après l'autre | `keryx/synchro.py:60` | Non |
+
+### 8.2 Ce qui manque
+
+1. **Ingestion par client**, somme de ses clés, réglable par client, plus un budget pour toute l'instance. Le débit
+   total observé est de l'ordre de 100 alertes par seconde, commun à tous les clients (E2) : dix clients à leur
+   limite de 600 par minute suffisent à l'atteindre sur une machine comme celle de l'essai. La réponse 429 porte un
+   en-tête `Retry-After`.
+2. **Tempête de tickets** : aucun plafond de tickets créés par client et par heure. Le dédoublonnage ne regroupe que
+   la même règle sur le même agent ; une rafale sur mille agents crée mille tickets et autant de notifications
+   (aucun plafond trouvé dans `keryx/notify.py`, recherche par motifs). Question 6.
+3. **Analyse par le modèle** : aucun partage entre clients. Un client qui remplit la file de tickets critiques
+   passe devant tous les autres. Proposé : à priorité égale, servir les clients à tour de rôle, et borner les
+   analyses en attente par client.
+4. **Volume des pièces par client** : aucun quota en octets.
+5. **Exports et PDF** : aucune limite de débit par utilisateur ni par client.
+6. **Findings Wazuh 5** : plafond réglable par client, budget de temps par client et par passage, ordre de lecture
+   tournant, pour qu'un client lent ou bruyant ne retarde pas toujours les mêmes.
+7. **Protection du serveur** : délai maximal d'une requête SQL pour le rôle applicatif (`statement_timeout`),
+   taille du pool (A2).
+
+### 8.3 Où ranger les valeurs
+
+Valeurs par défaut et plafonds : dans `deploiement.toml`, rendus en variables d'environnement. Valeur d'un client :
+en base, modifiée par l'Admin dans Administration > Clients, avec une entrée au journal d'audit à chaque changement,
+bornée par le plafond. Raisons : les clients se créent déjà dans l'interface ; une liste de clients dans un fichier
+serait une seconde source de vérité, demanderait un redémarrage, et écrirait le nom des commanditaires dans un
+fichier de configuration.
+
+## 9. Alternatives écartées
+
+| Alternative | Pourquoi elle est écartée |
+|---|---|
+| Ne compter que sur la haute disponibilité de Proxmox VE | Section 6 : RPO non nul sans stockage partagé, aucune protection contre la corruption ni l'erreur humaine |
+| Stockage Ceph pour tout | Trois nœuds, réseau réservé de 10 Gbit/s [doc] : hors de portée d'une petite équipe. Proposé seulement comme option de la topologie moyenne |
+| PostgreSQL à plusieurs primaires | Le journal d'audit et les numéros de ticket supposent un seul point d'écriture (`keryx/audit.py:118`) |
+| Routage des lectures vers un réplica | Presque toute requête écrit (section 3.3) ; gain nul, lectures périmées |
+| Répartiteur ou adresse flottante devant PostgreSQL | L'URL à plusieurs hôtes fait le même travail sans composant de plus (E7). À reprendre seulement si un outil ne lit pas ces URL |
+| Mode synchrone strict | Une panne du réplica bloquerait toutes les écritures [doc] |
+| Redis pour les verrous, les limites et les sessions | Tout cela est déjà en base et tient à deux instances (B1 à B10) ; un composant de plus à rendre redondant |
+| Kubernetes | Contredit l'ADR-0023 (un kit simple, un fichier) ; ne résout pas la redondance de la base |
+| Limites par client dans le fichier | Section 8.3 |
+| YAML ou `.env` étendu | Section 7.2 |
+| Mise à jour sans arrêt (deux versions sur un schéma) | Chaque migration devrait rester compatible avec la version précédente : coût permanent. Question 10 |
+| Deux sites actifs | Latence de la réplication synchrone, Garage et quorum sur trois sites : hors du périmètre proposé (question 13) |
+
+## 10. Questions ouvertes pour le mainteneur
+
+1. Quels objectifs par offre ? Proposition : niveau 1, RPO 5 min et RTO 4 h ; niveau 2, RPO nul et RTO 5 min ;
+   niveau 3, RPO nul et RTO 1 min.
+2. Au niveau 2, PostgreSQL sort-il du kit (machines dédiées, kit avec une option « base externe ») ? Recommandé.
+3. Archivage des WAL : pgBackRest dans une image du kit (recommandé), ou `pg_receivewal`, ou Barman ?
+4. Niveau 2 : réplication synchrone par défaut (recommandé), ou asynchrone ?
+5. Limite d'ingestion dépassée : refuser (429 ; le script Wazuh 4 garde alors l'alerte en file sur le manager et
+   réessaie), ou accepter et mettre en file dans Keryx ?
+6. Tempête de tickets : faut-il un plafond de tickets créés par client et par heure, et que faire au-delà (un
+   ticket « rafale », un refus, une simple alerte à l'équipe) ?
+7. Limites par client en base avec défauts et plafonds dans le fichier : d'accord, ou tout dans le fichier ?
+8. Keycloak : même grappe PostgreSQL que Keryx, ou base à part en zone d'administration ?
+9. Zones PDIS sur des hyperviseurs communs : la topologie « qualifié » du guide prend le choix prudent (grappes
+   séparées). Faut-il l'avis d'un auditeur avant de la publier ?
+10. Mise à jour sans arrêt de service : est-ce une exigence ? Recommandation : non, arrêt court et annoncé.
+11. `/readyz` : public comme `/healthz`, avec une réponse réduite à un état, les détails restant dans « État du
+    système » ?
+12. La mention « une seule instance de l'API » du site est-elle levée après les lots 1, 2, 4, 5 et le test à deux
+    instances, ou seulement avec le niveau 3 complet ?
+13. Deux sites : hors périmètre, ou à étudier ?
+14. Portails : le redémarrage par l'hyperviseur et une sauvegarde quotidienne suffisent-ils ?
+
+## 11. Plan de lots
+
+| Lot | Contenu | Taille | Tests à écrire |
+|---|---|---|---|
+| 1 | Connexions robustes (A2) : `pool_pre_ping`, délais, keepalives, taille du pool réglable ; URL à plusieurs hôtes documentée | S | Options du moteur ; sous PostgreSQL embarqué (`scripts/pg_tests.py`) : redémarrage de la base sans erreur 500 ; bascule vers un réplica promu pendant une charge (essai E7 repris) |
+| 2 | `/readyz` (A3), sonde du kit et du reverse proxy | S | 503 base arrêtée, 200 sinon ; aucune donnée dans la réponse ; référence OpenAPI |
+| 3 | Niveau 1 dans le kit : image PostgreSQL avec pgBackRest, profil `archivage`, sauvegarde des configurations, script d'exercice qui mesure RPO et RTO | M | En intégration continue : sauvegarde, écriture d'un repère, arrêt, restauration à un instant, `verify-audit`, repère présent ; `sh -n` et `docker compose config` |
+| 4 | Migrations sous verrou (A4) ; règle de mise à jour écrite | S | Deux migrations simultanées : deux réussites (aujourd'hui une échoue, E1) |
+| 5 | États en mémoire passés en base (A5, A6, A7) ; heure de la base pour les baux (A10) ; commentaires (A15) | M | Deux applications sur une base : jeton de déconnexion rejoué refusé par la seconde ; délai de report conservé après redémarrage ; deux relevés du parc simultanés, un seul exécuté ; bail non repris par une horloge en avance |
+| 6 | Fichier `deploiement.toml`, commande `keryx deploiement`, limites du kit en variables (A11, A12, A13) | M | Chaque contrôle de 7.6 (cas refusé et cas accepté) ; rendu comparé à une référence ; `docker compose config` sur chaque exemple |
+| 7 | Limites par client (section 8) : table, interface, application | M à L | Client bruyant : les alertes d'un second client passent dans leur délai habituel ; file du modèle servie à tour de rôle ; 429 avec `Retry-After` ; changement de limite journalisé ; cloisonnement (`tests/cloisonnement_declarations.py`) |
+| 8 | Niveau 2 : option « base externe » du kit, guide Patroni et etcd, Garage à 3 nœuds essayé | M | Primaire et réplica en intégration continue, promotion sous charge, chaîne intègre, aucun doublon ; `keryx backup` avec une URL à plusieurs hôtes |
+| 9 | Niveau 3 : kit sur plusieurs machines, répartition par Caddy, contrôle du stockage objet (A1), fichier des points de contrôle (A9) | L | Deux API et deux workers, arrêt brutal d'un de chaque pendant une charge (essai E4 repris) ; export syslog sans trou ; synchronisation d'un portail sans doublon |
+| 10 | Documentation : objectifs dans la convention, matrice de traçabilité, site | S | `scripts/verif_depot.py` |
+
+Ordre conseillé : 1, 2, 4 (petits, utiles à tous), puis 3 (niveau 1), puis 6 et 5, puis 7, 8, 9.
+
+## 12. Sources externes
+
+Consultées le 24/12/2026.
+
+- Proxmox VE 9.3.1, « High Availability » : https://pve.proxmox.com/pve-docs/chapter-ha-manager.html (trois nœuds
+  pour le quorum, stockage partagé, redondance matérielle ; détection et bascule en deux minutes environ ; les
+  groupes HA sont remplacés par des règles d'affinité depuis la version 9.0).
+- Proxmox VE 9.3.1, « Cluster Manager » : https://pve.proxmox.com/pve-docs/chapter-pvecm.html (trois nœuds pour un
+  quorum fiable ; QDevice comme troisième vote d'une grappe de deux nœuds ; réseau Corosync à faible latence, second
+  lien sur un autre réseau). La section détaillée sur le QDevice n'a pas pu être lue en entier.
+- Proxmox VE 9.3.1, « Storage Replication » : https://pve.proxmox.com/pve-docs/chapter-pvesr.html (ZFS local ;
+  intervalle d'une minute au mieux, quinze par défaut ; perte possible entre la dernière réplication et la panne).
+- Proxmox VE 9.3.1, « Deploy Hyper-Converged Ceph Cluster » : https://pve.proxmox.com/pve-docs/chapter-pveceph.html
+  (trois serveurs, trois moniteurs, 10 Gbit/s réservés à Ceph, trois copies dont deux au minimum).
+- pgBackRest 2.60.2, guide de l'utilisateur : https://pgbackrest.org/user-guide.html (`archive-push`, restauration à
+  un instant, chiffrement du dépôt, archivage asynchrone, sauvegarde depuis un réplica, commande `check`). Le dépôt
+  sur stockage objet n'a pas été vérifié.
+- PostgreSQL 16, « Continuous Archiving and Point-in-Time Recovery » :
+  https://www.postgresql.org/docs/16/continuous-archiving.html (`archive_timeout` ; les fichiers de configuration
+  ne sont pas restaurés par les WAL).
+- PostgreSQL 16, « Log-Shipping Standby Servers » et « Failover » :
+  https://www.postgresql.org/docs/16/warm-standby.html et
+  https://www.postgresql.org/docs/16/warm-standby-failover.html (asynchrone par défaut ; réplication synchrone ;
+  aucun mécanisme fourni pour détecter la panne ni pour écarter l'ancien primaire).
+- PostgreSQL 16, libpq : https://www.postgresql.org/docs/16/libpq-connect.html (plusieurs hôtes,
+  `target_session_attrs`, `connect_timeout` par hôte, keepalives).
+- Patroni 5.0.0 : https://patroni.github.io/latest/ (magasin de consensus de 3 ou 5 nœuds ; modes de réplication ;
+  points de contrôle HTTP `/primary` et `/replica` ; chien de garde). Les versions de PostgreSQL prises en charge
+  n'ont pas été vérifiées.
+- etcd 3.6, questions fréquentes : https://etcd.io/docs/v3.6/faq/ (nombre impair de membres ; trois membres
+  tolèrent une panne).
+- Garage, référence de configuration : https://garagehq.deuxfleurs.fr/documentation/reference-manual/configuration/
+  (facteur de réplication 3 : écriture et lecture continuent avec un nœud ou une zone en panne ; le changer après
+  coup est déconseillé). La version de la page n'est pas affichée.
+- Keycloak (pages des versions 26.6 à 26.8), « Configuring distributed caches » et « High availability » :
+  https://www.keycloak.org/server/caching et https://www.keycloak.org/high-availability/introduction (découverte
+  des nœuds par la base ; sessions en base par défaut ; base répliquée de façon synchrone).
+- Caddy, directive `reverse_proxy` : https://caddyserver.com/docs/caddyfile/directives/reverse_proxy (politiques de
+  répartition ; sondes actives `health_uri` ; seules les requêtes `GET` sont réessayées par défaut, sauf échec de
+  connexion). Rien n'y est dit sur deux Caddy côte à côte.
+- SQLAlchemy 2.0, « Connection Pooling » : https://docs.sqlalchemy.org/en/20/core/pooling.html (pool de 5 plus 10 ;
+  `pool_pre_ping` ; invalidation du pool après une déconnexion).
+
+**Non vérifié** : keepalived et les adresses flottantes ; le comportement de pgBackRest quand un segment de même nom
+et de contenu différent lui est présenté ; Patroni en conteneur ; Garage réellement réparti sur trois machines ;
+Keycloak à deux nœuds ; le partage du stockage de certificats entre deux Caddy.
