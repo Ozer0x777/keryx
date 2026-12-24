@@ -501,6 +501,18 @@ case " $(adresse_proxy) " in
     *) dire "   le reverse proxy n'a pas l'adresse $PROXY_IP : il est recréé"; dc up -d --force-recreate caddy ;;
 esac
 
+# Caddy ne lit sa configuration (Caddyfile, pare-feu applicatif de caddy/waf) qu'au démarrage : pas d'API
+# d'administration. Un fichier de caddy/ plus récent que le démarrage du conteneur (mise à jour du kit) impose donc un
+# redémarrage, sinon l'ancienne configuration resterait en service.
+CADDY_ID=$(dc ps -q caddy | head -n 1)
+if [ -n "$CADDY_ID" ]; then
+    DEBUT=$(date -d "$(docker inspect --format '{{.State.StartedAt}}' "$CADDY_ID")" +%s 2>/dev/null || echo 0)
+    if [ "$DEBUT" -gt 0 ] && [ -n "$(find "$ICI/caddy" -type f -newermt "@$DEBUT" 2>/dev/null | head -n 1)" ]; then
+        dire "   configuration du reverse proxy modifiée : il est redémarré"
+        dc restart caddy
+    fi
+fi
+
 attendre "Keryx" 180 sain keryx || { dc logs --tail 40 keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
 attendre "$URL/readyz à travers le reverse proxy" 120 par_le_proxy \
     || { dc logs --tail 6 caddy; dc logs --tail 6 keryx; erreur "$URL/readyz ne répond pas 200 : reverse proxy, Keryx ou base (journaux de caddy et de keryx ci-dessus)."; }
