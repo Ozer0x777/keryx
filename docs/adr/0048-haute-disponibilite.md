@@ -1045,3 +1045,16 @@ Livrés, selon les sections 16.1 et 16.2 :
 Essais (`tests/test_reprise_sauvegarde.py`, `tests/test_rafales.py`) [essayé] : numéros après restauration, script de
 sauvegarde avec un partage monté, démonté et une sauvegarde trop vieille, rafale de trente machines. Non essayé :
 `install.sh` avec un partage NFS ou SMB réel, reprise complète sur une seconde machine.
+
+## 18. Lot 3 livré : archivage continu (28/12/2026)
+
+- **Forme** : un fichier compose en option (`docker-compose.archivage.yml`) plutôt qu'un profil, car il change le service
+  `postgres` lui-même (image, commande). Sans lui, l'image officielle et rien d'autre.
+- **Image** `keryx-postgres` : la même image PostgreSQL épinglée, plus pgBackRest 2.60 du dépôt PGDG qu'elle déclare déjà.
+  La version de pgBackRest n'est pas épinglée : elle suit le dépôt à la construction.
+- **Dépôt** : répertoire monté d'une autre machine, chiffré, avec un témoin comme pour la copie des sauvegardes. Un dépôt
+  par SSH, TLS ou S3 aurait demandé un réseau au conteneur et une machine pgBackRest : laissé au PostgreSQL hors du kit.
+- **Reste dû** : second dépôt distant et exercice annuel sur l'autre site (section 16.1, décision 4) ; essai en intégration
+  continue ; sauvegarde des configurations, qui reste manuelle (`docs/reprise-autre-site.md`, section 1).
+
+Mode d'emploi, mesures et ce qui n'a pas été essayé : `docs/archivage-continu.md`.

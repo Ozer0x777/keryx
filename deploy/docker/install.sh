@@ -16,6 +16,7 @@
 #   KERYX_HTTP_PORT, KERYX_HTTPS_PORT, KERYX_LISTEN_ADDR           (défaut : 80, 443, toutes les adresses)
 #   KERYX_SORTIES      oui | non : sorties de Keryx (SMTP, horodatage, indexeur Wazuh, syslog, VirusTotal) (défaut : non)
 #   KERYX_BACKUP_COPIE répertoire d'un partage monté d'une autre machine, profil sauvegarde (défaut : pas de copie)
+#   KERYX_ARCHIVE_DEPOT archivage continu de la base : répertoire d'un partage monté (docs/archivage-continu.md) (défaut : non)
 #   KERYX_PROJECT      nom du projet compose                       (défaut : keryx)
 #   KERYX_ADMIN_USER   identifiant du premier compte Admin         (défaut : admin)
 #   KERYX_IMAGE        image publiée à récupérer au lieu de construire (ex. ghcr.io/ozer0x777/keryx)
@@ -82,14 +83,15 @@ demander() {       # demander VARIABLE "question" "défaut" : garde la valeur d�
     [ -n "$_v" ] || _v="$3"
     eval "$1=\$_v"
 }
-controler_copie() {   # destination de la copie des sauvegardes : chemin absolu, monté (un autre système de fichiers que /)
+controler_copie() {   # controler_copie CHEMIN [VARIABLE] : chemin absolu, monté (un autre système de fichiers que /)
+    _var=${2:-KERYX_BACKUP_COPIE}
     case "$1" in
         /*) ;;
-        *) erreur "KERYX_BACKUP_COPIE doit être un chemin absolu : « $1 »." ;;
+        *) erreur "$_var doit être un chemin absolu : « $1 »." ;;
     esac
-    case "$1" in *[!A-Za-z0-9._/-]*) erreur "KERYX_BACKUP_COPIE : lettres, chiffres, « . », « _ », « - » et « / » seulement : « $1 »." ;; esac
-    [ -d "$1" ] || erreur "KERYX_BACKUP_COPIE : $1 n'est pas un répertoire (partage non monté ?)."
-    [ "$(stat -c %d "$1")" != "$(stat -c %d /)" ] || erreur "KERYX_BACKUP_COPIE : $1 est sur le disque système de cette machine. Monter d'abord le partage de l'autre machine à cet endroit."
+    case "$1" in *[!A-Za-z0-9._/-]*) erreur "$_var : lettres, chiffres, « . », « _ », « - » et « / » seulement : « $1 »." ;; esac
+    [ -d "$1" ] || erreur "$_var : $1 n'est pas un répertoire (partage non monté ?)."
+    [ "$(stat -c %d "$1")" != "$(stat -c %d /)" ] || erreur "$_var : $1 est sur le disque système de cette machine. Monter d'abord le partage de l'autre machine à cet endroit."
 }
 a_profil() { case ",$PROFILS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 dc() { docker compose "$@"; }
@@ -150,7 +152,7 @@ D_SORTIES=${KERYX_SORTIES:-}; D_PROJET=${KERYX_PROJECT:-keryx}; D_ADMIN=${KERYX_
 D_CAPACITE=${KERYX_GARAGE_CAPACITY:-10G}; D_IMAGE=${KERYX_IMAGE:-}
 D_DEPLOIEMENT=${KERYX_DEPLOIEMENT:-}; D_PORTAIL=${KERYX_PORTAIL_CLIENT:-}
 D_SIGNATURE=${KERYX_VERIFIER_SIGNATURE:-oui}
-D_COPIE=${KERYX_BACKUP_COPIE:-}
+D_COPIE=${KERYX_BACKUP_COPIE:-}; D_ARCHIVE=${KERYX_ARCHIVE_DEPOT:-}
 for v in $(env | sed -n -e 's/^\(KERYX_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(POSTGRES_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(KEYCLOAK_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(GARAGE_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(COMPOSE_[A-Za-z0-9_]*\)=.*/\1/p'); do
@@ -175,6 +177,11 @@ if [ -f "$ENVF" ]; then
             dire "   $v=$_donne est ignoré : .env contient déjà « $_garde » (modifier .env pour le changer)."
         fi
     done
+    # Archivage continu ajouté à un déploiement existant : sa clé manque encore, et docker compose l'exige.
+    case "$(env_lire COMPOSE_FILE)" in *archivage*)
+        [ -n "$(env_lire KERYX_ARCHIVE_DEPOT)" ] || erreur "archivage continu : écrire KERYX_ARCHIVE_DEPOT=<répertoire du partage> dans .env (docs/archivage-continu.md)."
+        env_ajouter KERYX_ARCHIVE_CLE "$(alea 32)" "Clé du dépôt d'archivage continu : sans elle, il est illisible" ;;
+    esac
     MODE=$(env_lire KERYX_HTTPS_MODE); DOMAINE=$(env_lire KERYX_DOMAIN)
     PROFILS=$(env_lire COMPOSE_PROFILES)
     if [ -n "$D_PROFILS" ] && [ "$D_PROFILS" != "$PROFILS" ]; then
@@ -364,6 +371,9 @@ if [ "$NOUVEAU" = 1 ]; then
         demander COPIE "Copie des sauvegardes hors de cette machine : répertoire d'un partage déjà monté (vide = aucune copie)" ""
         [ -z "$COPIE" ] || controler_copie "$COPIE"
     fi
+    ARCHIVE=$D_ARCHIVE
+    demander ARCHIVE "Archivage continu de la base (perte de 15 min au plus) : répertoire d'un partage déjà monté (vide = non)" ""
+    [ -z "$ARCHIVE" ] || controler_copie "$ARCHIVE" KERYX_ARCHIVE_DEPOT
     # Le conteneur caddy tourne sous l'utilisateur qui installe (il lit ainsi ./certs sans droit particulier),
     # jamais sous root.
     CUID=$(id -u); CGID=$(id -g)
@@ -408,8 +418,12 @@ EOF
         [ -z "$D_EAB_KID" ] || printf 'KERYX_ACME_EAB_KID=%s\nKERYX_ACME_EAB_HMAC=%s\n' "$D_EAB_KID" "$D_EAB_HMAC" >> "$TMP"
     fi
     if [ "$DEPLOIEMENT" != tout-en-un ]; then
-        printf '\n# Déploiement à portails séparés (docs/deploiement-portail.md) : ce fichier compose complète le kit.\nCOMPOSE_FILE=docker-compose.yml:docker-compose.%s.yml\n' "$DEPLOIEMENT" >> "$TMP"
+        printf '\n# Déploiement à portails séparés (docs/deploiement-portail.md) : ce fichier compose complète le kit.\nCOMPOSE_FILE=docker-compose.yml:docker-compose.%s.yml%s\n' "$DEPLOIEMENT" "${ARCHIVE:+:docker-compose.archivage.yml}" >> "$TMP"
         [ "$DEPLOIEMENT" != portail ] || printf 'KERYX_PORTAIL_CLIENT=%s\n' "$PORTAIL" >> "$TMP"
+    fi
+    if [ -n "$ARCHIVE" ]; then
+        [ "$DEPLOIEMENT" != tout-en-un ] || printf '\nCOMPOSE_FILE=docker-compose.yml:docker-compose.archivage.yml\n' >> "$TMP"
+        printf '# Archivage continu de la base (docs/archivage-continu.md). Sans la clé, le dépôt est illisible.\nKERYX_ARCHIVE_DEPOT=%s\nKERYX_ARCHIVE_CLE=%s\n' "$ARCHIVE" "$(alea 32)" >> "$TMP"
     fi
     [ -z "$PUBLIEE" ] || printf '# Image publiée de Keryx (récupérée, non construite ici)\nKERYX_IMAGE=%s\n' "$PUBLIEE" >> "$TMP"
     # Image figée sur l'empreinte vérifiée : un « docker compose up » ultérieur reprend exactement cette image.
@@ -472,7 +486,7 @@ if [ -n "$PUBLIEE" ]; then
     # keryx et sauvegarde viennent de l'image publiée : seules les images propres au kit (caddy avec son pare-feu
     # applicatif, keycloak, garage) sont construites.
     for svc in $(dc config --services); do
-        case "$svc" in caddy|keycloak|garage) dc build "$svc" ;; esac
+        case "$svc" in caddy|keycloak|garage|archivage) dc build "$svc" ;; esac
     done
 else
     dc build
@@ -493,6 +507,16 @@ if a_profil sauvegarde && [ -n "$COPIE" ] && ! docker run --rm --user 10001:1000
         || erreur "$COPIE : le compte 10001 du conteneur de sauvegarde ne peut pas y écrire (donner ce répertoire à l'utilisateur 10001 sur le partage)."
     dire "   copie des sauvegardes : témoin déposé dans $COPIE"
 fi
+ARCHIVE=$(env_lire KERYX_ARCHIVE_DEPOT)
+case "$(env_lire COMPOSE_FILE)" in *archivage*)
+    IMG_PG=keryx-postgres:16.16-pgbackrest
+    if ! docker run --rm --user 999:999 --network none -v "$ARCHIVE:/depot:ro" --entrypoint test "$IMG_PG" -f /depot/.keryx-depot; then
+        controler_copie "$ARCHIVE" KERYX_ARCHIVE_DEPOT
+        docker run --rm --user 999:999 --network none -v "$ARCHIVE:/depot" --entrypoint touch "$IMG_PG" /depot/.keryx-depot \
+            || erreur "$ARCHIVE : le compte 999 de PostgreSQL ne peut pas y écrire (donner ce répertoire à l'utilisateur 999 sur le partage)."
+        dire "   archivage continu : témoin déposé dans $ARCHIVE"
+    fi ;;
+esac
 dc up -d postgres keryx caddy
 attendre "Keryx (migrations, /healthz)" 180 sain keryx || { dc logs --tail 40 migrations keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
 

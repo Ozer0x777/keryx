@@ -83,10 +83,9 @@ Objectifs publiés après le lot 3 (ADR-0048, section 14, décision 1) : perte d
 quatre heures. Une perte plus faible est possible avec les réglages ci-dessous ; elle ne se publie qu'une fois
 mesurée.
 
-**Ce qui manque dans le kit.** Le service `postgres` du kit emploie l'image officielle, en lecture seule, sans
-pgBackRest. L'archivage demande donc soit le lot 3 de l'ADR-0048 (image du kit avec pgBackRest, profil
-`archivage`), soit un PostgreSQL installé hors du kit. Les réglages ci-dessous valent pour ce second cas. Ils sont
-tirés du guide de pgBackRest 2.60.2 [doc] et n'ont pas été essayés avec Keryx [proposé].
+**Dans le kit** : option livrée en 0.22 [essayé], voir `docs/archivage-continu.md`. Ce qui suit vaut pour un PostgreSQL
+installé hors du kit ; ces réglages sont tirés du guide de pgBackRest 2.60.2 [doc] et n'ont pas été essayés avec Keryx
+[proposé].
 
 Sur le serveur PostgreSQL, `postgresql.conf` :
 
