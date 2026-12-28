@@ -29,6 +29,7 @@ export default async ({ BASE, check, login, stack }) => {
   await m.locator('h1').click()
   await m.keyboard.press('j')
   check(await eventually(async () => await m.evaluate(() => document.activeElement?.closest('table.queue') !== null)), 'file : « j » place le focus sur le premier ticket')
+  await m.getByRole('button', { name: "Autres options d'affichage" }).click()
   await m.getByRole('button', { name: /Affichage (confortable|compact)/ }).click()
   check(await eventually(async () => (await m.locator('table.queue.compact').count()) === 1), 'file : affichage compact')
   await m.getByRole('button', { name: /Affichage compact/ }).click()

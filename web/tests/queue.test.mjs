@@ -1,7 +1,10 @@
 // File de triage : l'état des filtres fait l'aller-retour par l'URL sans perte, et une URL abîmée ne casse pas la liste.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cardActive, cardPatch, DEFAULTS, filtersFromSearch, filtersToSearch, localPage, OPEN_STATUSES, pageInfo } from '../src/queue.js'
+import {
+  basculer, bornesPeriode, cardActive, cardPatch, DEFAULTS, filtersFromSearch, filtersToSearch, filtreActif, localPage, OPEN_STATUSES, pageInfo,
+  resumeCriticite, titreSansMachine,
+} from '../src/queue.js'
 
 test('sans paramètre : filtres par défaut, URL vide', () => {
   assert.deepEqual(filtersFromSearch(''), DEFAULTS)
@@ -101,4 +104,33 @@ test('dernière file : oubliée à la déconnexion et quand un autre compte arri
   } finally {
     delete globalThis.sessionStorage
   }
+})
+
+test('console : période, criticité, règle et machine font l\'aller-retour par l\'URL ; valeurs abîmées ignorées', () => {
+  const f = { ...DEFAULTS, periode: 'perso', du: '2026-12-01T00:00', au: '2026-12-02T12:30', criticite: 'Critique,Élevée', regle: '5712', agent: 'srv-web-01', client: 'ACME,BETA' }
+  assert.deepEqual(filtersFromSearch(new URLSearchParams(filtersToSearch(f)).toString()), f)
+  const bad = filtersFromSearch('?periode=siecle&criticite=Grave,Moyenne&du=2026-12-01T00:00')
+  assert.equal(bad.periode, ''); assert.equal(bad.criticite, 'Moyenne'); assert.equal(bad.du, '')
+  assert.equal(filtersFromSearch('?periode=perso&du=2026-99-99T00:00').du, '')
+})
+
+test('période : fenêtre glissante ou bornes saisies en UTC', () => {
+  const now = Date.parse('2026-12-24T12:00:00Z')
+  assert.deepEqual(bornesPeriode({ periode: '24h' }, now), { vu_depuis: '2026-12-23T12:00:00.000Z' })
+  assert.deepEqual(bornesPeriode({ periode: '' }, now), {})
+  assert.deepEqual(bornesPeriode({ periode: 'perso', du: '2026-12-01T08:00', au: '' }, now), { vu_depuis: '2026-12-01T08:00:00Z', vu_avant: undefined })
+})
+
+test('filtres à choix multiples, résumé de la criticité, présence d\'un filtre', () => {
+  assert.equal(basculer('', 'ACME'), 'ACME'); assert.equal(basculer('ACME,BETA', 'ACME'), 'BETA')
+  assert.deepEqual(resumeCriticite('Élevée,Critique'), { min: 'Élevée' })
+  assert.deepEqual(resumeCriticite('Critique'), { valeurs: ['Critique'] })
+  assert.deepEqual(resumeCriticite('Faible,Critique'), { valeurs: ['Critique', 'Faible'] })
+  assert.ok(!filtreActif({ ...DEFAULTS, sort: 'ref', page: '3' }) && filtreActif({ ...DEFAULTS, regle: '5712' }))
+})
+
+test('titre sans la machine : seul le suffixe exact est retiré', () => {
+  assert.equal(titreSansMachine({ title: 'sshd: échec — srv-web-01', agent_name: 'srv-web-01' }), 'sshd: échec')
+  assert.equal(titreSansMachine({ title: 'x — agent inconnu', agent_name: '' }), 'x')
+  assert.equal(titreSansMachine({ title: 'Titre corrigé à la main', agent_name: 'srv-web-01' }), 'Titre corrigé à la main')
 })

@@ -40,7 +40,7 @@ export default async ({ stack, BASE, check, login }) => {
   await until(async () => m.url().includes('sort=criticite'), 'tri criticité')
   check(m.url().includes('status=nouveau%2Cen_evaluation'), "le filtre de la carte est inscrit dans l'URL")
   check(await m.locator('th[aria-sort=descending]').innerText().then((t) => t.startsWith('CRITICITÉ') || t.startsWith('Criticité')), 'tri par criticité, du plus grave au moins grave')
-  check(await m.locator('select').first().inputValue() === 'nouveau,en_evaluation', 'la liste « Statut » reflète le filtre de la carte')
+  check((await m.locator('.puce', { hasText: 'Statut' }).innerText()).includes('À qualifier'), 'une étiquette « Statut » montre le filtre de la carte')
   const listUrl = m.url()
   await m.locator('tbody a', { hasText: 'ACME-1' }).click()
   await m.waitForSelector('.ticket-head')
@@ -51,7 +51,9 @@ export default async ({ stack, BASE, check, login }) => {
   check(m.url() === listUrl && await m.locator('th[aria-sort=descending]').count() === 1, 'retour par le bouton Précédent : filtres et tri restaurés')
   // relevé : heure du dernier relevé et bouton Actualiser
   await m.waitForSelector('tbody a')
-  check(/Mis à jour à \d\d:\d\d UTC/.test(await m.locator('.refresh').innerText()), 'heure du dernier relevé affichée (UTC)')
+  const options = m.getByRole('button', { name: "Autres options d'affichage" })
+  await options.click()
+  check(/Mis à jour à \d\d:\d\d UTC/.test(await m.locator('.deroulant-panneau').innerText()), 'heure du dernier relevé affichée (UTC)')
   const lists = []
   m.on('request', (r) => { if (/\/api\/v1\/tickets\?.*limit=\d+/.test(r.url())) lists.push(r.url()) })   // la liste, pas la synthèse
   await m.getByRole('button', { name: 'Actualiser' }).click()
@@ -117,7 +119,8 @@ export default async ({ stack, BASE, check, login }) => {
   await a.locator('.bell-panel li button').first().click()
   await a.waitForURL(/\/tickets\/ACME-/)
   await a.goto(`${BASE}/tickets`)
-  await a.getByRole('button', { name: 'Mes tickets' }).click()
+  await a.getByRole('button', { name: /^Vue :/ }).click()
+  await a.getByRole('button', { name: 'Mes tickets', exact: true }).click()
   await until(async () => (await a.locator('tbody tr').count()) === 2, '2 lignes')
   check(true, 'vue Mes tickets')
   // modèle visible côté ticket

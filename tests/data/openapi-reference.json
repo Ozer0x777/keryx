@@ -322,7 +322,7 @@
    "/api/v1/tickets": {
     "get": {
      "summary": "List Tickets",
-     "description": "File des tickets. `status` accepte plusieurs statuts séparés par des virgules (« à qualifier » = nouveau et\nen évaluation) ; `severity` filtre sur la gravité qualifiée ou, à défaut, sur la criticité initiale ; les tris\n`criticite` et `gravite` suivent l'ordre métier Critique > Élevée > Moyenne > Faible, pas l'ordre alphabétique.\n`critical_unassigned`, `awaiting_client` et `incomplete` : vues de priorisation de l'équipe (ADR-0025), refusées\nau client. Tri `echeance` (équipe seulement) : échéance de qualification ou de résolution la plus proche d'abord,\ndépassées en tête, tickets sans échéance (clos) à la fin.",
+     "description": "File des tickets. `status` accepte plusieurs statuts séparés par des virgules (« à qualifier » = nouveau et\nen évaluation) ; `severity` filtre sur la gravité qualifiée ou, à défaut, sur la criticité initiale ; les tris\n`criticite` et `gravite` suivent l'ordre métier Critique > Élevée > Moyenne > Faible, pas l'ordre alphabétique.\n`critical_unassigned`, `awaiting_client` et `incomplete` : vues de priorisation de l'équipe (ADR-0025), refusées\nau client. Tri `echeance` (équipe seulement) : échéance de qualification ou de résolution la plus proche d'abord,\ndépassées en tête, tickets sans échéance (clos) à la fin.\nFiltres de la console (ADR-0050) : `client` et `criticite` (criticité initiale) acceptent plusieurs valeurs séparées\npar des virgules, `regle` et `agent` (nom de la machine) une valeur exacte ; `vu_depuis` et `vu_avant` bornent la\ndernière occurrence (sans fuseau : UTC). Un client hors de la portée du compte ne rend rien.",
      "operationId": "list_tickets_api_v1_tickets_get",
      "parameters": [
       {
@@ -349,7 +349,8 @@
        "schema": {
         "anyOf": [
          {
-          "type": "string"
+          "type": "string",
+          "maxLength": 2000
          },
          {
           "type": "null"
@@ -479,6 +480,91 @@
        }
       },
       {
+       "name": "criticite",
+       "in": "query",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 60
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Criticite"
+       }
+      },
+      {
+       "name": "regle",
+       "in": "query",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 64
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Regle"
+       }
+      },
+      {
+       "name": "agent",
+       "in": "query",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string",
+          "maxLength": 200
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Agent"
+       }
+      },
+      {
+       "name": "vu_depuis",
+       "in": "query",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string",
+          "format": "date-time"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Vu Depuis"
+       }
+      },
+      {
+       "name": "vu_avant",
+       "in": "query",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string",
+          "format": "date-time"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Vu Avant"
+       }
+      },
+      {
        "name": "sort",
        "in": "query",
        "required": false,
@@ -571,7 +657,7 @@
         "anyOf": [
          {
           "type": "string",
-          "maxLength": 16
+          "maxLength": 2000
          },
          {
           "type": "null"
@@ -18238,7 +18324,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "d0ea0ebc8db287e310522157fbee10378fc59d7ddf35a4aa4a7e2f05b3cefc5f",
+   "openapi_et_routes_sha256": "605df7e2f2d6e9ad4e163f6e76b3918e4822a009ba98ddc00cad44cadd317c40",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -18312,7 +18398,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "d0ea0ebc8db287e310522157fbee10378fc59d7ddf35a4aa4a7e2f05b3cefc5f",
+   "openapi_et_routes_sha256": "605df7e2f2d6e9ad4e163f6e76b3918e4822a009ba98ddc00cad44cadd317c40",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

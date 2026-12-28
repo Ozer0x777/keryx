@@ -27,6 +27,7 @@ export default async ({ BASE, check, login }) => {
     const opened = role === 'manager' ? ['/tickets', 'Enregistrer ce filtre'] : role === 'admin' ? ['/admin/comptes', /^Modifier le compte/] : null
     if (opened) {
       await page.goto(`${BASE}${opened[0]}`)
+      if (role === 'manager') await page.getByRole('button', { name: /^Vue :/ }).click()
       await page.getByRole('button', { name: opened[1] }).first().click()
       await page.locator('dialog[open]').waitFor()
       if (role === 'manager') await page.locator('dialog[open] button[type=submit]').click()   // nom vide : la validation en ligne s'affiche, le dialogue reste ouvert

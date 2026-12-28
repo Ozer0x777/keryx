@@ -6,6 +6,7 @@ Les écritures sur un ticket sont dans keryx/routes_traitement.py.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from fastapi import Depends, HTTPException, Query
@@ -96,11 +97,16 @@ def register(app, ctx) -> None:
                         vide(Ticket.mode_operatoire), vide(Ticket.perimetre)))
 
     @app.get("/api/v1/tickets")
-    def list_tickets(status: str | None = Query(default=None, max_length=200), client: str | None = None,
+    def list_tickets(status: str | None = Query(default=None, max_length=200),
+                     client: str | None = Query(default=None, max_length=2000),
                      rex_en_attente: bool = False, awaiting_client: bool = False, incomplete: bool = False,
                      critical_unassigned: bool = False, a_decider: bool = False,
                      q: str | None = Query(default=None, max_length=200), assignee: str | None = None,
                      overdue: bool = False, crisis: bool = False, severity: str | None = Query(default=None, max_length=20),
+                     criticite: str | None = Query(default=None, max_length=60),
+                     regle: str | None = Query(default=None, max_length=64),
+                     agent: str | None = Query(default=None, max_length=200),
+                     vu_depuis: datetime | None = None, vu_avant: datetime | None = None,
                      sort: str = "created", order: str = "desc",
                      limit: int = 100, offset: int = 0,
                      user: User = Depends(current_user), db: DbSession = Depends(get_db)):
@@ -109,7 +115,10 @@ def register(app, ctx) -> None:
         `criticite` et `gravite` suivent l'ordre métier Critique > Élevée > Moyenne > Faible, pas l'ordre alphabétique.
         `critical_unassigned`, `awaiting_client` et `incomplete` : vues de priorisation de l'équipe (ADR-0025), refusées
         au client. Tri `echeance` (équipe seulement) : échéance de qualification ou de résolution la plus proche d'abord,
-        dépassées en tête, tickets sans échéance (clos) à la fin."""
+        dépassées en tête, tickets sans échéance (clos) à la fin.
+        Filtres de la console (ADR-0050) : `client` et `criticite` (criticité initiale) acceptent plusieurs valeurs séparées
+        par des virgules, `regle` et `agent` (nom de la machine) une valeur exacte ; `vu_depuis` et `vu_avant` bornent la
+        dernière occurrence (sans fuseau : UTC). Un client hors de la portée du compte ne rend rien."""
         limit, offset = max(1, min(limit, 500)), max(0, offset)
         if user.role == "admin":
             raise HTTPException(403, "Le rôle Admin n'a pas accès au contenu des tickets.")
@@ -118,16 +127,20 @@ def register(app, ctx) -> None:
         tenants = {t.id: t for t in user.tenants}
         ids = list(tenants)
         if client:
-            ids = [i for i, t in tenants.items() if t.key == client.upper()]
+            cles = {c.strip().upper() for c in client.split(",")}
+            ids = [i for i, t in tenants.items() if t.key in cles]
         # Rang d'une gravité : Faible = 1 … Critique = 4 ; 0 quand elle n'est pas encore fixée (gravité avant qualification).
         rank = lambda col: case({s: i for i, s in enumerate(SEVERITIES, start=1)}, value=col, else_=0)  # noqa: E731
-        sort_cols = {"created": Ticket.created_at, "updated": Ticket.updated_at, "detected": Ticket.detected_at,
+        sort_cols = {"created": Ticket.created_at, "updated": Ticket.updated_at, "last_seen": Ticket.last_seen_at, "detected": Ticket.detected_at,
                      "ref": Ticket.seq, "status": Ticket.status, "occurrences": Ticket.occurrences,
                      "criticite": rank(Ticket.criticite_initiale), "gravite": rank(Ticket.gravite)}
         if (sort not in sort_cols and sort != "echeance") or order not in ("asc", "desc"):
             raise HTTPException(422, f"Tri attendu parmi : {', '.join([*sort_cols, 'echeance'])} ; ordre asc ou desc.")
         if severity and severity not in SEVERITIES:
             raise HTTPException(422, f"Gravité attendue parmi : {', '.join(SEVERITIES)}.")
+        criticites = [c.strip() for c in (criticite or "").split(",") if c.strip()]
+        if any(c not in SEVERITIES for c in criticites):
+            raise HTTPException(422, f"Criticité attendue parmi : {', '.join(SEVERITIES)}.")
         col = sort_cols.get(sort, Ticket.created_at)
         query = select(Ticket).where(Ticket.tenant_id.in_(ids)).order_by(col.asc() if order == "asc" else col.desc(),
                                                                        Ticket.id.desc())
@@ -136,6 +149,16 @@ def register(app, ctx) -> None:
             query = query.where(Ticket.status.in_(statuses))
         if severity:
             query = query.where(func.coalesce(Ticket.gravite, Ticket.criticite_initiale) == severity)
+        if criticites:
+            query = query.where(Ticket.criticite_initiale.in_(criticites))
+        if regle:
+            query = query.where(Ticket.rule_id == regle)
+        if agent:
+            query = query.where(Ticket.agent_name == agent)
+        if vu_depuis:
+            query = query.where(Ticket.last_seen_at >= as_utc(vu_depuis))
+        if vu_avant:
+            query = query.where(Ticket.last_seen_at < as_utc(vu_avant))
         if rex_en_attente:
             query = query.where(Ticket.status == "cloture", Ticket.rex_required.is_(True))
         if crisis:
@@ -196,7 +219,7 @@ def register(app, ctx) -> None:
                 "total": total}
 
     @app.get("/api/v1/tickets/counts")
-    def ticket_counts(client: str | None = Query(default=None, max_length=16),
+    def ticket_counts(client: str | None = Query(default=None, max_length=2000),
                       user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         """Compteurs de la file pour l'équipe (cartes de synthèse) : tickets par statut, tickets ouverts par gravité
         (qualifiée ou, à défaut, criticité initiale), en retard, retours d'expérience en attente. Mêmes clients que la
@@ -204,7 +227,8 @@ def register(app, ctx) -> None:
         journal d'audit ; la lecture de la liste, elle, reste tracée (`ticket.list`)."""
         require_role(user, "analyst", "manager")   # ni l'Admin (aucun accès aux tickets), ni le client (pas d'échéances internes)
         tenants = {t.id: t for t in user.tenants}
-        ids = [i for i, t in tenants.items() if not client or t.key == client.upper()]
+        cles = {c.strip().upper() for c in (client or "").split(",") if c.strip()}
+        ids = [i for i, t in tenants.items() if not cles or t.key in cles]
         mine = Ticket.tenant_id.in_(ids)
         open_statuses = ("nouveau", "en_evaluation", "en_reponse")
         by_status = dict(db.execute(select(Ticket.status, func.count()).where(mine).group_by(Ticket.status)).all())

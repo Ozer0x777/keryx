@@ -20,6 +20,7 @@ export default [
     rules: {
       'react/jsx-uses-vars': 'error',
       'react/jsx-uses-react': 'error',
+      'react/jsx-no-undef': 'error',   // no-undef ne voit pas les composants : un import oublié ne se verrait qu'à l'écran
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
     },

@@ -2,18 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api.js'
 import { useAuth } from '../App.jsx'
-import { Severity, Status, Tlp } from '../components/Badges.jsx'
+import { Severity, Tlp } from '../components/Badges.jsx'
 import { StatutClient } from '../components/ClientVue.jsx'
 import { useConfirm } from '../components/Confirm.jsx'
+import { BarreFiltres, MenuColonnes, TableEquipe } from '../components/FileEquipe.jsx'
+import Menu from '../components/Menu.jsx'
 import Pager from '../components/Pager.jsx'
 import ShortcutsHelp from '../components/ShortcutsHelp.jsx'
 import { useShortcuts } from '../shortcuts.js'
-import { dureeLisible, utcClock } from '../dates.js'
+import { COLONNES, garderColonnes, lireColonnes } from '../colonnes.js'
+import { utcClock } from '../dates.js'
 import { t as tr } from '../i18n.js'
 import { formatUtc, STATUS } from '../labels.js'
 import {
-  cardActive, cardPatch, DEFAULTS, RESOLVED_STATUSES, filtersFromSearch, filtersToSearch, OPEN_STATUSES, pageInfo, PER_PAGE, rememberQueue,
-  SEVERITIES, TO_QUALIFY,
+  bornesPeriode, cardActive, cardPatch, DEFAULTS, RESOLVED_STATUSES, filtersFromSearch, filtersToSearch, OPEN_STATUSES, pageInfo, PER_PAGE,
+  rememberQueue, SEVERITIES, TO_QUALIFY, TRI_EQUIPE,
 } from '../queue.js'
 
 const REFRESH_MS = 45000
@@ -36,38 +39,6 @@ const PRIORITIES = [
   { label: 'En attente du client', hint: 'sa réponse n\'est pas arrivée', patch: { awaiting_client: true }, count: (c) => c.awaiting_client },
   { label: 'Dossiers incomplets', hint: 'gravité, assigné ou synthèse manquants', patch: { incomplete: true }, count: (c) => c.incomplete },
 ]
-
-const ago = (iso) => (iso ? tr('il y a {d}', { d: dureeLisible((Date.now() - new Date(iso).getTime()) / 1000) }) : '')
-const DEFAULT_TLP = 'TLP:AMBER'          // marquage d'un client sans plancher
-
-// Échéance la plus proche (qualification ou résolution) : temps restant, en couleur ; dépassée en rouge.
-export function Echeance({ t }) {
-  const cands = [['qualifier', t.due_qualification], ['résoudre', t.due_resolution]].filter(([, d]) => d)
-  if (!cands.length) return <span className="sla none">—</span>
-  const [what, due] = cands.reduce((a, b) => (a[1] <= b[1] ? a : b))
-  const left = (new Date(due).getTime() - Date.now()) / 1000
-  const cls = left < 0 ? 'late' : left < 2 * 3600 ? 'warn' : 'ok'
-  const text = left < 0 ? tr('{w} : dépassée de {d}', { w: tr(what), d: dureeLisible(-left) }) : tr('{w} : {d}', { w: tr(what), d: dureeLisible(left) })
-  return <span className={`sla ${cls}`} title={`${tr(what)} ${tr('avant')} ${due.replace('T', ' ').slice(0, 16)} UTC`}>{text}</span>
-}
-
-// Assigné en initiales (nom complet en infobulle et pour les lecteurs d'écran) ; cercle en pointillé si personne.
-function Avatar({ name }) {
-  if (!name) return <span className="av empty" title={tr('Non assigné')}><span aria-hidden="true">?</span><span className="sr-only">{tr('Non assigné')}</span></span>
-  const ini = name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
-  return <span className="av" title={name}><span aria-hidden="true">{ini}</span><span className="sr-only">{name}</span></span>
-}
-
-// Contexte sous le titre : agent, adresse, client (si plusieurs) ; TLP seulement s'il diffère du plancher du client.
-function Contexte({ t, multi }) {
-  const tlpDiff = t.tlp !== (t.tlp_plancher || DEFAULT_TLP)
-  return (
-    <span className="ctx">
-      {[t.agent_name, t.agent_ip, multi ? t.client : null].filter(Boolean).join(' · ')}
-      {tlpDiff && <> <Tlp value={t.tlp} /></>}
-    </span>
-  )
-}
 
 function SortHeader({ label, col, filters, set, className }) {
   const on = filters.sort === col
@@ -98,10 +69,10 @@ export default function Tickets() {
   const { me } = useAuth()
   const isClient = me.role === 'client'
   const [search, setSearch] = useSearchParams()
-  // Équipe : la file est triée par échéance tant qu'aucun tri n'est choisi ; le client garde le tri par date.
+  // Équipe : la file est triée par dernière occurrence tant qu'aucun tri n'est choisi (ADR-0050) ; le client, par date.
   const filters = useMemo(() => {
     const f = filtersFromSearch(search)
-    return !isClient && !search.has('sort') ? { ...f, sort: 'echeance', order: 'asc' } : f
+    return !isClient && !search.has('sort') ? { ...f, ...TRI_EQUIPE } : f
   }, [search, isClient])
   const [items, setItems] = useState(null)
   const [counts, setCounts] = useState(null) // synthèse : compteurs de tous les tickets visibles, indépendants des filtres
@@ -115,7 +86,6 @@ export default function Tickets() {
   const [updatedAt, setUpdatedAt] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
   const [ask, dialog] = useConfirm()
-  const selectAll = useRef(null)
   const request = useRef(0)
   const lastLoad = useRef(0)
 
@@ -127,9 +97,11 @@ export default function Tickets() {
   const key = search.toString()
   const params = useMemo(() => {
     const f = filtersFromSearch(key)
-    if (!isClient && !new URLSearchParams(key).has('sort')) { f.sort = 'echeance'; f.order = 'asc' }   // tri par défaut de l'équipe
+    if (!isClient && !new URLSearchParams(key).has('sort')) Object.assign(f, TRI_EQUIPE)   // tri par défaut de l'équipe
     return { ...f, rex_en_attente: f.rex_en_attente || undefined, overdue: f.overdue || undefined,
       critical_unassigned: f.critical_unassigned || undefined, awaiting_client: f.awaiting_client || undefined,
+      // La période est traduite en dates à chaque relevé (voir reload) : une fenêtre de 24 h glisse avec l'heure.
+      criticite: f.criticite || undefined, regle: f.regle || undefined, agent: f.agent || undefined,
       incomplete: f.incomplete || undefined, a_decider: f.a_decider || undefined, limit: Number(f.per_page), offset: (Number(f.page) - 1) * Number(f.per_page) }
   }, [key, isClient])
 
@@ -139,7 +111,8 @@ export default function Tickets() {
     const n = ++request.current
     setRefreshing(true)
     try {
-      const r = await api('/tickets', { params })
+      const { periode, du, au, ...criteres } = params
+      const r = await api('/tickets', { params: { ...criteres, ...bornesPeriode({ periode, du, au }) } })
       if (n !== request.current) return
       const pi = pageInfo(r.total ?? r.items.length, params.offset / params.limit + 1, params.limit)
       if (pi.page !== params.offset / params.limit + 1) {
@@ -183,11 +156,11 @@ export default function Tickets() {
   }, [isClient])
 
   // Un filtre, un tri ou une vue qui change ramène à la première page ; changer de page garde l'historique (Précédent).
-  // Le tri par défaut de l'équipe (échéance, ordre croissant) n'est pas écrit dans l'URL : sans filtre, l'URL reste vide.
-  const base = isClient ? DEFAULTS : { ...DEFAULTS, sort: 'echeance', order: 'asc' }
+  // Le tri par défaut de l'équipe (dernière occurrence d'abord) n'est pas écrit dans l'URL : sans filtre, l'URL reste vide.
+  const base = isClient ? DEFAULTS : { ...DEFAULTS, ...TRI_EQUIPE }
   const toSearch = (f) => {
     const out = filtersToSearch(f)
-    if (!isClient && f.sort === 'echeance' && f.order === 'asc') { delete out.sort; delete out.order }
+    if (!isClient && f.sort === TRI_EQUIPE.sort && f.order === TRI_EQUIPE.order) { delete out.sort; delete out.order }
     else if (!isClient && f.sort === DEFAULTS.sort && f.order === DEFAULTS.order) { out.sort = f.sort }   // choix explicite
     return out
   }
@@ -195,6 +168,9 @@ export default function Tickets() {
   const [compact, setCompact] = useState(() => { try { return localStorage.getItem('keryx_densite') === 'compacte' } catch { return false } })
   const toggleDensite = () => { const v = !compact; setCompact(v); try { localStorage.setItem('keryx_densite', v ? 'compacte' : 'confortable') } catch { /* stockage indisponible */ } }
   const [aide, setAide] = useState(false)
+  // Largeur et visibilité des colonnes, mémorisées par navigateur ; pendant un glissement, l'écriture attend le relâchement.
+  const [prefs, setPrefsEtat] = useState(lireColonnes)
+  const setPrefs = (p, garder = true) => { setPrefsEtat(p); if (garder) garderColonnes(p) }
   const shortcuts = useMemo(() => {
     const liens = () => [...document.querySelectorAll('table.queue tbody tr td.mono a')]
     const bouger = (pas) => {
@@ -203,7 +179,7 @@ export default function Tickets() {
       const n = l[Math.min(l.length - 1, Math.max(0, i < 0 ? 0 : i + pas))]
       n.focus(); n.closest('tr')?.scrollIntoView({ block: 'nearest' })
     }
-    return { j: () => bouger(1), k: () => bouger(-1), '/': () => document.querySelector('.filters input[type=search]')?.focus(), '?': () => setAide(true) }
+    return { j: () => bouger(1), k: () => bouger(-1), '/': () => document.querySelector('.file-recherche input')?.focus(), '?': () => setAide(true) }
   }, [])
   useShortcuts(shortcuts, !isClient)
   const apply = (next) => { setPicked(new Set()); setMsg(''); setSearch(toSearch({ ...next, page: '1' }), { replace: true }) }
@@ -235,8 +211,6 @@ export default function Tickets() {
   const toggle = (ref) => setPicked((s) => { const n = new Set(s); n.has(ref) ? n.delete(ref) : n.add(ref); return n })
   const pageRefs = (items || []).map((t) => t.ref)
   const allPicked = pageRefs.length > 0 && pageRefs.every((ref) => picked.has(ref))
-  const somePicked = pageRefs.some((ref) => picked.has(ref))
-  useEffect(() => { if (selectAll.current) selectAll.current.indeterminate = somePicked && !allPicked }, [somePicked, allPicked])
   const toggleAll = () => setPicked(allPicked ? new Set() : new Set(pageRefs))
 
   const bulkAssign = async (username) => {
@@ -270,26 +244,57 @@ export default function Tickets() {
     ...Object.entries(STATUS).map(([k, v]) => [k, v.label]),
   ]
   const multi = me.clients.length > 1
-  const cols = isClient ? 5 : 10
+  const cols = 5
+  const vue = VIEWS.find(([, a]) => a === filters.assignee)?.[0]
+  const triActif = COLONNES.find((c) => c.tri === filters.sort)
   // Marquage le plus courant des tickets affichés (C08) : dit une fois ; une ligne ne le montre que s'il en diffère. Le
   // plancher du client (politique interne) n'est jamais exposé.
   const tlpCourant = useMemo(() => { const n = {}; for (const x of items || []) n[x.tlp] = (n[x.tlp] || 0) + 1; return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || '' }, [items])
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h1>{isClient ? tr('Mes incidents') : tr('File des tickets')}</h1>
-          <p className="muted">{isClient
-            ? tr('Les incidents de votre organisation suivis par le SOC.')
-            : tr('Clients affectés : {clients}', { clients: me.clients.map((c) => c.name).join(', ') || tr('aucun') })}</p>
-        </div>
-        {!isClient && (
-          <div className="segmented" role="group" aria-label={tr('Type de vue')}>
-            <Link to="/tickets" className="on" aria-current="page">{tr('Liste')}</Link>
-            <Link to="/kanban">{tr("Kanban")}</Link>
+      {isClient ? (
+        <header className="page-head">
+          <div>
+            <h1>{tr('Mes incidents')}</h1>
+            <p className="muted">{tr('Les incidents de votre organisation suivis par le SOC.')}</p>
           </div>
-        )}
-      </header>
+        </header>
+      ) : (
+        <header className="file-tete">
+          <h1>{tr('Tickets')}</h1>
+          <form className="file-recherche" role="search" onSubmit={(e) => { e.preventDefault(); set({ q: draftQ.trim() }) }}>
+            <input type="search" aria-label={tr('Recherche')} value={draftQ} onChange={(e) => setDraftQ(e.target.value)}
+              placeholder={tr('ex. ACME-12, ip:185.220.101.4, compte:admin, ou un mot')}
+              title={tr('Par champ : ip:, hote:, agent:, regle:, compte:, hash:, domaine:, ref: ; ou texte libre (titre, description, alerte brute, commentaires).')} />
+          </form>
+          <div className="file-outils">
+            <Menu label={<>{tr('Vue : {vue}', { vue: tr(vue || 'Tous') })} <span aria-hidden="true">▾</span></>} nom={tr('Vue : {vue}', { vue: tr(vue || 'Tous') })} aligne="droite">
+              {(fermer) => (<>
+                {VIEWS.map(([label, assignee]) => (
+                  <button type="button" key={label} aria-pressed={filters.assignee === assignee} onClick={() => { set({ assignee }); fermer() }}>{tr(label)}</button>
+                ))}
+                {saved.length > 0 && <span className="muted small deroulant-titre">{tr('Mes filtres')}</span>}
+                {saved.map((f) => (
+                  <span key={f.id} className="row between">
+                    <button type="button" className="grow" onClick={() => { apply({ ...base, ...f.params }); fermer() }}>{f.name}</button>
+                    <button type="button" className="x" aria-label={tr('Supprimer le filtre {name}', { name: f.name })} onClick={() => { fermer(); dropFilter(f) }}>×</button>
+                  </span>
+                ))}
+                <button type="button" className="deroulant-separe" onClick={() => { fermer(); saveFilter() }}>{tr('Enregistrer ce filtre')}</button>
+              </>)}
+            </Menu>
+            <MenuColonnes prefs={prefs} setPrefs={setPrefs} />
+            <Menu label={<span aria-hidden="true">⋯</span>} nom={tr("Autres options d'affichage")} aligne="droite">
+              {(fermer) => (<>
+                <button type="button" aria-pressed={compact} onClick={toggleDensite} title={tr('Lignes plus serrées, pour les écrans de supervision')}>{compact ? tr('Affichage compact') : tr('Affichage confortable')}</button>
+                <button type="button" onClick={() => { fermer(); reload() }} disabled={refreshing} title={tr('Relevé automatique toutes les 45 s quand cet onglet est affiché')}>{tr('Actualiser')}</button>
+                <button type="button" onClick={() => { fermer(); setAide(true) }}>{tr('Raccourcis clavier')}</button>
+                <span className="muted small deroulant-titre">{updatedAt ? tr('Mis à jour à {h}', { h: utcClock(updatedAt) }) : ''}</span>
+              </>)}
+            </Menu>
+          </div>
+        </header>
+      )}
 
       {!isClient && (
         <>
@@ -297,22 +302,6 @@ export default function Tickets() {
             {[...CARDS, ...PRIORITIES].map((c) => <StatCard key={c.label} c={c} counts={counts} filters={filters} set={set} />)}
           </section>
         </>
-      )}
-
-      {!isClient && (
-        <div className="row wrap gap views" role="group" aria-label={tr('Vues')}>
-          {VIEWS.map(([label, assignee]) => (
-            <button type="button" key={label} className={`vchip${filters.assignee === assignee ? ' on' : ''}`} aria-pressed={filters.assignee === assignee}
-              onClick={() => set({ assignee })}>{tr(label)}</button>
-          ))}
-          {saved.length > 0 && <span className="muted small">{tr('Filtres :')}</span>}
-          {saved.map((f) => (
-            <span key={f.id} className="vchip saved">
-              <button type="button" className="link" onClick={() => apply({ ...base, ...f.params })}>{f.name}</button>
-              <button type="button" className="x" aria-label={tr('Supprimer le filtre {name}', { name: f.name })} onClick={() => dropFilter(f)}>×</button>
-            </span>
-          ))}
-        </div>
       )}
 
       {isClient && (
@@ -324,12 +313,19 @@ export default function Tickets() {
           })}
         </div>
       )}
-      <section className="filters" aria-label={tr('Filtres')}>
+      {!isClient && (
+        <BarreFiltres filters={filters} set={set} reset={() => apply(base)} clients={me.clients} statuts={statusChoices}>
+          <span className="list-count" role="status">{items === null ? tr('Chargement…') : total > items.length
+          ? tr('Tickets {from} à {to} sur {total}', { from: pages.from, to: pages.to, total })
+          : tr('{n} ticket(s)', { n: items.length })}</span>
+          {triActif && <span className="muted small">{tr('tri : {nom}', { nom: tr(triActif.label) })} {filters.order === 'asc' ? '↑' : '↓'}</span>}
+        </BarreFiltres>
+      )}
+      {isClient && <section className="filters" aria-label={tr('Filtres')}>
         <form className="filter grow" role="search" onSubmit={(e) => { e.preventDefault(); set({ q: draftQ.trim() }) }}>
           <label>{tr('Recherche')}
             <input type="search" value={draftQ} onChange={(e) => setDraftQ(e.target.value)}
-              placeholder={isClient ? tr('Titre, règle, agent, IP, commentaire…') : tr('ex. ACME-12, ip:185.220.101.4, compte:admin, ou un mot')}
-              title={isClient ? undefined : tr('Par champ : ip:, hote:, agent:, regle:, compte:, hash:, domaine:, ref: ; ou texte libre (titre, description, alerte brute, commentaires).')} />
+              placeholder={tr('Titre, règle, agent, IP, commentaire…')} />
           </label>
         </form>
         <label className="filter">{tr('Statut')}
@@ -354,24 +350,21 @@ export default function Tickets() {
         )}
         <div className="row gap">
           <button type="button" onClick={() => apply(base)}>{tr('Réinitialiser')}</button>
-          {!isClient && <button type="button" onClick={saveFilter}>{tr('Enregistrer ce filtre')}</button>}
         </div>
-      </section>
+      </section>}
 
       {error && <p className="error" role="alert">{error}</p>}
       {dialog}
 
-      <div className="row wrap gap between list-bar">
+      {isClient && <div className="row wrap gap between list-bar">
         <p className="list-count" role="status">{items === null ? tr('Chargement…') : total > items.length
           ? tr('Tickets {from} à {to} sur {total}', { from: pages.from, to: pages.to, total })
           : tr('{n} ticket(s)', { n: items.length })}</p>
         <div className="row gap refresh">
-          {!isClient && <button type="button" className="small-btn" aria-pressed={compact} onClick={toggleDensite} title={tr('Lignes plus serrées, pour les écrans de supervision')}>{compact ? tr('Affichage compact') : tr('Affichage confortable')}</button>}
-          {!isClient && <button type="button" className="small-btn" onClick={() => setAide(true)} aria-label={tr('Raccourcis clavier')}>?</button>}
           <span className="muted small">{updatedAt ? tr('Mis à jour à {h}', { h: utcClock(updatedAt) }) : ''}</span>
           <button type="button" className="small-btn" onClick={reload} disabled={refreshing} title={tr('Relevé automatique toutes les 45 s quand cet onglet est affiché')}>{tr('Actualiser')}</button>
         </div>
-      </div>
+      </div>}
       <p className="live" role="status">{msg}</p>
 
       {picked.size > 0 && (
@@ -391,34 +384,23 @@ export default function Tickets() {
       <div className="table-wrap card">
         {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['j', tr('Ticket suivant')], ['k', tr('Ticket précédent')], ['Entrée', tr('Ouvrir le ticket')], ['/', tr('Rechercher')], ['?', tr('Cette aide')]]} />}
         {isClient && items?.length > 0 && <p className="muted small marking-note">{tr('Marquage de vos incidents : {tlp}, sauf mention contraire sur la ligne.', { tlp: tlpCourant })}</p>}
-        <table className={`grid ${isClient ? 'queue-client' : 'queue'}${compact ? ' compact' : ''}`}>
+        {!isClient ? (
+          <TableEquipe items={items} filters={filters} set={set} reset={() => apply(base)} picked={picked} toggle={toggle} toggleAll={toggleAll}
+            compact={compact} prefs={prefs} setPrefs={setPrefs} />
+        ) : <table className="grid queue-client">
           <thead>
             <tr>
-              {isClient ? (<>
                 {/* Portail client (C02) : référence, incident en mots de client, statut, priorité, dernière mise à jour. */}
                 <SortHeader label={tr('Réf.')} col="ref" filters={filters} set={set} /><th scope="col">{tr('Incident')}</th>
                 <th scope="col">{tr('Statut')}</th>
                 <SortHeader label={tr('Priorité')} col="gravite" filters={filters} set={set} />
                 <SortHeader label={tr('Mis à jour')} col="updated" filters={filters} set={set} />
-              </>) : (<>
-                {/* Équipe : contexte sous le titre, règle, criticité, gravité, occurrences, statut, échéance, assigné. */}
-                <th scope="col" className="pick"><input ref={selectAll} type="checkbox" aria-label={tr('Sélectionner tous les tickets affichés')} checked={allPicked} disabled={pageRefs.length === 0} onChange={toggleAll} /></th>
-                <SortHeader label={tr('Réf.')} col="ref" filters={filters} set={set} /><th scope="col">{tr('Incident')}</th>
-                <th scope="col">{tr('Règle')}</th>
-                <SortHeader label={tr('Criticité')} col="criticite" filters={filters} set={set} />
-                <SortHeader label={tr('Gravité')} col="gravite" filters={filters} set={set} />
-                <SortHeader label={tr('Occur.')} col="occurrences" filters={filters} set={set} className="num" />
-                <SortHeader label={tr('Statut')} col="status" filters={filters} set={set} />
-                <SortHeader label={tr('Échéance')} col="echeance" filters={filters} set={set} />
-                <th scope="col"><span className="sr-only">{tr('Assigné')}</span></th>
-              </>)}
             </tr>
           </thead>
           <tbody>
             {items === null && <tr><td colSpan={cols} className="muted">{tr('Chargement…')}</td></tr>}
             {items?.length === 0 && <tr><td colSpan={cols} className="muted">{tr('Aucun ticket ne correspond.')} <button type="button" className="link" onClick={() => apply(base)}>{tr('Retirer tous les filtres')}</button></td></tr>}
             {items?.map((t) => (
-              isClient ? (
               <tr key={t.ref} className={t.a_decider ? 'a-decider' : ''}>
                 <td className="mono"><Link to={`/tickets/${encodeURIComponent(t.ref)}`}>{t.ref}</Link></td>
                 <td className="title-cell"><span className="strong">{t.titre_client || t.title}</span>
@@ -427,30 +409,15 @@ export default function Tickets() {
                 <td><Severity value={t.gravite || t.criticite_initiale} /></td>
                 <td className="small">{formatUtc(t.updated_at)}</td>
               </tr>
-              ) : (
-              <tr key={t.ref} className={t.overdue ? 'overdue' : ''}>
-                <td className="pick"><input type="checkbox" aria-label={tr('Sélectionner {ref}', { ref: t.ref })} checked={picked.has(t.ref)} onChange={() => toggle(t.ref)} /></td>
-                <td className="mono"><Link to={`/tickets/${encodeURIComponent(t.ref)}`}>{t.ref}</Link></td>
-                <td className="title-cell"><span className="strong">{t.title}</span>{t.crisis && <> <span className="pill danger">{tr("CRISE")}</span></>}{t.rex_en_attente && <> <span className="pill warn">{tr("REX")}</span></>}
-                  <Contexte t={t} multi={multi} /></td>
-                <td><span className="rule-chip mono">{t.rule_id || '—'}</span></td>
-                <td><Severity value={t.criticite_initiale} /></td>
-                <td>{t.gravite ? <Severity value={t.gravite} /> : <span className="muted">—</span>}</td>
-                <td className="num"><span className="mono">{t.occurrences}</span><span className="occ-last">{ago(t.last_seen_at)}</span></td>
-                <td><Status value={t.status} /></td>
-                <td><Echeance t={t} /></td>
-                <td><Avatar name={t.assignee} /></td>
-              </tr>
-              )
             ))}
           </tbody>
-        </table>
+        </table>}
       </div>
       {items !== null && (total > Number(PER_PAGE[0]) || pages.pages > 1) && (
         <Pager info={pages} label={tr('Pages de la liste')} onPage={goPage} perPage={filters.per_page}
           perPageOptions={PER_PAGE} onPerPage={(v) => set({ per_page: v })} perPageLabel={tr('Tickets par page')} />
       )}
-      <p className="muted small">{tr('Criticité initiale calculée depuis le niveau de règle Wazuh · gravité fixée à la qualification.')}</p>
+      {isClient && <p className="muted small">{tr('Criticité initiale calculée depuis le niveau de règle Wazuh · gravité fixée à la qualification.')}</p>}
     </>
   )
 }

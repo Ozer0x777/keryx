@@ -5,7 +5,7 @@ export default async ({ BASE, check, login }) => {
   await m.goto(`${BASE}/tickets`); await m.waitForSelector('tbody tr')
   const overflow = await m.evaluate(() => { const w = document.querySelector('.table-wrap'); return w.scrollWidth - w.clientWidth })
   check(overflow <= 1, `liste des tickets : aucun défilement horizontal à 1400 px (débordement ${overflow} px)`)
-  const bottoms = await m.evaluate(() => [...document.querySelectorAll('.filters input[type=search], .filters select, .filters > .row button')].map((e) => Math.round(e.getBoundingClientRect().bottom)))
+  const bottoms = await m.evaluate(() => [...document.querySelectorAll('.file-barre .periode, .file-barre .puce-ajout')].map((e) => { const r = e.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2) }))
   check(Math.max(...bottoms) - Math.min(...bottoms) <= 2, `filtres alignés sur une même ligne (écart ${Math.max(...bottoms) - Math.min(...bottoms)} px)`)
   await m.goto(`${BASE}/kanban`); await m.waitForSelector('.column')
   const kan = await m.evaluate(() => { const k = document.querySelector('.kanban'); return k.scrollWidth - k.clientWidth })

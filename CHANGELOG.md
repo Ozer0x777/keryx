@@ -4,6 +4,18 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+### Ajouté
+
+- **Console des tickets** (ADR-0050) : colonnes « Dernière occurrence », « Machine » et « Client », filtre d'un clic sur la machine, la règle, le client ou la criticité, période (1 h, 24 h, 7 j, 30 j ou dates), colonnes masquables et de largeur réglable. API : `criticite`, `regle`, `agent`, `vu_depuis`, `vu_avant` et tri `last_seen` sur `GET /api/v1/tickets` ; `client` accepte plusieurs clés.
+
+### Modifié
+
+- File de l'équipe : triée par dernière occurrence (avant : par échéance) ; la colonne « Gravité » est retirée, le nom de la machine ne figure plus dans le titre affiché. Le portail client ne change pas.
+
+### Corrigé
+
+- Un filtre enregistré depuis « Critiques non assignés », « En attente du client » ou « Dossiers incomplets » perdait son critère.
+
 ## [0.21.1] : 2026-12-24
 
 Correctif de sécurité des portails séparés, décisions de haute disponibilité du 24/12/2026 (ADR-0048, section 16) et guide aligné sur elles.
