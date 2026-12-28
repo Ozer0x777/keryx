@@ -5,6 +5,7 @@
 #   - la durée de la restauration jusqu'à une base qui répond.
 set -eu
 cd "$(dirname "$0")"
+for v in $(env | sed -n 's/^\(\(KERYX\|POSTGRES\|KEYCLOAK\|GARAGE\|COMPOSE\)_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done      # .env seul fait foi
 IMAGE=keryx-postgres:16.16-pgbackrest
 dire() { printf '%s\n' "$*"; }
 erreur() { printf 'ERREUR : %s\n' "$*" >&2; exit 1; }
@@ -24,7 +25,8 @@ JOURNAL="SELECT CASE WHEN to_regclass('audit_log') IS NULL THEN '0' ELSE (xpath(
 
 dire "1. Repère écrit dans la base, attente de son arrivée au dépôt"
 SEQ=$(sql "$JOURNAL")
-SEGMENT=$(sql "SELECT pg_walfile_name(pg_logical_emit_message(true, 'keryx-exercice', 'repere'))")
+REPERE=$(sql "SELECT pg_logical_emit_message(true, 'keryx-exercice', 'repere')")      # position du repère, relue après restauration
+SEGMENT=$(sql "SELECT pg_walfile_name('$REPERE')")
 T0=$(date +%s); PERTE=""
 while [ "$(($(date +%s) - T0))" -le 300 ]; do
     if [ "$(sql "SELECT coalesce(last_archived_wal, '') >= '$SEGMENT' FROM pg_stat_archiver")" = t ]; then PERTE=$(($(date +%s) - T0)); break; fi
@@ -33,6 +35,9 @@ done
 [ -n "$PERTE" ] || erreur "le repère n'est pas arrivé au dépôt en 300 s : l'archivage ne fonctionne pas (docker compose logs archivage postgres)."
 
 dire "2. Restauration dans le volume jetable $VOLUME"
+BESOIN=$(sql "SELECT (sum(pg_database_size(oid)) / 1024 * 1.3)::bigint FROM pg_database")
+LIBRE=$(docker run --rm --network none --user 999:999 -v "$VOLUME:/var/lib/postgresql/data" --entrypoint df "$IMAGE" -Pk /var/lib/postgresql/data | awk 'NR == 2 { print $4 }')
+[ "$LIBRE" -gt "$BESOIN" ] || erreur "place insuffisante pour l'exercice : $BESOIN Kio nécessaires, $LIBRE libres sur le disque de Docker."
 T1=$(date +%s)
 docker run --rm --network none --user 999:999 -e PGBACKREST_REPO1_CIPHER_PASS -v "$VOLUME:/var/lib/postgresql/data" -v "$DEPOT:/depot:ro" \
     --entrypoint pgbackrest "$IMAGE" --stanza=keryx restore || erreur "restauration impossible."
@@ -46,10 +51,11 @@ done
 REPRISE=$(($(date +%s) - T1))
 RESTAURE=$(sql_exercice "$JOURNAL")
 [ "$RESTAURE" -ge "$SEQ" ] || erreur "journal d'audit restauré jusqu'à l'entrée $RESTAURE, attendu au moins $SEQ."
+[ "$(sql_exercice "SELECT pg_last_wal_replay_lsn() > '$REPERE'::pg_lsn")" = t ] || erreur "le repère écrit au début de l'exercice manque dans la base restaurée."
 
 dire "
 Exercice réussi le $(date -u +%Y-%m-%dT%H:%M:%SZ)
    Écriture arrivée au dépôt en       : $PERTE s
    Base restaurée et disponible en    : $REPRISE s
-   Journal d'audit                    : entrée $RESTAURE présente (repère : $SEQ)
+   Journal d'audit                    : entrée $RESTAURE présente (au moins $SEQ attendue), repère $REPERE relu
 À consigner. La durée de reprise réelle ajoute la décision, la machine de secours et les contrôles."

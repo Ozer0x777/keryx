@@ -17,6 +17,7 @@
 #   KERYX_SORTIES      oui | non : sorties de Keryx (SMTP, horodatage, indexeur Wazuh, syslog, VirusTotal) (défaut : non)
 #   KERYX_BACKUP_COPIE répertoire d'un partage monté d'une autre machine, profil sauvegarde (défaut : pas de copie)
 #   KERYX_ARCHIVE_DEPOT archivage continu de la base : répertoire d'un partage monté (docs/archivage-continu.md) (défaut : non)
+#   KERYX_PARTAGE_LOCAL oui : accepter pour ces deux partages un système de fichiers qui n'est pas un partage réseau
 #   KERYX_PROJECT      nom du projet compose                       (défaut : keryx)
 #   KERYX_ADMIN_USER   identifiant du premier compte Admin         (défaut : admin)
 #   KERYX_IMAGE        image publiée à récupérer au lieu de construire (ex. ghcr.io/ozer0x777/keryx)
@@ -69,6 +70,8 @@ env_lire() {       # env_lire NOM : valeur de NOM dans .env (dernière définiti
 env_a() { [ -f "$ENVF" ] && grep -q "^$1=" "$ENVF"; }
 env_ajouter() {    # env_ajouter NOM VALEUR [commentaire] : ajoute seulement si NOM est absent (rien n'est modifié)
     if env_a "$1"; then return 0; fi
+    # .env modifié à la main et sans retour à la ligne final : la valeur ajoutée se collerait à la dernière.
+    if [ -s "$ENVF" ] && [ -n "$(tail -c 1 "$ENVF")" ]; then printf '\n' >> "$ENVF"; fi
     [ -n "${3:-}" ] && printf '# %s\n' "$3" >> "$ENVF"
     printf '%s=%s\n' "$1" "$2" >> "$ENVF"
 }
@@ -83,7 +86,8 @@ demander() {       # demander VARIABLE "question" "défaut" : garde la valeur d�
     [ -n "$_v" ] || _v="$3"
     eval "$1=\$_v"
 }
-controler_copie() {   # controler_copie CHEMIN [VARIABLE] : chemin absolu, monté (un autre système de fichiers que /)
+PARTAGES_ACCEPTES=""
+controler_copie() {   # controler_copie CHEMIN [VARIABLE] : chemin absolu, monté, partage réseau ou accepté explicitement
     _var=${2:-KERYX_BACKUP_COPIE}
     case "$1" in
         /*) ;;
@@ -92,6 +96,24 @@ controler_copie() {   # controler_copie CHEMIN [VARIABLE] : chemin absolu, mont�
     case "$1" in *[!A-Za-z0-9._/-]*) erreur "$_var : lettres, chiffres, « . », « _ », « - » et « / » seulement : « $1 »." ;; esac
     [ -d "$1" ] || erreur "$_var : $1 n'est pas un répertoire (partage non monté ?)."
     [ "$(stat -c %d "$1")" != "$(stat -c %d /)" ] || erreur "$_var : $1 est sur le disque système de cette machine. Monter d'abord le partage de l'autre machine à cet endroit."
+    # Une autre partition de cette machine passe le contrôle précédent : seul un partage réseau est accepté sans question.
+    _type=$(stat -f -c %T "$1")
+    case "$_type" in nfs*|smb*|cifs|ceph|lustre|gfs2|afs|v9fs) return 0 ;; esac
+    case " $PARTAGES_ACCEPTES " in *" $1 "*) return 0 ;; esac
+    dire "   $1 n'est pas un partage réseau (système de fichiers : $_type). S'il s'agit d'un disque de cette machine, ou si le"
+    dire "   partage est démonté, les sauvegardes seraient perdues avec elle."
+    _ok=$D_PARTAGE
+    demander _ok "Ce répertoire est-il bien hors de cette machine ? oui/non" non
+    [ "$_ok" = oui ] || erreur "$_var : $1 refusé. Monter le partage, ou relancer avec KERYX_PARTAGE_LOCAL=oui si le support est bien ailleurs."
+    PARTAGES_ACCEPTES="$PARTAGES_ACCEPTES $1"
+}
+# Un partage monté APRÈS le démarrage d'un conteneur lui reste invisible : il voit le répertoire vide d'en dessous.
+revoir_partage() {   # revoir_partage SERVICE TÉMOIN : redémarre le service s'il ne voit pas le témoin
+    [ -n "$(dc ps -q "$1" 2>/dev/null)" ] || return 0
+    if ! dc exec -T "$1" test -f "$2" 2>/dev/null; then
+        dire "   $1 ne voit pas le partage : il est redémarré"
+        dc restart "$1"
+    fi
 }
 a_profil() { case ",$PROFILS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 dc() { docker compose "$@"; }
@@ -152,7 +174,7 @@ D_SORTIES=${KERYX_SORTIES:-}; D_PROJET=${KERYX_PROJECT:-keryx}; D_ADMIN=${KERYX_
 D_CAPACITE=${KERYX_GARAGE_CAPACITY:-10G}; D_IMAGE=${KERYX_IMAGE:-}
 D_DEPLOIEMENT=${KERYX_DEPLOIEMENT:-}; D_PORTAIL=${KERYX_PORTAIL_CLIENT:-}
 D_SIGNATURE=${KERYX_VERIFIER_SIGNATURE:-oui}
-D_COPIE=${KERYX_BACKUP_COPIE:-}; D_ARCHIVE=${KERYX_ARCHIVE_DEPOT:-}
+D_COPIE=${KERYX_BACKUP_COPIE:-}; D_ARCHIVE=${KERYX_ARCHIVE_DEPOT:-}; D_PARTAGE=${KERYX_PARTAGE_LOCAL:-}
 for v in $(env | sed -n -e 's/^\(KERYX_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(POSTGRES_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(KEYCLOAK_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(GARAGE_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(COMPOSE_[A-Za-z0-9_]*\)=.*/\1/p'); do
@@ -171,7 +193,7 @@ if [ -f "$ENVF" ]; then
         dire "   POSTGRES_APP_PASSWORD ajouté à .env : l'API, le worker et la sauvegarde passent au rôle keryx_app."
     fi
     for paire in "KERYX_DOMAIN=$D_DOMAINE" "KERYX_HTTPS_MODE=$D_MODE" "KERYX_SSO_DOMAIN=$D_SSO" "KERYX_HTTP_PORT=$D_HTTP" \
-                 "KERYX_HTTPS_PORT=$D_HTTPS" "KERYX_ACME_CA=$D_ACME_CA"; do
+                 "KERYX_HTTPS_PORT=$D_HTTPS" "KERYX_ACME_CA=$D_ACME_CA" "KERYX_BACKUP_COPIE=$D_COPIE" "KERYX_ARCHIVE_DEPOT=$D_ARCHIVE"; do
         v=${paire%%=*}; _donne=${paire#*=}; _garde=$(env_lire "$v")
         if [ -n "$_donne" ] && [ "$_donne" != "$_garde" ]; then
             dire "   $v=$_donne est ignoré : .env contient déjà « $_garde » (modifier .env pour le changer)."
@@ -501,6 +523,7 @@ fi
 # Copie des sauvegardes hors machine : le témoin prouve à chaque copie que le partage est monté. Il n'est déposé
 # qu'après contrôle de la destination, par le compte du conteneur, ce qui vérifie aussi ses droits d'écriture.
 COPIE=$(env_lire KERYX_BACKUP_COPIE)
+if a_profil sauvegarde && [ -n "$COPIE" ] && [ ! -d "$COPIE" ]; then erreur "KERYX_BACKUP_COPIE : $COPIE n'est pas un répertoire (partage non monté ?)."; fi
 if a_profil sauvegarde && [ -n "$COPIE" ] && ! docker run --rm --user 10001:10001 --network none -v "$COPIE:/copie:ro" --entrypoint test "$IMAGE" -f /copie/.keryx-copie; then
     controler_copie "$COPIE"
     docker run --rm --user 10001:10001 --network none -v "$COPIE:/copie" --entrypoint touch "$IMAGE" /copie/.keryx-copie \
@@ -510,6 +533,7 @@ fi
 ARCHIVE=$(env_lire KERYX_ARCHIVE_DEPOT)
 case "$(env_lire COMPOSE_FILE)" in *archivage*)
     IMG_PG=keryx-postgres:16.16-pgbackrest
+    [ -d "$ARCHIVE" ] || erreur "KERYX_ARCHIVE_DEPOT : $ARCHIVE n'est pas un répertoire (partage non monté ?)."
     if ! docker run --rm --user 999:999 --network none -v "$ARCHIVE:/depot:ro" --entrypoint test "$IMG_PG" -f /depot/.keryx-depot; then
         controler_copie "$ARCHIVE" KERYX_ARCHIVE_DEPOT
         docker run --rm --user 999:999 --network none -v "$ARCHIVE:/depot" --entrypoint touch "$IMG_PG" /depot/.keryx-depot \
@@ -517,6 +541,8 @@ case "$(env_lire COMPOSE_FILE)" in *archivage*)
         dire "   archivage continu : témoin déposé dans $ARCHIVE"
     fi ;;
 esac
+dc up -d postgres
+case "$(env_lire COMPOSE_FILE)" in *archivage*) revoir_partage postgres /depot/.keryx-depot ;; esac
 dc up -d postgres keryx caddy
 attendre "Keryx (migrations, /healthz)" 180 sain keryx || { dc logs --tail 40 migrations keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
 
@@ -540,6 +566,12 @@ if a_profil sso && ! env_a KERYX_CA_BUNDLE; then
 fi
 
 dc up -d
+if a_profil sauvegarde && [ -n "$COPIE" ]; then revoir_partage sauvegarde /copie/.keryx-copie; fi
+case "$(env_lire COMPOSE_FILE)" in *archivage*)
+    revoir_partage archivage /depot/.keryx-depot
+    attendre "archivage continu (premier contrôle du dépôt)" 300 dc exec -T archivage test -f /tmp/dernier-controle-reussi \
+        || { dc logs --tail 20 archivage; erreur "l'archivage continu ne fonctionne pas (journal ci-dessus)."; } ;;
+esac
 a_profil worker && { attendre "worker (tâches de fond)" 180 sain worker || { dc logs --tail 40 worker; erreur "Le worker ne démarre pas (journal ci-dessus)."; }; }
 a_profil sso && { attendre "Keycloak (import des realms)" 300 sain keycloak || { dc logs --tail 40 keycloak; erreur "Keycloak ne démarre pas."; }; }
 

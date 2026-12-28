@@ -13,7 +13,7 @@ cd deploy/docker
 ./install.sh
 ```
 
-Le script pose quatre questions, puis construit, démarre, attend que Keryx réponde et crée le premier compte Admin.
+Le script pose ses questions, puis construit, démarre, attend que Keryx réponde et crée le premier compte Admin.
 
 | Question | Réponses |
 |---|---|
@@ -46,7 +46,7 @@ Procédure complète, matrice des flux et exploitation : [`docs/deploiement-port
 ## Sauvegarder, tout de suite
 
 1. **`deploy/docker/.env`** : il contient `KERYX_SECRET_KEY`, la clé maîtresse. Si elle est perdue, sont perdus sans recours les secrets TOTP de tous les comptes, les clés VirusTotal des analystes, les comptes de lecture des indexeurs Wazuh, les pièces du stockage objet et toutes les sauvegardes. Le copier hors de la machine, à part des sauvegardes.
-2. **Les données** : le profil `sauvegarde` écrit chaque heure une archive chiffrée dans le volume `sauvegardes` (les 48 dernières sont gardées). Ce volume est sur la même machine : monter un partage d'une autre machine et donner son chemin à `install.sh` (`KERYX_BACKUP_COPIE`), sinon copier à la main :
+2. **Les données** : le profil `sauvegarde` écrit chaque heure une archive chiffrée dans le volume `sauvegardes` (les 48 dernières sont gardées, plus une par jour pendant 14 jours). Ce volume est sur la même machine : monter un partage d'une autre machine et donner son chemin à `install.sh` (`KERYX_BACKUP_COPIE`), sinon copier à la main :
    ```sh
    docker compose cp sauvegarde:/sauvegardes ./copie-des-sauvegardes
    ```
