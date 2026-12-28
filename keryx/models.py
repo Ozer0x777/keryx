@@ -111,6 +111,8 @@ class Tenant(Base):
     # Contexte Wazuh [PDIS IV.2.1.aa ; ADR-0021]. Tout est vide par défaut : la fonction est alors masquée.
     # Modèle d'URL de l'alerte dans le tableau de bord Wazuh (variables entre accolades), montré à l'équipe seulement.
     wazuh_dashboard_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Modèle d'URL d'une recherche de valeur ({valeur}) dans le même tableau de bord : palette Ctrl+K (ADR-0052).
+    wazuh_recherche_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # Indexeur Wazuh (API OpenSearch) lu pour le contexte d'une alerte : adresse HTTPS, motif d'index (vide = wazuh-alerts-*).
     wazuh_indexer_url: Mapped[str | None] = mapped_column(String(300), nullable=True)
     wazuh_index_pattern: Mapped[str | None] = mapped_column(String(128), nullable=True)

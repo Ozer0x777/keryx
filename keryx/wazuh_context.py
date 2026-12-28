@@ -94,6 +94,7 @@ LINK_VARIABLES = {
     "to": "cinq minutes après l'alerte, UTC, RFC 3339 (borne d'une recherche)",
     "index_pattern": "motif d'index du client (wazuh-alerts-* par défaut)",
 }
+SEARCH_VARIABLES = {"valeur": "valeur cherchée (adresse IP, compte, machine, empreinte, domaine)"}
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 # Valeurs substituées dans un lien : l'identifiant vient de l'alerte (donnée non fiable). Hors de ce jeu de
 # caractères, aucun lien n'est produit plutôt qu'un lien dont le sens pourrait être détourné.
@@ -106,9 +107,9 @@ def _no_blank_or_control(value: str, what: str) -> None:
         raise ConfigError(f"{what} : espaces, caractères de contrôle et barres obliques inverses interdits.")
 
 
-def validate_dashboard_template(value: str) -> str:
-    """Modèle d'URL du tableau de bord Wazuh : HTTPS, sans identifiants, variables connues seulement et jamais dans
-    le nom d'hôte."""
+def validate_dashboard_template(value: str, variables: dict = LINK_VARIABLES) -> str:
+    """Modèle d'URL du tableau de bord Wazuh : HTTPS, sans identifiants, variables connues seulement (`variables` :
+    celles d'une alerte, ou celle d'une recherche) et jamais dans le nom d'hôte."""
     v = (value or "").strip()
     if not v:
         raise ConfigError("Modèle d'URL vide.")
@@ -116,8 +117,8 @@ def validate_dashboard_template(value: str) -> str:
         raise ConfigError("Modèle d'URL trop long (500 caractères maximum).")
     _no_blank_or_control(v, "Modèle d'URL")
     names = _PLACEHOLDER.findall(v)
-    unknown = [n for n in names if n not in LINK_VARIABLES]
-    accepted = ", ".join("{" + n + "}" for n in LINK_VARIABLES)
+    unknown = [n for n in names if n not in variables]
+    accepted = ", ".join("{" + n + "}" for n in variables)
     if unknown:
         extra = (" Keryx ne connaît ni l'index réel ni l'identifiant interne (_id) du document : utiliser une "
                  "recherche sur {alert_id}.") if unknown[0] in ("index", "doc_id", "_id") else ""
@@ -125,7 +126,7 @@ def validate_dashboard_template(value: str) -> str:
     if "{" in _PLACEHOLDER.sub("", v) or "}" in _PLACEHOLDER.sub("", v):
         raise ConfigError("Accolade isolée dans le modèle d'URL (écrire %7B ou %7D pour une accolade littérale).")
     if not names:
-        raise ConfigError(f"Le modèle d'URL doit désigner l'alerte par au moins une variable : {accepted}.")
+        raise ConfigError(f"Le modèle d'URL doit désigner {"l'alerte" if variables is LINK_VARIABLES else 'la valeur'} par au moins une variable : {accepted}.")
     try:
         u = urlsplit(v)
         _ = u.port
@@ -159,6 +160,15 @@ def alert_link(template: str | None, *, alert_id: str | None, agent_id: str | No
         "to": rfc3339(when + timedelta(minutes=5)) if when else "",
     }
     url = _PLACEHOLDER.sub(lambda m: quote(values.get(m.group(1), ""), safe=""), template)
+    return url if url.startswith("https://") else None
+
+
+def search_link(template: str | None, valeur: str) -> str | None:
+    """Recherche d'une valeur dans le tableau de bord (palette Ctrl+K), ou None si rien n'est réglé ou si la valeur, qui
+    vient d'une alerte, sort du jeu de caractères admis."""
+    if not template or not (_SAFE_VALUE.match(valeur) or _SAFE_NAME.match(valeur)):
+        return None
+    url = _PLACEHOLDER.sub(lambda m: quote(valeur, safe=""), template)
     return url if url.startswith("https://") else None
 
 

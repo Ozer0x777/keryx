@@ -5,7 +5,7 @@ import { useAuth } from '../App.jsx'
 import { Severity, Tlp } from '../components/Badges.jsx'
 import { StatutClient } from '../components/ClientVue.jsx'
 import { useConfirm } from '../components/Confirm.jsx'
-import { BarreFiltres, MenuColonnes, TableEquipe } from '../components/FileEquipe.jsx'
+import { BarreFiltres, MenuColonnes, MenuGroupes, TableEquipe } from '../components/FileEquipe.jsx'
 import Menu from '../components/Menu.jsx'
 import Pager from '../components/Pager.jsx'
 import ShortcutsHelp from '../components/ShortcutsHelp.jsx'
@@ -102,7 +102,7 @@ export default function Tickets() {
       critical_unassigned: f.critical_unassigned || undefined, awaiting_client: f.awaiting_client || undefined,
       // La période est traduite en dates à chaque relevé (voir reload) : une fenêtre de 24 h glisse avec l'heure.
       criticite: f.criticite || undefined, regle: f.regle || undefined, agent: f.agent || undefined,
-      incomplete: f.incomplete || undefined, a_decider: f.a_decider || undefined, limit: Number(f.per_page), offset: (Number(f.page) - 1) * Number(f.per_page) }
+      groupe: undefined, incomplete: f.incomplete || undefined, a_decider: f.a_decider || undefined, limit: Number(f.per_page), offset: (Number(f.page) - 1) * Number(f.per_page) }
   }, [key, isClient])
 
   // Relevé de la liste (premier affichage, changement de filtre, bouton, minuterie). La liste affichée reste en place
@@ -179,8 +179,14 @@ export default function Tickets() {
       const n = l[Math.min(l.length - 1, Math.max(0, i < 0 ? 0 : i + pas))]
       n.focus(); n.closest('tr')?.scrollIntoView({ block: 'nearest' })
     }
-    return { j: () => bouger(1), k: () => bouger(-1), '/': () => document.querySelector('.file-recherche input')?.focus(), '?': () => setAide(true) }
-  }, [])
+    return { j: () => bouger(1), k: () => bouger(-1), g: () => setSearch((sp) => { const n = new URLSearchParams(sp); if (n.has('groupe')) n.delete('groupe'); else n.set('groupe', 'regle'); return n }, { replace: true }), '?': () => setAide(true) }
+  }, [setSearch])
+  // Ticket pris en charge depuis la palette ou par la touche a : la file est relue et le dit.
+  useEffect(() => {
+    const maj = (e) => { reload().then(() => setMsg(e.detail.message)) }
+    window.addEventListener('keryx:ticket-modifie', maj)
+    return () => window.removeEventListener('keryx:ticket-modifie', maj)
+  }, [reload])
   useShortcuts(shortcuts, !isClient)
   const apply = (next) => { setPicked(new Set()); setMsg(''); setSearch(toSearch({ ...next, page: '1' }), { replace: true }) }
   const goPage = (page) => { setPicked(new Set()); setMsg(''); setSearch(toSearch({ ...filters, page: String(page) })) }
@@ -264,8 +270,9 @@ export default function Tickets() {
           <h1>{tr('Tickets')}</h1>
           <form className="file-recherche" role="search" onSubmit={(e) => { e.preventDefault(); set({ q: draftQ.trim() }) }}>
             <input type="search" aria-label={tr('Recherche')} value={draftQ} onChange={(e) => setDraftQ(e.target.value)}
-              placeholder={tr('ex. ACME-12, ip:185.220.101.4, compte:admin, ou un mot')}
+              placeholder={tr('Rechercher un ticket, une machine, une IP…')}
               title={tr('Par champ : ip:, hote:, agent:, regle:, compte:, hash:, domaine:, ref: ; ou texte libre (titre, description, alerte brute, commentaires).')} />
+            <button type="button" className="ouvre-palette" aria-label={tr('Recherche et commandes (Ctrl+K)')} onClick={() => window.dispatchEvent(new Event('keryx:palette'))}><kbd>Ctrl</kbd><kbd>K</kbd></button>
           </form>
           <div className="file-outils">
             <Menu label={<>{tr('Vue : {vue}', { vue: tr(vue || 'Tous') })} <span aria-hidden="true">▾</span></>} nom={tr('Vue : {vue}', { vue: tr(vue || 'Tous') })} aligne="droite">
@@ -283,6 +290,7 @@ export default function Tickets() {
                 <button type="button" className="deroulant-separe" onClick={() => { fermer(); saveFilter() }}>{tr('Enregistrer ce filtre')}</button>
               </>)}
             </Menu>
+            <MenuGroupes filters={filters} set={set} />
             <MenuColonnes prefs={prefs} setPrefs={setPrefs} />
             <Menu label={<span aria-hidden="true">⋯</span>} nom={tr("Autres options d'affichage")} aligne="droite">
               {(fermer) => (<>
@@ -382,7 +390,7 @@ export default function Tickets() {
       )}
 
       <div className="table-wrap card">
-        {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['j', tr('Ticket suivant')], ['k', tr('Ticket précédent')], ['Entrée', tr('Ouvrir le ticket')], ['/', tr('Rechercher')], ['?', tr('Cette aide')]]} />}
+        {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['j', tr('Ticket suivant')], ['k', tr('Ticket précédent')], ['Entrée', tr('Ouvrir le ticket')], ['g', tr('Regrouper par règle')], ['a', tr('Prendre le ticket')], ['f', tr('Qualifier en faux positif')], ['Ctrl+K, /', tr('Recherche et commandes')], ['?', tr('Cette aide')]]} />}
         {isClient && items?.length > 0 && <p className="muted small marking-note">{tr('Marquage de vos incidents : {tlp}, sauf mention contraire sur la ligne.', { tlp: tlpCourant })}</p>}
         {!isClient ? (
           <TableEquipe items={items} filters={filters} set={set} reset={() => apply(base)} picked={picked} toggle={toggle} toggleAll={toggleAll}

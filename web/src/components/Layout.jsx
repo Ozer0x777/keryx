@@ -6,6 +6,7 @@ import { ROLES } from '../labels.js'
 import NotificationBell from './NotificationBell.jsx'
 import ChaineBanner from './ChaineBanner.jsx'
 import Logo from './Logo.jsx'
+import Palette from './Palette.jsx'
 
 // Titre de page propre à chaque écran (RGAA 8.5) : « Écran — Keryx ».
 const TITLES = [
@@ -58,7 +59,7 @@ export default function Layout() {
         </div>
       </nav>
       <main className="content" id="contenu" tabIndex={-1}>
-        {(me.role === 'analyst' || me.role === 'manager') && <ChaineBanner />}
+        {(me.role === 'analyst' || me.role === 'manager') && <><ChaineBanner /><Palette /></>}
         <Outlet />
       </main>
     </div>

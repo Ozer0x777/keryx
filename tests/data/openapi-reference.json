@@ -3253,6 +3253,62 @@
      }
     }
    },
+   "/api/v1/recherche": {
+    "get": {
+     "summary": "Rechercher",
+     "description": "Palette Ctrl+K (ADR-0052) : tickets des clients de l'appelant, avec l'endroit où la valeur a été trouvée,\nvaleurs relevées que la saisie désigne, et recherche de la première dans le tableau de bord Wazuh des clients\ntrouvés quand l'Admin en a réglé le lien. L'audit garde le nombre de résultats, pas la saisie.",
+     "operationId": "rechercher_api_v1_recherche_get",
+     "parameters": [
+      {
+       "name": "q",
+       "in": "query",
+       "required": true,
+       "schema": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 200,
+        "title": "Q"
+       }
+      },
+      {
+       "name": "x-csrf-token",
+       "in": "header",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "X-Csrf-Token"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "description": "Successful Response",
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       }
+      },
+      "422": {
+       "description": "Validation Error",
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
    "/api/v1/tickets/{ref}/links/suggestions": {
     "get": {
      "summary": "Links Suggestions",
@@ -11189,6 +11245,18 @@
        ],
        "title": "Wazuh Dashboard Url"
       },
+      "wazuh_recherche_url": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 500
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Wazuh Recherche Url"
+      },
       "wazuh_indexer_url": {
        "anyOf": [
         {
@@ -15034,6 +15102,31 @@
   },
   {
    "type": "APIRoute",
+   "chemin": "/api/v1/recherche",
+   "nom": "rechercher",
+   "methodes": [
+    "GET"
+   ],
+   "fonction": "rechercher",
+   "code": null,
+   "dans_openapi": true,
+   "reponse": "JSONResponse",
+   "dependances": [
+    {
+     "appel": "current_user",
+     "dependances": [
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
+     "appel": "get_db"
+    }
+   ]
+  },
+  {
+   "type": "APIRoute",
    "chemin": "/api/v1/tickets/{ref}/links/suggestions",
    "nom": "links_suggestions",
    "methodes": [
@@ -18415,7 +18508,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "6a99688574e667dad8f1f519613bb07c765b5302916c986249c5c1c2fa098cbf",
+   "openapi_et_routes_sha256": "40cc4ab39a3aa7d12946dc93874ba131b8fae47c6d2c3d725075e04a442849ad",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -18489,7 +18582,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "6a99688574e667dad8f1f519613bb07c765b5302916c986249c5c1c2fa098cbf",
+   "openapi_et_routes_sha256": "40cc4ab39a3aa7d12946dc93874ba131b8fae47c6d2c3d725075e04a442849ad",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

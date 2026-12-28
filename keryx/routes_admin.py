@@ -69,6 +69,7 @@ class ClientPatchIn(BaseModel):
     max_attachment_mb: int | None = Field(default=None, ge=1, le=20)
     # Contexte Wazuh (ADR-0021). Champ absent = inchangé ; null ou vide = effacé. Les identifiants ne sont jamais relus.
     wazuh_dashboard_url: str | None = Field(default=None, max_length=500)
+    wazuh_recherche_url: str | None = Field(default=None, max_length=500)
     wazuh_indexer_url: str | None = Field(default=None, max_length=300)
     wazuh_index_pattern: str | None = Field(default=None, max_length=128)
     wazuh_indexer_source: str | None = Field(default=None, max_length=128)
@@ -91,7 +92,7 @@ class ClientPatchIn(BaseModel):
     rattrapage_wazuh4: bool | None = None
 
 
-WAZUH_FIELDS = ("wazuh_dashboard_url", "wazuh_indexer_url", "wazuh_index_pattern", "wazuh_indexer_source", "wazuh_indexer_user",
+WAZUH_FIELDS = ("wazuh_dashboard_url", "wazuh_recherche_url", "wazuh_indexer_url", "wazuh_index_pattern", "wazuh_indexer_source", "wazuh_indexer_user",
                 "wazuh_indexer_password", "wazuh_tls_verify", "wazuh_ca_pem",
                 "wazuh_api_url", "wazuh_api_user", "wazuh_api_password", "wazuh_api_group",
                 "wazuh_regles_user", "wazuh_regles_password", "wazuh_regles_accord")
@@ -396,7 +397,8 @@ def register(app, ctx) -> None:
                 "conserver_contexte": bool(t.conserver_contexte), "sla": t.sla,
                 "max_attachment_mb": t.max_attachment_mb,
                 # Contexte Wazuh : adresses et options visibles de l'Admin ; du compte de lecture, seul un indicateur.
-                "wazuh_dashboard_url": t.wazuh_dashboard_url, "wazuh_indexer_url": t.wazuh_indexer_url,
+                "wazuh_dashboard_url": t.wazuh_dashboard_url, "wazuh_recherche_url": t.wazuh_recherche_url,
+                "wazuh_indexer_url": t.wazuh_indexer_url,
                 "wazuh_index_pattern": t.wazuh_index_pattern, "wazuh_indexer_source": t.wazuh_indexer_source,
                 "wazuh_tls_verify": t.wazuh_tls_verify,
                 "wazuh_ca_pem": t.wazuh_ca_pem,
@@ -500,6 +502,8 @@ def register(app, ctx) -> None:
         d'hôte et des indicateurs, jamais un identifiant ni un mot de passe. Lève ConfigError (422) sans rien enregistrer."""
         if "wazuh_dashboard_url" in sent:
             t.wazuh_dashboard_url = wz.validate_dashboard_template(body.wazuh_dashboard_url) if (body.wazuh_dashboard_url or "").strip() else None
+        if "wazuh_recherche_url" in sent:
+            t.wazuh_recherche_url = wz.validate_dashboard_template(body.wazuh_recherche_url, wz.SEARCH_VARIABLES) if (body.wazuh_recherche_url or "").strip() else None
         if "wazuh_index_pattern" in sent:
             t.wazuh_index_pattern = wz.validate_index_pattern(body.wazuh_index_pattern) if (body.wazuh_index_pattern or "").strip() else None
         if "wazuh_indexer_source" in sent:

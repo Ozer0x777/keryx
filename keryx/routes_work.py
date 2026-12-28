@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, observables, recherche, sla
+from . import audit, observables, recherche, sla, wazuh_context
 from .db import verrouiller_ligne
 from .ids import rfc3339, utcnow
 from .inbox import prevenir
@@ -58,7 +58,7 @@ class PrefsIn(BaseModel):
 
 
 FILTER_KEYS = {"status", "client", "rex_en_attente", "q", "assignee", "overdue", "severity", "sort", "order", "criticite", "regle",
-               "agent", "periode", "du", "au", "critical_unassigned", "awaiting_client", "incomplete"}
+               "agent", "periode", "du", "au", "critical_unassigned", "awaiting_client", "incomplete", "groupe"}
 
 
 def verrouiller_tickets(db: DbSession, tickets: list[Ticket]) -> set[str]:
@@ -142,6 +142,33 @@ def register(app, ctx) -> None:
         return {"items": [{"ref": x.ref, "title": x.title, "status": x.status, "criticite_initiale": x.criticite_initiale,
                            "gravite": x.gravite, "detected_at": rfc3339(x.detected_at), "deja_lie": x.ref in lies,
                            "trouve": recherche.ou_trouve(db, x, q, equipe=True)} for x in rows]}
+
+    @app.get("/api/v1/recherche")
+    def rechercher(q: str = Query(min_length=2, max_length=200), user: User = Depends(current_user),
+                   db: DbSession = Depends(get_db)):
+        """Palette Ctrl+K (ADR-0052) : tickets des clients de l'appelant, avec l'endroit où la valeur a été trouvée,
+        valeurs relevées que la saisie désigne, et recherche de la première dans le tableau de bord Wazuh des clients
+        trouvés quand l'Admin en a réglé le lien. L'audit garde le nombre de résultats, pas la saisie."""
+        staff(user)
+        tenants = {t.id: t for t in user.tenants}
+        cond = recherche.condition(q, equipe=True)
+        if cond is None or not tenants:
+            return {"items": [], "valeurs": [], "wazuh": []}
+        rows = db.scalars(select(Ticket).where(Ticket.tenant_id.in_(list(tenants)), cond)
+                          .order_by(case((Ticket.ref == q.strip().upper(), 0), else_=1), Ticket.last_seen_at.desc(),
+                                    Ticket.id.desc()).limit(6)).all()
+        valeurs = recherche.valeurs(db, list(tenants), q)
+        liens: dict[str, str] = {}
+        if valeurs:
+            for tid in dict.fromkeys(x.tenant_id for x in rows):
+                url = wazuh_context.search_link(tenants[tid].wazuh_recherche_url, valeurs[0]["value"])
+                if url:
+                    liens.setdefault(url, tenants[tid].key)
+        audit.record(db, user.username, "ticket.search", None, None, None, {"resultats": len(rows)})
+        commit(db)
+        return {"items": [{"ref": x.ref, "title": x.title, "agent_name": x.agent_name, "status": x.status,
+                           "trouve": recherche.ou_trouve(db, x, q, equipe=True)} for x in rows],
+                "valeurs": valeurs, "wazuh": [{"client": c, "url": u} for u, c in liens.items()]}
 
     @app.get("/api/v1/tickets/{ref}/links/suggestions")
     def links_suggestions(ref: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):

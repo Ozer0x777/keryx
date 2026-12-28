@@ -1,6 +1,6 @@
 import { t as tr } from '../i18n.js'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, downloadBlob } from '../api.js'
 import { useAuth } from '../App.jsx'
 import { tlpAuMoins, tlpSous } from '../tlp.js'
@@ -163,6 +163,12 @@ export default function Ticket() {
     window.addEventListener('keryx:reponse', onReponse)
     return () => window.removeEventListener('keryx:reponse', onReponse)
   }, [refFiche, load])
+  // Ticket pris en charge depuis la palette Ctrl+K.
+  useEffect(() => {
+    const maj = (e) => { if (e.detail.ref === refFiche) load().then(() => setNotice(e.detail.message)) }
+    window.addEventListener('keryx:ticket-modifie', maj)
+    return () => window.removeEventListener('keryx:ticket-modifie', maj)
+  }, [refFiche, load])
   // Recherche d'empreinte sur VirusTotal (ADR-0022) : null pour le client, pour l'Admin, et quand l'instance l'a coupée.
   const vt = useVirusTotal(isTeam && !!me.features?.virustotal, enc, { announce: setNotice, reload: load })
   const [tpls, setTpls] = useState([])
@@ -205,6 +211,18 @@ export default function Ticket() {
       sec.querySelector('select, input, textarea, [contenteditable=true], button:not(summary *)')?.focus({ preventScroll: true })
     }, 60)
   }, [selectTab])
+
+  // Verdict demandé depuis la palette ou la touche f : coché, jamais enregistré. La demande quitte l'historique aussitôt :
+  // un rechargement ne la rejoue pas.
+  const { state: demandeRoute, pathname, search } = useLocation()
+  const navigate = useNavigate()
+  const [verdictDemande, setVerdictDemande] = useState(null)
+  useEffect(() => {
+    if (!refFiche || !isTeam || !demandeRoute?.verdict) return
+    setVerdictDemande({ valeur: demandeRoute.verdict })
+    navigate({ pathname, search }, { replace: true, state: null })
+    goTo('general', 'qualification')
+  }, [refFiche, isTeam, demandeRoute, navigate, pathname, search, goTo])
 
   // Raccourcis de la fiche (équipe, S13) : a pour prendre le ticket, c pour commenter, ? pour l'aide.
   const [aide, setAide] = useState(false)
@@ -340,7 +358,7 @@ export default function Ticket() {
           </div>
         </header>
       )}
-      {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['a', tr('Prendre le ticket')], ['c', tr('Écrire un commentaire')], ['?', tr('Cette aide')]]} />}
+      {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['a', tr('Prendre le ticket')], ['c', tr('Écrire un commentaire')], ['f', tr('Qualifier en faux positif')], ['Ctrl+K, /', tr('Recherche et commandes')], ['?', tr('Cette aide')]]} />}
       {/* Zone live conservée pour les lecteurs d'écran ; le retour visible est au bouton de chaque section. */}
       <p className="sr-only" role="status" aria-live="polite">{notice}</p>
       {dialog}
@@ -429,7 +447,7 @@ export default function Ticket() {
                 <Activite t={t} enc={enc} run={run} open={open} goTo={goTo} texte={texteCommentaire} />
               </div>
               <aside className="ticket-aside" aria-label={tr("Pilotage du ticket")}>
-                <Qualification t={t} enc={enc} run={run} open={open} />
+                <Qualification t={t} enc={enc} run={run} open={open} demande={verdictDemande} />
                 <NextSteps t={t} goTo={goTo} />
               </aside>
             </div>
@@ -989,7 +1007,7 @@ function Comments({ t, enc, isClient, me, run, onImage, templates, open }) {
   )
 }
 
-function Qualification({ t, enc, run, open }) {
+function Qualification({ t, enc, run, open, demande }) {
   const { me } = useAuth()
   const [v, setV] = useState({ verdict: t.verdict || '', dommages: t.dommages || '', importance: t.importance, impact: t.impact || '', risque: t.risque || '', tlp: t.tlp, niveau: t.niveau_classification })
   // TLP plancher du client (ADR-0033) : l'analyste ne descend pas en dessous ; le manager le peut, avec un motif.
@@ -998,6 +1016,7 @@ function Qualification({ t, enc, run, open }) {
   const verdictLocked = !['nouveau', 'en_evaluation'].includes(t.status)
   // Réouverture : le verdict effacé par le serveur l'est aussi dans le formulaire, la requalification est à refaire.
   useEffect(() => { if (!t.verdict) setV((x) => ({ ...x, verdict: '' })) }, [t.verdict])
+  useEffect(() => { if (demande && open && !verdictLocked) setV((x) => ({ ...x, verdict: demande.valeur })) }, [demande]) // eslint-disable-line react-hooks/exhaustive-deps
   const [status, track, setStatus, busy] = useActionStatus()
   const motifTlpCourt = sousPlancher && me.role === 'manager' && motifTlp.trim().length < 10
   // Modifié = différent de ce que la fiche affiche (rechargée après un enregistrement).
