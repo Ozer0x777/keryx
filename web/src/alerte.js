@@ -17,6 +17,10 @@ export function aplatir(doc) {
   return out
 }
 
+// Un entier trop grand pour un nombre JavaScript serait arrondi : ses chiffres sont gardés, sous forme de texte. Un
+// navigateur qui ne donne pas la source (3e argument) affiche la valeur arrondie ; « Copier le JSON » reste exact.
+export const lireJson = (brut) => JSON.parse(brut, (_, v, ctx) => (typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v) && /^-?\d+$/.test(ctx?.source || '') ? ctx.source : v))
+
 export const texteValeur = (v) => JSON.stringify(v)
 export const valeurACopier = (v) => (typeof v === 'string' ? v : JSON.stringify(v))
 

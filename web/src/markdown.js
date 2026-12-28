@@ -6,12 +6,15 @@ const PROFONDEUR = 6
 export const lienSur = (u) => /^(https?:\/\/|mailto:)[^\s]+$/i.test(u) || /^\/(?![/\\])[^\s\\]*$/.test(u)
 
 // Texte d'une ligne → [{ t: 'texte' | 'code' | 'gras' | 'italique' | 'lien', … }]
-const EN_LIGNE = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|\[([^\][]+)\]\(([^()\s]+)\)|(https?:\/\/[^\s<>()"]+)/g
+const EN_LIGNE = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\s](?:[^*]*[^*\s])?)\*(?![\w.])|\[([^\][]+)\]\(([^()\s]+)\)|(https?:\/\/[^\s<>()"]+)/g
 export function enLigne(texte, niveau = 0) {
   const out = []
   const brut = (s) => { if (s) out.push({ t: 'texte', v: s }) }
   let i = 0
-  for (const m of texte.matchAll(EN_LIGNE)) {
+  const lecteur = new RegExp(EN_LIGNE)
+  for (let m; (m = lecteur.exec(texte));) {
+    // « *.exe », « srv-* » : une étoile collée à un nom est un joker, pas de l'italique ; elle doit rester lisible.
+    if (m[3] !== undefined && (m[3].startsWith('.') || /[\w.\-/\\]/.test(texte[m.index - 1] || ''))) { lecteur.lastIndex = m.index + 1; continue }
     brut(texte.slice(i, m.index))
     i = m.index + m[0].length
     const dedans = (s) => (niveau < 3 ? enLigne(s, niveau + 1) : [{ t: 'texte', v: s }])
@@ -69,6 +72,7 @@ export function blocs(texte, profondeur = 0) {
     if (puce) {
       const retrait = puce[1].length
       const ordonnee = /\d/.test(puce[2])
+      const debut = ordonnee ? parseInt(puce[2], 10) : 1
       const items = []
       while (i < lignes.length) {
         const m = lignes[i].match(PUCE)
@@ -83,7 +87,7 @@ export function blocs(texte, profondeur = 0) {
         const coche = m[3].match(/^\[([ xX])\] +(.*)$/)
         items.push({ coche: coche ? coche[1] !== ' ' : null, enfants: enLigne(coche ? coche[2] : m[3]), blocs: suite.length ? blocs(suite, profondeur + 1) : [] })
       }
-      out.push({ t: 'liste', ordonnee, items })
+      out.push({ t: 'liste', ordonnee, debut, items })
       continue
     }
     const para = [enLigne(l.trim())]

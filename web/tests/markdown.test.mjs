@@ -33,3 +33,13 @@ test('saisie hostile : lue vite, sans débordement', () => {
   for (const s of ['*'.repeat(20000), '['.repeat(20000), '> '.repeat(10000), '- '.repeat(10000), '|'.repeat(10000) + '\n' + '-|'.repeat(5000), '`'.repeat(20000), Array.from({ length: 199 }, (_, i) => ' '.repeat(i) + '- x').join('\n')]) assert.ok(Array.isArray(blocs(s)))
   assert.ok(Date.now() - debut < 2000)
 })
+
+test('jokers : les étoiles d\'un nom de fichier ou de machine restent lisibles', () => {
+  for (const s of ['Ignorer *.exe et *.dll', '*.corp.local, *.lab.local', 'srv-*,dc-*', '*.exe,*.dll', 'C:\\Temp\\*, D:\\*', '10.0.*.* et 10.1.*']) assert.deepEqual(enLigne(s).map((n) => n.v ?? '?').join(''), s)
+  assert.deepEqual(enLigne('un *mot important* ici').map((n) => n.t), ['texte', 'italique', 'texte'])
+  assert.equal(enLigne('(*a*)')[1].t, 'italique')
+})
+
+test('liste numérotée coupée par une ligne vide : les numéros écrits sont gardés', () => {
+  assert.deepEqual(blocs('1. a\n\n2. b\n\n3. c').map((b) => b.debut), [1, 2, 3])
+})
