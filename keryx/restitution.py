@@ -13,7 +13,7 @@ N'y figurent pas (ADR-0039, décision 11) : les colonnes du ticket réservées �
 d'expérience, classification ISI, acquittement, astreinte, escalade), les commentaires internes, ceux de l'analyse
 automatique et les retours d'évaluation, les événements internes du registre, les pièces non visibles du client et
 leur contenu, la chaîne de possession, les recherches d'empreintes sur VirusTotal, les notifications d'astreinte et
-d'escalade, les liens entre tickets, le registre de crise, les modèles de l'équipe, les tables de l'analyse
+d'escalade, les liens entre tickets, le registre de crise, les modèles de l'équipe, le contexte du client écrit par l'équipe (ADR-0053), les tables de l'analyse
 automatique (texte envoyé au modèle, logs collés, évaluations), ni aucun secret (identifiants des connecteurs, clés
 d'API). Le contenu d'une pièce visible n'est joint que si le client peut le télécharger (ni quarantaine, ni preuve
 externe, ni pièce restituée ou détruite). Toutes ces données sont en revanche détruites avec le client, et comptées
@@ -47,6 +47,7 @@ from .models import (
     AuditExport,
     AuditPortail,
     Comment,
+    ContexteClient,
     CrisisEntry,
     CustodyEvent,
     EvaluationLlm,
@@ -267,6 +268,7 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
         ("parc_evenements", WazuhAgentEvent, WazuhAgentEvent.tenant_id == tenant.id),
         ("parc_agents", WazuhAgent, WazuhAgent.tenant_id == tenant.id),
         ("modeles", Template, Template.tenant_id == tenant.id),
+        ("contexte", ContexteClient, ContexteClient.tenant_id == tenant.id),     # interne (ADR-0053), jamais exporté
         ("cles_api", ApiKey, ApiKey.tenant_id == tenant.id),
         # Portail séparé (ADR-0037) : suivi dans la console. La machine du portail est à détruire à part.
         ("portail_versions", SyncVersion, SyncVersion.tenant_id == tenant.id),

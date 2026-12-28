@@ -62,7 +62,7 @@ export function useLeaveGuard(labels, ask) {
     question({
       title: tr('Quitter la page sans enregistrer ?'),
       body: <>
-        <p>{tr("Saisies non enregistrées dans le ticket : {zones}.", { zones: zones.join(', ') })}</p>
+        <p>{tr("Saisies non enregistrées : {zones}.", { zones: zones.join(', ') })}</p>
         <p>{zones.includes(tr('commentaire'))
           ? tr("Un commentaire non publié reste en brouillon dans cet onglet ; le reste sera perdu si vous quittez cette page.")
           : tr("Elles seront perdues si vous quittez cette page.")}</p>

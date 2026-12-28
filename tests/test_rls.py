@@ -379,7 +379,7 @@ def test_toute_table_du_modele_est_classee():
     assert a_client | filles | sans == tables, tables ^ (a_client | filles | sans)
     assert not (a_client & filles) and not (a_client & sans) and not (filles & sans)
     assert a_client == set(portee.Filtre(Base).classes())          # les mêmes que le filtre de l'ORM
-    assert len(a_client) == 27 and len(filles) == 6
+    assert len(a_client) == 28 and len(filles) == 6
     for table, (parente, colonne) in rls.FILLES.items():
         col = Base.metadata.tables[table].c[colonne]
         assert parente in a_client and not col.nullable
@@ -494,7 +494,7 @@ def test_roles_base_puis_migrations_puis_application(monkeypatch, tmp_path, caps
         engine = make_engine(appli)
         with engine.connect() as c:
             assert c.execute(text("SELECT current_user")).scalar() == role
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0048"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0050"
             assert roles_pg.controler(c, role) == []
             for interdit in ("ALTER TABLE tickets DISABLE ROW LEVEL SECURITY", "CREATE TEMPORARY TABLE intrus (id integer)"):
                 with pytest.raises(DBAPIError):

@@ -10,6 +10,7 @@ import { clearDrafts, disableLeaveGuard, unsavedLabels } from './components/Unsa
 import Accueil from './pages/Accueil.jsx'
 import Admin from './pages/Admin.jsx'
 import AuditPage from './pages/AuditPage.jsx'
+import Contexte from './pages/Contexte.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import Kanban from './pages/Kanban.jsx'
 import Login from './pages/Login.jsx'
@@ -112,6 +113,7 @@ export default function App() {
           <Route path="/admin/*" element={<Admin />} />
           <Route path="/mitre" element={<MitrePage />} />
           <Route path="/politique" element={<Politique />} />
+          <Route path="/contexte/:client" element={<Contexte />} />
           <Route path="/pilotage" element={<Dashboard />} />
           <Route path="/audit" element={<AuditPage />} />
           <Route path="/rapports" element={<Reports />} />
