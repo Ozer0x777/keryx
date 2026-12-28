@@ -49,7 +49,8 @@ function Editeur({ client }) {
     api(chemin).then((r) => { setC(r); setTexte(r.markdown) }).catch((e) => setErreur(e.message))
     lireVersions()
   }, [chemin, lireVersions])
-  useEffect(() => { if (hash === '#historique' && c) document.getElementById('historique')?.scrollIntoView() }, [hash, c])
+  const charge = !!c
+  useEffect(() => { if (hash === '#historique' && charge) document.getElementById('historique')?.scrollIntoView() }, [hash, charge])
   const modifie = !!c && texte.trim() !== c.markdown
   const zones = useMemo(() => (modifie ? [tr('contexte client')] : []), [modifie])
   useLeaveGuard(zones, ask)
@@ -57,8 +58,18 @@ function Editeur({ client }) {
   if (!c) return <p className="loading">{tr('Chargement…')}</p>
   const enregistrer = async (e) => {
     e.preventDefault()
-    const r = await track(() => api(chemin, { method: 'PUT', json: { markdown: texte, version: c.version } }), tr('Contexte enregistré.'))
-    if (r) { setC(r); setTexte(r.markdown); lireVersions() }
+    const envoye = texte
+    const r = await track(async () => {
+      try { return await api(chemin, { method: 'PUT', json: { markdown: envoye, version: c.version } }) } catch (err) {
+        // Une autre personne a enregistré entre-temps : la saisie reste, sa version s'affiche dans l'historique.
+        if (err.status !== 409) throw err
+        const actuelle = await api(chemin)
+        setC(actuelle); setVue(actuelle); lireVersions()
+        throw new Error(tr("{qui} a enregistré la version {n} entre-temps : elle est affichée dans l'historique. Votre texte est gardé ; enregistrer de nouveau le met en vigueur à la place.", { qui: actuelle.auteur, n: actuelle.version }), { cause: err })
+      }
+    }, tr('Contexte enregistré.'))
+    // Ce qui a été tapé pendant l'envoi n'est pas remplacé par la réponse.
+    if (r) { setC(r); setTexte((x) => (x === envoye ? r.markdown : x)); lireVersions() }
   }
   const reprendre = async () => {
     if (modifie && !await ask({ title: tr('Remplacer la saisie par la version {n} ?', { n: vue.version }), body: <p>{tr('Le texte saisi et non enregistré sera perdu.')}</p>, confirm: tr('Remplacer'), danger: true })) return

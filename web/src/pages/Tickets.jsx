@@ -15,7 +15,7 @@ import { utcClock } from '../dates.js'
 import { t as tr } from '../i18n.js'
 import { formatUtc, STATUS } from '../labels.js'
 import {
-  bornesPeriode, cardActive, cardPatch, DEFAULTS, RESOLVED_STATUSES, filtersFromSearch, filtersToSearch, OPEN_STATUSES, pageInfo, PER_PAGE,
+  bornesPeriode, cardActive, cardPatch, DEFAULTS, RESOLVED_STATUSES, filtersFromSearch, filtersToSearch, filtersToSearchEquipe, OPEN_STATUSES, pageInfo, PER_PAGE,
   rememberQueue, SEVERITIES, TO_QUALIFY, TRI_EQUIPE,
 } from '../queue.js'
 
@@ -158,12 +158,7 @@ export default function Tickets() {
   // Un filtre, un tri ou une vue qui change ramène à la première page ; changer de page garde l'historique (Précédent).
   // Le tri par défaut de l'équipe (dernière occurrence d'abord) n'est pas écrit dans l'URL : sans filtre, l'URL reste vide.
   const base = isClient ? DEFAULTS : { ...DEFAULTS, ...TRI_EQUIPE }
-  const toSearch = (f) => {
-    const out = filtersToSearch(f)
-    if (!isClient && f.sort === TRI_EQUIPE.sort && f.order === TRI_EQUIPE.order) { delete out.sort; delete out.order }
-    else if (!isClient && f.sort === DEFAULTS.sort && f.order === DEFAULTS.order) { out.sort = f.sort }   // choix explicite
-    return out
-  }
+  const toSearch = isClient ? filtersToSearch : filtersToSearchEquipe
   // Densité de la file (S12), mémorisée par navigateur ; raccourcis clavier (S13).
   const [compact, setCompact] = useState(() => { try { return localStorage.getItem('keryx_densite') === 'compacte' } catch { return false } })
   const toggleDensite = () => { const v = !compact; setCompact(v); try { localStorage.setItem('keryx_densite', v ? 'compacte' : 'confortable') } catch { /* stockage indisponible */ } }

@@ -102,6 +102,15 @@ export function filtersToSearch(filters) {
   return out
 }
 
+// File de l'équipe : son tri par défaut n'est pas écrit dans l'URL ; le tri par création, défaut de l'API, l'est toujours,
+// sans quoi l'URL serait relue avec le tri de l'équipe.
+export function filtersToSearchEquipe(f) {
+  const out = filtersToSearch(f)
+  if (f.sort === TRI_EQUIPE.sort && f.order === TRI_EQUIPE.order) { delete out.sort; delete out.order }
+  else if (f.sort === DEFAULTS.sort) out.sort = f.sort
+  return out
+}
+
 // Cartes de chiffres = filtres rapides. Chacune fixe les sept critères d'état ; les autres (recherche, client,
 // assigné, tri) sont conservés. Aucune carte ne touche à l'assigné : les vues de priorisation (ADR-0025) ont chacune
 // leur propre critère, pour ne jamais laisser un filtre d'assigné caché derrière une carte.

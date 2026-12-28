@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { aplatir, chercherLignes, lienTickets, LIGNES_MAX, texteEnHtml, texteValeur, valeurACopier } from '../alerte.js'
+import { aplatir, chercherLignes, lireJson, lienTickets, LIGNES_MAX, texteEnHtml, texteValeur, valeurACopier } from '../alerte.js'
 import { api } from '../api.js'
 import { untilUtc, utcClock } from '../dates.js'
 import { t as tr } from '../i18n.js'
@@ -128,7 +128,7 @@ export function AlerteJson({ t, enc }) {
     api(`/tickets/${enc}/alertes`, { params: { position } }).then((r) => { if (actif) setD(r) }).catch((e) => { if (actif) setErreur(e.message) })
     return () => { actif = false }
   }, [ouvert, position, enc])
-  const lignes = useMemo(() => { try { return d ? aplatir(JSON.parse(d.brut)) : [] } catch { return null } }, [d])
+  const lignes = useMemo(() => { try { return d ? aplatir(lireJson(d.brut)) : [] } catch { return null } }, [d])
   const vues = useMemo(() => (lignes ? chercherLignes(lignes, q) : []), [lignes, q])
   if (!t.raw_alerts) return <p className="muted small">{tr("Alerte brute purgée par la rétention.")}</p>
   const copier = async (texte, quoi) => {
@@ -182,15 +182,16 @@ export function AlerteJson({ t, enc }) {
 export function Activite({ t, enc, run, open, goTo, texte }) {
   const [note, setNote] = useState('')
   const [status, track, , busy] = useActionStatus()
-  const sale = open && !!note.trim()
+  const sale = !!note.trim()
   useUnsaved('note', tr('note interne'), sale)
   const derniers = t.comments.slice(-3)
   const nCom = t.comments.length + (t.comments_older || 0)
   const publier = async (e) => {
     e.preventDefault()
     if (!note.trim()) return
+    const envoyee = note
     if (await track(() => run(() => api(`/tickets/${enc}/comments`, { method: 'POST', json: { body_html: texteEnHtml(note), visible_client: false } }), tr('Commentaire publié.')),
-      tr('Publié en interne à {h}', { h: utcClock() }))) setNote('')
+      tr('Publié en interne à {h}', { h: utcClock() }))) setNote((x) => (x === envoyee ? '' : x))
   }
   return (
     <Section id="activite" title={tr('Activité')} fixe summary={<UnsavedBadge show={sale} />}
@@ -213,6 +214,13 @@ export function Activite({ t, enc, run, open, goTo, texte }) {
           <textarea rows={note ? 3 : 1} value={note} maxLength={10000} onChange={(e) => setNote(e.target.value)} aria-label={tr('Commentaire interne')} placeholder={tr('Écrire un commentaire interne…')} />
           {(sale || busy) && <button className="dark" disabled={busy} aria-busy={busy || undefined}>{tr('Publier en interne')}</button>}
         </form>)}
+      {!open && sale && (
+        // Ticket clos pendant la saisie : la note ne peut plus être publiée, elle reste lisible pour être recopiée.
+        <div className="draft-kept">
+          <p className="muted small">{tr('Brouillon non publié, conservé dans cet onglet :')}</p>
+          <p className="prewrap">{note.trim()}</p>
+          <button type="button" className="small-btn" onClick={() => setNote('')}>{tr('Effacer le brouillon')}</button>
+        </div>)}
       <ActionStatus state={status} />
     </Section>
   )

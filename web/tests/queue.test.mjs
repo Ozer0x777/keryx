@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  basculer, bornesPeriode, cardActive, cardPatch, DEFAULTS, filtersFromSearch, filtersToSearch, filtreActif, localPage, OPEN_STATUSES, pageInfo,
+  basculer, bornesPeriode, cardActive, cardPatch, DEFAULTS, filtersFromSearch, filtersToSearch, filtersToSearchEquipe, filtreActif, localPage, OPEN_STATUSES, pageInfo,
   resumeCriticite, titreSansMachine,
 } from '../src/queue.js'
 
@@ -133,4 +133,10 @@ test('titre sans la machine : seul le suffixe exact est retiré', () => {
   assert.equal(titreSansMachine({ title: 'sshd: échec — srv-web-01', agent_name: 'srv-web-01' }), 'sshd: échec')
   assert.equal(titreSansMachine({ title: 'x — agent inconnu', agent_name: '' }), 'x')
   assert.equal(titreSansMachine({ title: 'Titre corrigé à la main', agent_name: 'srv-web-01' }), 'Titre corrigé à la main')
+})
+
+test('file de l\'équipe : le tri par création est écrit, dans les deux sens', () => {
+  assert.deepEqual(filtersToSearchEquipe({ ...DEFAULTS, sort: 'last_seen' }), {})
+  assert.deepEqual(filtersToSearchEquipe(DEFAULTS), { sort: 'created' })
+  assert.deepEqual(filtersToSearchEquipe({ ...DEFAULTS, order: 'asc' }), { sort: 'created', order: 'asc' })
 })

@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api.js'
 import { t as tr } from '../i18n.js'
 import { commandesPour, estReference, preuve, VUES } from '../palette.js'
-import { DEFAULTS, filtersToSearch, queuePath, titreSansMachine } from '../queue.js'
+import { DEFAULTS, filtersToSearchEquipe, queuePath, titreSansMachine } from '../queue.js'
 import { useShortcuts } from '../shortcuts.js'
 
 // Palette Ctrl+K de l'équipe (ADR-0052) : tickets, actions sur la valeur cherchée, commandes. Ouverte par Ctrl+K (même
@@ -49,7 +49,8 @@ export default function Palette() {
   }, [ouvrir, fermer])
   useShortcuts(useMemo(() => ({
     '/': () => ouvrir(),
-    a: () => { const ref = ticketVise(pathname); if (ref) assigner(ref).catch((e) => ouvrir(e.message)) },
+    // Sur une fiche, « a » appartient à la fiche, qui connaît l'état du ticket et affiche le résultat.
+    ...(/^\/tickets\/[^/]/.test(pathname) ? {} : { a: () => { const ref = ticketVise(pathname); if (ref) assigner(ref).catch((e) => ouvrir(e.message)) } }),
     f: () => { const ref = ticketVise(pathname); if (ref) fauxPositif(ref) },
   }), [ouvrir, pathname, assigner, fauxPositif]), !vue)
 
@@ -62,7 +63,7 @@ function Fenetre({ cible, erreur: erreurInitiale, fermer, navigate, assigner, fa
   const [q, setQ] = useState('')
   const [res, setRes] = useState(null)            // { q, items, valeurs, wazuh } : réponse et saisie dont elle vient
   const [filtres, setFiltres] = useState([])
-  const [actif, setActif] = useState(0)
+  const [actif, setActif] = useState(null)        // identifiant de l'option choisie : des résultats qui arrivent ne la déplacent pas
   const [erreur, setErreur] = useState(erreurInitiale)
   useEffect(() => { const d = dialogue.current; d?.showModal?.(); return () => d?.close?.() }, [])
   useEffect(() => { api('/me/filters').then((r) => setFiltres(r.items)).catch(() => {}) }, [])
@@ -115,20 +116,20 @@ function Fenetre({ cible, erreur: erreurInitiale, fermer, navigate, assigner, fa
       const sp = new URLSearchParams(file.split('?')[1] || ''); sp.set('groupe', sp.get('groupe') || 'regle'); aller(`/tickets?${sp}`)
     } },
     ...VUES.map(([nom, patch]) => ({ id: `vue-${nom}`, texte: tr('Mes vues : « {nom} »', { nom: tr(nom) }), faire: () => aller(`/tickets?${new URLSearchParams(patch)}`) })),
-    ...filtres.map((f) => ({ id: `filtre-${f.id}`, texte: tr('Mes vues : « {nom} »', { nom: f.name }), faire: () => aller(`/tickets?${new URLSearchParams(filtersToSearch({ ...DEFAULTS, ...f.params }))}`) })),
+    ...filtres.map((f) => ({ id: `filtre-${f.id}`, texte: tr('Mes vues : « {nom} »', { nom: f.name }), faire: () => aller(`/tickets?${new URLSearchParams(filtersToSearchEquipe({ ...DEFAULTS, ...f.params }))}`) })),
   ]
   groupes.push([tr('Commandes'), commandesPour(commandes, v).map((c) => ({
     id: c.id, faire: c.faire, contenu: <>{c.texte}{c.detail && <span className="muted small mono"> {c.detail}</span>}</>, droite: c.touche && <kbd>{c.touche}</kbd>,
   }))])
 
   const options = groupes.flatMap(([, l]) => l)
-  const choisi = Math.min(actif, options.length - 1)
+  const choisi = Math.max(0, options.findIndex((o) => o.id === actif))
   const idDe = (o) => `palette-${o.id}`
   useEffect(() => { document.getElementById(`palette-${options[choisi]?.id}`)?.scrollIntoView({ block: 'nearest' }) }, [choisi]) // eslint-disable-line react-hooks/exhaustive-deps
   const touche = (e) => {
     if (e.nativeEvent.isComposing) return
     const pas = { ArrowDown: 1, ArrowUp: -1 }[e.key]
-    if (pas) { e.preventDefault(); setActif((choisi + pas + options.length) % options.length) }
+    if (pas) { e.preventDefault(); setActif(options[(choisi + pas + options.length) % options.length]?.id) }
     else if (e.key === 'Enter') { e.preventDefault(); options[choisi]?.faire() }
   }
   return (
@@ -139,7 +140,7 @@ function Fenetre({ cible, erreur: erreurInitiale, fermer, navigate, assigner, fa
           <span aria-hidden="true">⌕</span>
           <input type="text" autoFocus role="combobox" aria-expanded="true" aria-controls="palette-liste" aria-autocomplete="list" autoComplete="off" spellCheck={false} maxLength={200}
             aria-activedescendant={options[choisi] ? idDe(options[choisi]) : undefined} aria-label={tr('Rechercher un ticket, une machine, une IP…')}
-            placeholder={tr('Rechercher un ticket, une machine, une IP…')} value={q} onChange={(e) => { setQ(e.target.value); setActif(0) }} onKeyDown={touche} />
+            placeholder={tr('Rechercher un ticket, une machine, une IP…')} value={q} onChange={(e) => { setQ(e.target.value); setActif(null) }} onKeyDown={touche} />
           <button type="button" className="palette-fermer" aria-label={tr('Fermer')} onClick={fermer}><kbd>{tr('Échap')}</kbd></button>
         </div>
         {erreur && <p className="error" role="alert">{erreur}</p>}
@@ -150,7 +151,7 @@ function Fenetre({ cible, erreur: erreurInitiale, fermer, navigate, assigner, fa
               <div className="palette-groupe" aria-hidden="true">{titre}</div>
               {liste.map((o) => {
                 const i = options.indexOf(o)
-                return <div key={o.id} id={idDe(o)} role="option" aria-selected={i === choisi} className="palette-option" onPointerMove={() => i !== choisi && setActif(i)} onClick={o.faire}>
+                return <div key={o.id} id={idDe(o)} role="option" aria-selected={i === choisi} className="palette-option" onPointerMove={() => i !== choisi && setActif(o.id)} onClick={o.faire}>
                   <span className="palette-contenu">{o.contenu}</span>{o.droite}{i === choisi && <kbd aria-hidden="true">↵</kbd>}
                 </div>
               })}

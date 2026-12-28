@@ -29,7 +29,7 @@ function Blocs({ liste, base }) {
         <tbody>{b.rangs.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}><EnLigne noeuds={c} /></td>)}</tr>)}</tbody>
       </table></div>)
     const L = b.ordonnee ? 'ol' : 'ul'
-    return <L key={i}>{b.items.map((x, j) => (
+    return <L key={i} start={b.ordonnee && b.debut !== 1 ? b.debut : undefined}>{b.items.map((x, j) => (
       <li key={j} className={x.coche === null ? undefined : 'coche'}>
         {x.coche !== null && <><span aria-hidden="true">{x.coche ? '☑' : '☐'} </span><span className="sr-only">{x.coche ? tr('fait :') : tr('à faire :')} </span></>}
         <EnLigne noeuds={x.enfants} /><Blocs liste={x.blocs} base={base} />

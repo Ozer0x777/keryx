@@ -1017,8 +1017,12 @@ function Qualification({ t, enc, run, open, demande }) {
   const verdictLocked = !['nouveau', 'en_evaluation'].includes(t.status)
   // Réouverture : le verdict effacé par le serveur l'est aussi dans le formulaire, la requalification est à refaire.
   useEffect(() => { if (!t.verdict) setV((x) => ({ ...x, verdict: '' })) }, [t.verdict])
-  useEffect(() => { if (demande && open && !verdictLocked) setV((x) => ({ ...x, verdict: demande.valeur })) }, [demande]) // eslint-disable-line react-hooks/exhaustive-deps
   const [status, track, setStatus, busy] = useActionStatus()
+  useEffect(() => {
+    if (!demande) return
+    if (open && !verdictLocked) setV((x) => ({ ...x, verdict: demande.valeur }))
+    else setStatus({ error: open ? tr("Verdict figé hors de la phase d'évaluation.") : tr('Ticket clos : le verdict ne se modifie plus.') })
+  }, [demande]) // eslint-disable-line react-hooks/exhaustive-deps
   const motifTlpCourt = sousPlancher && me.role === 'manager' && motifTlp.trim().length < 10
   // Modifié = différent de ce que la fiche affiche (rechargée après un enregistrement).
   const dirty = open && (v.verdict !== (t.verdict || '') || v.dommages !== (t.dommages || '') || v.importance !== t.importance

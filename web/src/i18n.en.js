@@ -2295,4 +2295,6 @@ export default {
   "Portails séparés joints par la console": "Separate portals reached by the console",
   "Part réussie": "Success rate",
   "Mesure la liaison entre la console et le portail, pas l'accès du client à son portail : celui-ci se mesure par une sonde extérieure sur le port 443.": "Measures the link between the console and the portal, not the client's access to it: that is measured by an external probe on port 443.",
+  "{qui} a enregistré la version {n} entre-temps : elle est affichée dans l'historique. Votre texte est gardé ; enregistrer de nouveau le met en vigueur à la place.": "{qui} saved version {n} in the meantime: it is shown in the history. Your text is kept; saving again puts it in force instead.",
+  "Ticket clos : le verdict ne se modifie plus.": "Ticket closed: the verdict can no longer be changed.",
 }

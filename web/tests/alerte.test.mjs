@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { aplatir, chercherLignes, lienTickets, LIGNES_MAX, texteEnHtml } from '../src/alerte.js'
+import { aplatir, chercherLignes, lienTickets, lireJson, LIGNES_MAX, texteEnHtml } from '../src/alerte.js'
 
 const doc = { timestamp: 't', rule: { id: '5712', groups: ['sshd', 'syslog'], mitre: { id: ['T1110'] } }, data: { srcip: '192.0.2.7' }, vide: {} }
 
@@ -30,4 +30,10 @@ test('lien vers les tickets qui portent la valeur', () => {
 
 test('commentaire en texte simple : échappé', () => {
   assert.equal(texteEnHtml(' a <b>&\nc '), '<p>a &lt;b&gt;&amp;<br>c</p>')
+})
+
+test('grand entier : aucun chiffre perdu', () => {
+  const [l] = aplatir(lireJson('{"id": 12345678901234567890}'))
+  assert.ok(String(l.valeur) === '12345678901234567890' || process.versions.node.split('.')[0] < 21)
+  assert.equal(lireJson('{"n": 42}').n, 42)
 })
