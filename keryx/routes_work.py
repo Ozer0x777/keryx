@@ -158,10 +158,11 @@ def register(app, ctx) -> None:
                           .order_by(case((Ticket.ref == q.strip().upper(), 0), else_=1), Ticket.last_seen_at.desc(),
                                     Ticket.id.desc()).limit(6)).all()
         valeurs = recherche.valeurs(db, list(tenants), q)
+        # Valeur prise chez chaque client : celle d'un client n'est jamais envoyée au Wazuh d'un autre [PDIS IV.3.8.g].
         liens: dict[str, str] = {}
-        if valeurs:
-            for tid in dict.fromkeys(x.tenant_id for x in rows):
-                url = wazuh_context.search_link(tenants[tid].wazuh_recherche_url, valeurs[0]["value"])
+        for tid in dict.fromkeys(x.tenant_id for x in rows):
+            for v in recherche.valeurs(db, [tid], q, 1) if tenants[tid].wazuh_recherche_url else []:
+                url = wazuh_context.search_link(tenants[tid].wazuh_recherche_url, v["value"])
                 if url:
                     liens.setdefault(url, tenants[tid].key)
         audit.record(db, user.username, "ticket.search", None, None, None, {"resultats": len(rows)})

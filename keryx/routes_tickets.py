@@ -127,8 +127,8 @@ def register(app, ctx) -> None:
         tenants = {t.id: t for t in user.tenants}
         ids = list(tenants)
         if client:
-            cles = {c.strip().upper() for c in client.split(",")}
-            ids = [i for i, t in tenants.items() if t.key in cles]
+            cles = {c.strip().upper() for c in client.split(",") if c.strip()}
+            ids = [i for i, t in tenants.items() if not cles or t.key in cles]
         # Rang d'une gravité : Faible = 1 … Critique = 4 ; 0 quand elle n'est pas encore fixée (gravité avant qualification).
         rank = lambda col: case({s: i for i, s in enumerate(SEVERITIES, start=1)}, value=col, else_=0)  # noqa: E731
         sort_cols = {"created": Ticket.created_at, "updated": Ticket.updated_at, "last_seen": Ticket.last_seen_at, "detected": Ticket.detected_at,
@@ -155,10 +155,14 @@ def register(app, ctx) -> None:
             query = query.where(Ticket.rule_id == regle)
         if agent:
             query = query.where(Ticket.agent_name == agent)
+        try:
+            vu_depuis, vu_avant = as_utc(vu_depuis), as_utc(vu_avant)
+        except OverflowError as exc:                 # an 1 ou 9999 avec un décalage : hors de ce qu'une date peut porter
+            raise HTTPException(422, "Date hors des bornes admises.") from exc
         if vu_depuis:
-            query = query.where(Ticket.last_seen_at >= as_utc(vu_depuis))
+            query = query.where(Ticket.last_seen_at >= vu_depuis)
         if vu_avant:
-            query = query.where(Ticket.last_seen_at < as_utc(vu_avant))
+            query = query.where(Ticket.last_seen_at < vu_avant)
         if rex_en_attente:
             query = query.where(Ticket.status == "cloture", Ticket.rex_required.is_(True))
         if crisis:

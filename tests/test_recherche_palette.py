@@ -50,3 +50,30 @@ def test_lien_de_recherche():
     for mauvais in ("https://wazuh.exemple/x?q={alert_id}", "https://wazuh.exemple/x", "http://wazuh.exemple/{valeur}"):
         with pytest.raises(wazuh_context.ConfigError):
             wazuh_context.validate_dashboard_template(mauvais, wazuh_context.SEARCH_VARIABLES)
+
+
+def test_valeur_d_un_client_jamais_envoyee_au_wazuh_d_un_autre(app, db, world, alert):
+    """[PDIS IV.3.8.g] Le manager suit deux clients : chaque lien porte la valeur de son client."""
+    for cle, ip in (("ACME", "198.51.100.47"), ("DELTA", "198.51.100.99")):
+        ingest(app, world["keys"][cle], {**alert(ALERT_SSH_BRUTEFORCE), "data": {"srcip": ip}})
+    for cle in ("ACME", "DELTA"):
+        db.query(Tenant).filter_by(key=cle).one().wazuh_recherche_url = f"https://wazuh-{cle.lower()}.exemple/x?q={{valeur}}"
+    db.commit()
+    liens = login(app, db, "manager").get("/api/v1/recherche", params={"q": "198.51"}).json()["wazuh"]
+    assert sorted((x["client"], x["url"]) for x in liens) == [
+        ("ACME", "https://wazuh-acme.exemple/x?q=198.51.100.47"), ("DELTA", "https://wazuh-delta.exemple/x?q=198.51.100.99")]
+
+
+def test_caractere_nul_et_date_extreme_refuses_sans_erreur_500(app, db, world):
+    a = login(app, db, "analyst_acme")
+    for chemin in ("/api/v1/recherche?q=ab%00", "/api/v1/tickets?q=a%00b", "/api/v1/tickets?regle=%00", "/api/v1/tickets/AC%00-1",
+                   "/api/v1/tickets?vu_depuis=0001-01-01T00:00:00%2B14:00"):
+        r = a.get(chemin)
+        assert r.status_code == 422 and r.headers["X-Frame-Options"] == "DENY", chemin
+    assert a.put("/api/v1/contexte/ACME", json={"markdown": "a\x00b", "version": 0}).status_code == 422
+
+
+def test_filtre_client_vide_lu_comme_les_compteurs(app, db, world, alert):
+    ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    a = login(app, db, "analyst_acme")
+    assert a.get("/api/v1/tickets?client=,").json()["total"] == a.get("/api/v1/tickets/counts?client=,").json()["total"] == 1

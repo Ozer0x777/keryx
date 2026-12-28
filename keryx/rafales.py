@@ -2,8 +2,8 @@
 
 Le dédoublonnage regroupe une règle sur un même agent : une règle qui se déclenche sur mille machines ouvre mille
 tickets. Au-delà de SEUIL nouveaux tickets d'une même règle chez un client en FENETRE, l'équipe reçoit un seul message
-et la console affiche un bandeau. Les tickets sont tous créés, et rien ne change pour le client (ses notifications,
-PDIS IV.2.3.g, partent comme avant). Pendant la rafale, l'astreinte n'est plus appelée ticket par ticket, sauf pour un
+(répété chaque heure si la rafale dure) et la console affiche un bandeau. Les tickets sont tous créés, et rien ne
+change pour le client (ses notifications, PDIS IV.2.3.g, partent comme avant). Pendant la rafale, l'astreinte n'est plus appelée ticket par ticket, sauf pour un
 ticket protégé : criticité Élevée ou Critique, équipement sensible ou vital.
 """
 from __future__ import annotations
@@ -22,6 +22,8 @@ SEUIL = 20                            # au-delà : rafale
 FENETRE = timedelta(minutes=10)
 RAPPEL = timedelta(hours=1)           # pas de second message pour la même règle avant ce délai ; durée du bandeau
 IMPORTANCES_PROTEGEES = ("sensible", "vital")
+# Dernière annonce lue au journal, par client et règle : évite de relire le journal à chaque ticket d'une rafale.
+_annoncees: dict[tuple[str, str], str] = {}
 
 
 def decouper(dates: list[datetime], seuil: int = SEUIL, fenetre: timedelta = FENETRE) -> list[dict]:
@@ -42,17 +44,25 @@ def decouper(dates: list[datetime], seuil: int = SEUIL, fenetre: timedelta = FEN
 
 def surveiller(db: DbSession, ticket: Ticket, now: datetime) -> tuple[bool, int]:
     """Après la création d'un ticket, sous le verrou du client : (rafale à annoncer maintenant, tickets dans la
-    fenêtre). Le compte monte d'un ticket à la fois : le seuil est franchi à SEUIL + 1 exactement."""
+    fenêtre). Une rafale qui dure est annoncée de nouveau à chaque RAPPEL : son compte ne redescend pas sous le seuil."""
     if not ticket.rule_id:
         return False, 0
     n = db.scalar(select(func.count()).select_from(Ticket).where(
         Ticket.tenant_id == ticket.tenant_id, Ticket.rule_id == ticket.rule_id, Ticket.created_at > now - FENETRE)) or 0
-    if n != SEUIL + 1:
+    if n <= SEUIL:
         return False, n
-    deja = db.scalars(select(AuditEntry.seq).where(
+    cle, depuis = (ticket.tenant_id, ticket.rule_id), rfc3339(now - RAPPEL)
+    if _annoncees.get(cle, "") >= depuis:
+        return False, n
+    deja = db.scalars(select(AuditEntry.ts).where(
         AuditEntry.tenant_id == ticket.tenant_id, AuditEntry.action == "rafale.detectee",
-        AuditEntry.object_id == ticket.rule_id, AuditEntry.ts >= rfc3339(now - RAPPEL)).limit(1)).first()
-    return deja is None, n
+        AuditEntry.object_id == ticket.rule_id, AuditEntry.ts >= depuis).order_by(AuditEntry.seq.desc()).limit(1)).first()
+    if deja is None:
+        return True, n
+    if len(_annoncees) > 1000:
+        _annoncees.clear()
+    _annoncees[cle] = deja
+    return False, n
 
 
 def protege(ticket: Ticket) -> bool:
