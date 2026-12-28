@@ -32,12 +32,26 @@ illisible** : la mettre au coffre avec `KERYX_SECRET_KEY`, jamais à côté du d
 | Chaque heure | Contrôle qu'un journal arrive bien au dépôt (`pgbackrest check`) |
 | Chaque jour | Sauvegarde différentielle ; complète le dimanche ; deux complètes gardées |
 
-Le conteneur `archivage` devient `unhealthy` si aucun contrôle ne réussit pendant deux heures, ou aucune sauvegarde
-pendant deux jours : le surveiller. Il n'a aucun réseau et lit la base par sa prise locale.
+Le conteneur `archivage` devient `unhealthy` dès que le partage n'est plus monté, qu'un contrôle échoue ou que des journaux
+ont été abandonnés, et si aucune sauvegarde ne réussit pendant deux jours : le surveiller. Il n'a aucun réseau et lit la base par sa prise locale.
 
 **Partage coupé.** Rien n'est écrit sur le disque local à sa place. PostgreSQL garde les journaux et réessaie. Au-delà
 de 4 Gio en attente, pgBackRest les abandonne pour ne pas remplir le disque : la restauration à un instant de cette
-période n'est plus possible, jusqu'à la sauvegarde suivante.
+période n'est plus possible. Dès le retour du partage, une sauvegarde est lancée sans attendre le lendemain ; la sonde
+reste rouge jusqu'à sa réussite.
+
+**Partage remonté après le démarrage de Docker.** Les conteneurs déjà démarrés voient toujours le répertoire vide d'en
+dessous. Relancer `./install.sh`, qui redémarre ceux qui ne voient pas le partage, ou :
+
+```sh
+docker compose restart postgres archivage sauvegarde
+```
+
+Pour l'éviter, faire dépendre Docker du montage (option `x-systemd.before=docker.service` dans `/etc/fstab`
+**[proposé, non essayé]**).
+
+**Partage accepté.** `install.sh` accepte sans question NFS, SMB et les autres partages réseau. Pour tout autre système de
+fichiers, il demande si le support est bien hors de la machine (`KERYX_PARTAGE_LOCAL=oui` sans question).
 
 ## Exercice, au moins une fois par an (PDIS IV.3.6.b)
 
@@ -55,8 +69,8 @@ une écriture et son arrivée au dépôt, et la durée de restauration de la bas
 ./restaurer-archive.sh "2026-12-28 10:15:00+00"     # jusqu'à cet instant, en UTC
 ```
 
-Le script demande confirmation, arrête le service, garde la base actuelle dans un volume à part, restaure, avance la
-numérotation des tickets, vérifie le journal d'audit, puis rouvre. Prévoir la place d'une seconde copie de la base.
+Le script demande confirmation, arrête le service, garde la base actuelle dans un volume à part, restaure, vérifie
+le journal d'audit, avance la numérotation des tickets, puis rouvre. Prévoir la place d'une seconde copie de la base.
 Suite : `docs/reprise-autre-site.md`, section 3.
 
 Sur une autre machine : même version du kit, même `.env`, partage monté au même endroit, `docker compose build`, puis ce

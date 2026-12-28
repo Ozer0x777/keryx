@@ -537,7 +537,9 @@ services:
     environment:
       <<: *env-keryx
       KERYX_BACKUP_INTERVAL_S: ${KERYX_BACKUP_INTERVAL_S:-3600}
-      KERYX_BACKUP_KEEP: ${KERYX_BACKUP_KEEP:-48}
+      KERYX_BACKUP_KEEP: ${KERYX_BACKUP_KEEP:-}       # vide : 48, et la dernière de chacun des 14 derniers jours
+      KERYX_BACKUP_JOURS: ${KERYX_BACKUP_JOURS:-}
+      SAUVEGARDE_INSTANCE: ${KERYX_DOMAIN:-keryx}
       TMPDIR: /sauvegardes/.tmp           # l'archive se prépare sur le volume, pas en mémoire
     command: ["sh", "/usr/local/share/keryx/sauvegarde.sh"]
     volumes:

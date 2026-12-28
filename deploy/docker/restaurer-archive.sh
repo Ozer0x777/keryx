@@ -5,6 +5,7 @@
 # La base présente est d'abord copiée dans un volume à part : rien n'est perdu si la restauration échoue.
 set -eu
 cd "$(dirname "$0")"
+for v in $(env | sed -n 's/^\(\(KERYX\|POSTGRES\|KEYCLOAK\|GARAGE\|COMPOSE\)_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done      # .env seul fait foi
 IMAGE=keryx-postgres:16.16-pgbackrest
 dire() { printf '%s\n' "$*"; }
 erreur() { printf 'ERREUR : %s\n' "$*" >&2; exit 1; }
@@ -24,26 +25,28 @@ printf 'Taper le nom du projet pour confirmer : '
 read -r REPONSE || REPONSE=""
 [ "$REPONSE" = "$PROJET" ] || erreur "annulé, rien n'a été modifié."
 
+docker run --rm --network none --user 999:999 -e PGBACKREST_REPO1_CIPHER_PASS -v "$DEPOT:/depot:ro" --entrypoint pgbackrest "$IMAGE" --stanza=keryx info --output=json \
+    | grep -q '"backup":\[{' || erreur "dépôt illisible ou sans sauvegarde : rien n'a été modifié, le service tourne toujours."
 docker compose stop
 docker compose create postgres >/dev/null          # machine neuve : crée le volume
+docker volume create --label "keryx.base-avant=$PROJET" "$AVANT" >/dev/null       # retrouvé par uninstall.sh --purger
 jeter() { docker run --rm --network none --user 999:999 -e PGBACKREST_REPO1_CIPHER_PASS -v "$VOLUME:/var/lib/postgresql/data" "$@"; }
-jeter -v "$DEPOT:/depot:ro" --entrypoint pgbackrest "$IMAGE" --stanza=keryx info >/dev/null || erreur "dépôt illisible : rien n'a été modifié."
-jeter -v "$AVANT:/avant" --user 0 --entrypoint sh "$IMAGE" -c 'cp -a /var/lib/postgresql/data/. /avant/' || erreur "copie de la base actuelle impossible : rien n'a été modifié."
+jeter -v "$AVANT:/avant" --user 0 --entrypoint sh "$IMAGE" -c 'cp -a /var/lib/postgresql/data/. /avant/' || { docker volume rm "$AVANT" >/dev/null 2>&1 || true; erreur "copie de la base actuelle impossible : la base n'a pas été modifiée. Le service est arrêté : docker compose up -d le relance."; }
 jeter --entrypoint sh "$IMAGE" -c 'find /var/lib/postgresql/data -mindepth 1 -delete'
 if [ -n "$INSTANT" ]; then
     jeter -v "$DEPOT:/depot:ro" --entrypoint pgbackrest "$IMAGE" --stanza=keryx --type=time "--target=$INSTANT" --target-action=promote restore
 else
     jeter -v "$DEPOT:/depot:ro" --entrypoint pgbackrest "$IMAGE" --stanza=keryx restore
-fi || erreur "restauration impossible. La base d'avant est dans le volume $AVANT."
+fi || erreur "restauration impossible. Le service est arrêté, la base d'avant est dans le volume $AVANT."
 docker compose up -d postgres
 _n=0
 until [ "$(docker compose exec -T postgres psql -h /prise -U keryx -d keryx -Atqc 'SELECT NOT pg_is_in_recovery()' 2>/dev/null)" = t ]; do
     _n=$((_n + 1)); [ "$_n" -le 7200 ] || erreur "la base restaurée ne répond pas (docker compose logs postgres)."
     sleep 2
 done
-dire "Base restaurée. Numérotation des tickets et contrôle du journal, avant de rouvrir :"
-docker compose run --rm keryx python -m keryx.cli apres-restauration || erreur "numérotation non avancée : ne pas rouvrir le service."
+dire "Base restaurée. Contrôle du journal et numérotation des tickets, avant de rouvrir :"
 docker compose run --rm keryx python -m keryx.cli verify-audit || erreur "journal d'audit à examiner : ne pas rouvrir le service."
+docker compose run --rm keryx python -m keryx.cli apres-restauration || erreur "numérotation non avancée : ne pas rouvrir le service."
 docker compose up -d
 dire "Service rouvert. Base d'avant gardée dans le volume $AVANT : la supprimer après contrôle.
 Suite : docs/reprise-autre-site.md, section 3."

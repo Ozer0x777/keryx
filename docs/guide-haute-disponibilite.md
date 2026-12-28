@@ -42,7 +42,8 @@ Le référentiel PDIS demande trois volets (IV.3.6.a) et un dispositif de sauveg
 Objectifs publiés (ADR-0048, section 14, décision 1) : perte de deux heures au plus (sauvegarde horaire, plus le
 délai de la copie hors machine) et reprise en un jour ouvré. La perte réelle dépend de l'intervalle choisi.
 
-1. Activer le profil `sauvegarde` : une sauvegarde par heure et 48 archives par défaut depuis la 0.22 [existant].
+1. Activer le profil `sauvegarde` : une sauvegarde par heure ; par défaut, 48 archives et une par jour pendant 14 jours depuis la
+   0.22 [existant].
 
 2. Copier les archives hors de la machine : monter sur l'hôte un partage de la machine de sauvegarde, puis donner son
    chemin à `install.sh` ou l'écrire dans `.env` et relancer le script [essayé par les tests du script, pas sur un
@@ -54,8 +55,8 @@ délai de la copie hors machine) et reprise en un jour ouvré. La perte réelle 
    KERYX_BACKUP_COPIE=/mnt/sauvegarde-keryx
    ```
 
-   Chaque archive est complète (base et pièces sur disque) : vérifier la place prise par les 48 archives, ici et sur le
-   partage. C'est un flux de plus à inscrire dans la matrice des flux.
+   Chaque archive est complète (base et pièces sur disque) : vérifier la place prise par toutes les archives gardées (62 au plus par
+   défaut), ici et sur le partage, où elles sont dans un sous-répertoire au nom de l'installation. C'est un flux de plus à inscrire dans la matrice des flux.
 
    Mieux encore : que la machine de sauvegarde vienne chercher les archives, pour qu'une machine de Keryx compromise
    ne puisse pas effacer les copies (`docs/reprise-autre-site.md`, section 1).

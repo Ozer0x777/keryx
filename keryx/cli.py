@@ -633,6 +633,11 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "apres-restauration":
+        ok, bad = audit.verify_chain(db)
+        db.rollback()
+        if not ok:
+            print(f"CHAÎNE D'AUDIT ROMPUE à l'entrée {bad}. Numérotation NON avancée : rien n'est ajouté à un journal rompu.", file=sys.stderr)
+            return 1
         return 0 if _avancer(db, settings, actor, args.marge) else 1
 
     if args.cmd == "migrate-attachments":

@@ -33,19 +33,21 @@ depuis Keryx : une machine compromise pourrait donc le vider. Ajouter l'un des d
 4. Restaurer la dernière archive. L'URL est celle du rôle propriétaire `keryx` (`POSTGRES_PASSWORD`) :
 
    ```sh
-   docker compose run --rm --no-deps -v /chemin/archives:/archives:ro -v keryx_reprise:/reprise \
-     -e KERYX_DATABASE_URL="postgresql+psycopg://keryx:$POSTGRES_PASSWORD@postgres:5432/keryx" \
-     keryx python -m keryx.cli restore /archives/keryx-AAAAMMJJTHHMMSSZ.kxb --to /reprise/base \
-     --pg-url "postgresql+psycopg://keryx:$POSTGRES_PASSWORD@postgres:5432/keryx"
+   docker compose run --rm --no-deps -e TMPDIR=/data -v /chemin/archives:/archives:ro \
+     keryx python -m keryx.cli restore /archives/keryx-AAAAMMJJTHHMMSSZ.kxb --to /data/restauration \
+     --pg-url "postgresql+psycopg://keryx:$(sed -n 's/^POSTGRES_PASSWORD=//p' .env)@postgres:5432/keryx"
    ```
 
-   Cette ligne de commande est **proposée, non essayée** dans le kit. La commande vérifie les empreintes et la chaîne du
+   Les archives sont dans le sous-répertoire du partage au nom de l'installation (`KERYX_DOMAIN`). `TMPDIR=/data` : `/tmp` est
+   en mémoire et limité. Même forme que `docs/guide-haute-disponibilite.md`. La commande vérifie les empreintes et la chaîne du
    journal d'audit, puis avance la numérotation des tickets de 1000 par client : un numéro déjà notifié à un client ne
    resservira pas. Le saut est inscrit au journal (`base.restauration`, `client.numerotation`).
-5. Remettre les pièces : le dossier `attachments` extrait va dans le volume `keryx_data`.
+5. Remettre les pièces : `/data/restauration/attachments` va dans `/data/attachments` (volume `keryx_data`) ; supprimer
+   ensuite `/data/restauration`, qui contient la base en clair.
 6. `./install.sh` : il garde `.env`, crée le rôle applicatif, migre si besoin et démarre.
 7. Base restaurée autrement (`pg_restore` à la main, copie de disque) : lancer
-   `docker compose exec keryx python -m keryx.cli apres-restauration` **avant** de rouvrir le service.
+   `docker compose run --rm keryx python -m keryx.cli apres-restauration` **avant** l'étape 6. Elle refuse un journal
+   d'audit rompu.
 
 ## 3. Vérifier avant de rouvrir
 

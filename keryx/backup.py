@@ -175,9 +175,18 @@ def create(database_url: str, attachments_dir: str, secret_key_b64: str, out_pat
             tar.addfile(info, io.BytesIO(data))
             for name, p in files.items():
                 tar.add(p, arcname=name, recursive=False)
-        with open(tar_path, "rb") as s, open(out_path, "wb") as d:
-            os.fchmod(d.fileno(), 0o600)
-            encrypt_stream(s, d, secret_key_b64)
+        # Nom définitif seulement une fois l'archive complète : un arrêt brutal ne laisse pas un fichier tronqué qui
+        # compterait parmi les archives gardées.
+        partiel = out_path + ".partiel"
+        try:
+            with open(tar_path, "rb") as s, open(partiel, "wb") as d:
+                os.fchmod(d.fileno(), 0o600)
+                encrypt_stream(s, d, secret_key_b64)
+            os.replace(partiel, out_path)
+        except BaseException:
+            if os.path.exists(partiel):
+                os.unlink(partiel)
+            raise
     return {"files": len(files), "created_at": manifest["created_at"]}
 
 
