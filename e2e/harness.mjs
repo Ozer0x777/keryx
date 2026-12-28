@@ -172,8 +172,14 @@ export async function answerDialog(page, values = {}, { cancel = false, stays = 
 // unfold() déplie un panneau par son titre comme le ferait l'utilisateur ; unfoldAll() les déplie tous (contrôles
 // qui portent sur tout le contenu de la page : traduction, accessibilité, mise en page).
 export async function unfold(page, title) {
-  const d = page.locator(`section[aria-label="${title}"] > details`)
-  await d.waitFor({ state: 'attached' })
+  const s = page.locator(`section[aria-label="${title}"]`)
+  await s.first().waitFor({ state: 'attached' })
+  const d = s.locator('> details:not(.pli)')
+  if (await d.count() === 0) {      // panneau fixe de la vue générale (ADR-0051) : seul son onglet est à activer
+    const o = await s.first().evaluate((e) => { const p = e.closest('[role=tabpanel]'); return p && p.hidden ? p.getAttribute('aria-labelledby') : null })
+    if (o) await page.locator(`#${o}`).click()
+    return
+  }
   // La fiche ticket de l'équipe est en onglets (ADR-0026) : on active d'abord celui qui contient le panneau.
   const tab = await d.evaluate((e) => { const p = e.closest('[role=tabpanel]'); return p && p.hidden ? p.getAttribute('aria-labelledby') : null })
   if (tab) await page.locator(`#${tab}`).click()
@@ -190,6 +196,9 @@ export async function unfoldAll(page) {
   await page.evaluate(() => document.querySelectorAll('[role=tabpanel][hidden]').forEach((p) => { p.hidden = false }))
   const closed = page.locator('.fold > details:not([open]) > summary')
   for (let i = 0; i < 40 && await closed.count() > 0; i++) await closed.first().click()   // la liste raccourcit à chaque clic
+  const plis = page.locator('details.pli:not([open]) > summary')
+  for (let i = 0; i < 10 && await plis.count() > 0; i++) await plis.first().click()
+  if (await page.locator('details.alerte-json').count() > 0) await page.locator('.json-lignes, .alerte-json .error').first().waitFor()
 }
 export function check(cond, label) {
   if (!cond) { console.error(`✗ ${label}`); process.exitCode = 1 } else console.log(`✓ ${label}`)
@@ -208,6 +217,12 @@ export async function until(fn, label = 'condition', ms = 8000) {
   const end = Date.now() + ms
   while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 150)) }
   throw new Error(`délai dépassé : ${label}`)
+}
+
+// Menu « Actions » de la fiche ticket : l'ouvre s'il est fermé.
+export async function ouvrirActions(page) {
+  const menu = page.locator('.ticket-actions details.menu')
+  if (!await menu.evaluate((e) => e.open)) await menu.locator('> summary').click()
 }
 
 // Lie le ticket affiché à `cible` par la fenêtre « Lier un ticket… » (recherche par référence, type « Lié »).

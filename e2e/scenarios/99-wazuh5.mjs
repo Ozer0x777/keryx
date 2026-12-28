@@ -47,7 +47,7 @@ export default async ({ stack, BASE, check, login }) => {
   await m.goto(`${BASE}/tickets/${made.ticket}`)
   await m.waitForSelector('.ticket-head')
   const tete = await m.locator('.ticket-head').innerText()
-  check(tete.includes('niveau high') && tete.includes('Criticité initiale : Moyenne'), 'fiche : niveau de Wazuh 5 affiché tel quel, criticité initiale Moyenne')
+  check(/Niveau\s*high/.test(await m.locator('section[data-section=machine]').innerText()) && tete.includes('Criticité : Moyenne'), 'fiche : niveau de Wazuh 5 affiché tel quel, criticité initiale Moyenne')
   const vue = await (await m.request.get(`${BASE}/api/v1/tickets/${made.ticket}`)).json()
   check(vue.importance === 'vital' && vue.rule.format === '5', "ticket né avec l'importance de la fiche de l'équipement")
 

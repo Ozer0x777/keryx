@@ -10,9 +10,10 @@ export default async ({ BASE, check, login, stack }) => {
   await a.goto(`${BASE}/tickets/${made.ticket}`)
   const faits = a.locator('dl.ticket-facts')
   await faits.waitFor()
-  check((await faits.innerText()).includes('Pas encore'), 'fiche : pas encore acquitté')
+  const activite = a.locator('section[aria-label="Activité"]')
+  check((await activite.innerText()).includes('Pas encore pris en charge'), 'fiche : pas encore acquitté')
   await faits.getByRole('button', { name: 'Je prends' }).click()
-  check(await eventually(async () => /Acquitté\s*en .+, par analyste/.test(await faits.innerText())), 'Je prends : ticket acquitté, délai et auteur affichés')
+  check(await eventually(async () => /Pris en charge en .+ par analyste/.test(await activite.innerText())), 'Je prends : ticket acquitté, délai et auteur affichés')
   check(await faits.getByRole('button', { name: 'Je prends' }).count() === 0, 'Je prends : bouton retiré une fois le ticket à soi')
 
   const m = await login('manager')

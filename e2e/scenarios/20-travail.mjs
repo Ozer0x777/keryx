@@ -1,4 +1,4 @@
-import { lier, answerDialog, unfold, until } from '../harness.mjs'
+import { lier, answerDialog, ouvrirActions, unfold, until } from '../harness.mjs'
 
 export default async ({ stack, BASE, check, login }) => {
   const send = (alert) => fetch(`${BASE}/api/v1/ingest/wazuh`, { method: 'POST', headers: { Authorization: `Bearer ${stack.seeds.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(alert) }).then((r) => r.json())
@@ -66,13 +66,14 @@ export default async ({ stack, BASE, check, login }) => {
   await m.goto(`${BASE}/tickets/ACME-1`)
   await m.waitForSelector('.ticket-facts')
   const facts = await m.locator('.ticket-facts').innerText()
-  check(facts.includes('Qualifier avant') && facts.includes('Résoudre avant') && facts.includes('UTC'), "en-tête : échéances de qualification et de résolution (UTC)")
-  check(facts.includes('Assigné à') && facts.includes('Test analyste'), "en-tête : assigné du ticket")
-  await m.waitForSelector('section[aria-label="Affectation"]')
+  check(facts.includes('Qualifier') && facts.includes('Résoudre') && facts.includes('UTC'), "en-tête : échéances de qualification et de résolution (UTC)")
+  const assigne = m.locator('.ticket-facts').getByLabel('Assigné à')
+  await until(async () => (await assigne.locator('option:checked').innerText()) === 'Test analyste', 'assigné affiché')
+  check(true, "en-tête : assigné du ticket")
   const ouverts = await m.locator('.fold > details[open]').evaluateAll((l) => l.map((d) => d.parentElement.getAttribute('aria-label')))
   // Formulaires de la phase ouverts ; un panneau de contenu s'ouvre s'il est rempli (le registre des actions l'est dès la création).
-  check(JSON.stringify(ouverts) === JSON.stringify(['Description', 'Qualification', 'Affectation', 'Registre des actions']), `statut Nouveau : description, qualification et affectation ouvertes, registre des actions ouvert car rempli, le reste replié (${ouverts.join(', ')})`)
-  check(await m.locator('section[aria-label="Alerte Wazuh"]').count() === 0 && await m.locator('.alert-extra').count() === 1, "l'alerte déjà reprise par la description n'est pas répétée dans un second panneau")
+  check(JSON.stringify(ouverts) === JSON.stringify(['Registre des actions']), `statut Nouveau : registre des actions ouvert car rempli, les autres panneaux repliables sont repliés (${ouverts.join(', ')})`)
+  check(await m.locator('section[aria-label="Alerte Wazuh"]').count() === 0 && await m.locator('.alert-extra').count() === 0 && await m.locator('section[aria-label="Description"] .faits').count() === 1 && await m.locator('section[aria-label="Description"] .rich-content').count() === 0, "les faits de l'alerte ne sont montrés qu'une fois")
   check(await m.locator('.ticket-steps button.primary').count() === 1, 'un seul bouton primaire parmi les étapes de la barre fixe')
   check(await m.evaluate(() => getComputedStyle(document.querySelector('.ticket-aside')).position) !== 'sticky', 'colonne de pilotage non collante')
   // lien entre tickets depuis la fiche
@@ -93,8 +94,9 @@ export default async ({ stack, BASE, check, login }) => {
   await m.waitForSelector('text=Modèle enregistré.')
   check(true, 'modèle enregistré (nom saisi dans le dialogue)')
   // dialogue de fusion : deux champs, validation en ligne, Échap ferme et rend le focus au déclencheur
-  await m.getByRole('tab', { name: 'Vue générale' }).click()   // la fusion est dans l'onglet Vue générale
+  await m.getByRole('tab', { name: 'Vue générale' }).click()   // la description et le menu « Actions »
   const fusion = m.getByRole('button', { name: 'Fusionner dans un autre ticket…' })
+  await ouvrirActions(m)
   await fusion.click()
   const d = await answerDialog(m, { into: 'ACME-2', reason: 'x' }, { stays: true })
   check(await d.locator('.field-error').count() === 1 && (await d.locator('.field-error').innerText()).includes('au moins 3'), 'fusion : motif trop court signalé sous le champ, dialogue resté ouvert')

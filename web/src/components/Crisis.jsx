@@ -11,6 +11,21 @@ import { UnsavedBadge, useUnsaved } from './Unsaved.jsx'
 const KINDS = { decision: tr('Décisions (arbitrages)'), objectif: tr('Objectifs stratégiques'), action: tr("Plan d'action (objectifs opérationnels)"), synthese: tr('Synthèse de crise'), critere_sortie: tr('Critères de sortie de crise'), derogation: tr('Dérogations') }
 const COCHABLES = ['objectif', 'action', 'critere_sortie']
 
+// Ouverture ou clôture de la crise, avec motif : depuis le menu « Actions » de la fiche ou depuis le registre de crise.
+export const basculerCrise = (ask, { enc, ref, active, action }) => ask({
+  title: active ? tr('Ouvrir le mode crise sur {ref} ?', { ref }) : tr('Clore la crise sur {ref} ?', { ref }),
+  body: <p>{active
+    ? tr("Le ticket est signalé « CRISE » dans la file et sur la fiche ; les décisions, le plan d'action et la synthèse de crise sont consignés dans un registre dédié. L'ouverture et son motif sont tracés.")
+    : tr("Le ticket n'est plus signalé « CRISE » et le registre de crise n'accepte plus d'entrée. La clôture et son motif sont tracés.")}</p>,
+  fields: [{ name: 'reason', label: active ? tr('Motif de l\'ouverture du mode crise') : tr('Motif de la clôture de la crise'), minLength: 3, maxLength: 500 }],
+  confirm: active ? tr('Ouvrir le mode crise') : tr('Clore la crise'), danger: active,
+  action: async ({ reason }) => {
+    const r = await api(`/tickets/${enc}/crisis`, { method: 'POST', json: { active, reason } })
+    await action?.()
+    return r
+  },
+})
+
 // Registre de crise d'un ticket. [PRIS VI.5.5.1] Texte brut : jamais interprété comme du HTML.
 export default function Crisis({ t, enc, isManager, open, onChange }) {
   const [c, setC] = useState(null)
@@ -21,17 +36,9 @@ export default function Crisis({ t, enc, isManager, open, onChange }) {
 
   const call = async (fn) => { setError(''); try { setC(await fn()); onChange?.(); return true } catch (e) { setError(e.message); return false } }
   const [ask, dialog] = useConfirm()
-  const toggle = async (active) => {
+  const clore = async () => {
     setError('')
-    const r = await ask({
-      title: active ? tr('Ouvrir le mode crise sur {ref} ?', { ref: t.ref }) : tr('Clore la crise sur {ref} ?', { ref: t.ref }),
-      body: <p>{active
-        ? tr("Le ticket est signalé « CRISE » dans la file et sur la fiche ; les décisions, le plan d'action et la synthèse de crise sont consignés dans un registre dédié. L'ouverture et son motif sont tracés.")
-        : tr("Le ticket n'est plus signalé « CRISE » et le registre de crise n'accepte plus d'entrée. La clôture et son motif sont tracés.")}</p>,
-      fields: [{ name: 'reason', label: active ? tr('Motif de l\'ouverture du mode crise') : tr('Motif de la clôture de la crise'), minLength: 3, maxLength: 500 }],
-      confirm: active ? tr('Ouvrir le mode crise') : tr('Clore la crise'), danger: active,
-      action: ({ reason }) => api(`/tickets/${enc}/crisis`, { method: 'POST', json: { active, reason } }),
-    })
+    const r = await basculerCrise(ask, { enc, ref: t.ref, active: false })
     if (r) { setC(r.result); onChange?.() }
   }
   // Formulaire d'entrée non contrôlé : « modifié » dès qu'un champ texte est rempli, remis à zéro après l'ajout.
@@ -52,21 +59,12 @@ export default function Crisis({ t, enc, isManager, open, onChange }) {
     if (await call(() => api(`/tickets/${enc}/crisis/entries`, { method: 'POST', json }))) { form.reset(); setEntryDirty(false) }
   }
   if (!c) return error ? <p className="error" role="alert">{error}</p> : null
-  if (!c.active) {
-    return open ? (
-      <section className="card section" aria-label={tr("Mode crise")}>
-        <header className="section-head"><h2>{tr("Mode crise")}</h2><button type="button" className="danger" onClick={() => toggle(true)}>{tr("Ouvrir le mode crise")}</button></header>
-        <p className="muted small">{tr("Active le registre des décisions, le plan d'action et la synthèse de crise (PRIS VI.5.5.1).")}</p>
-        {error && <p className="error" role="alert">{error}</p>}
-        {dialog}
-      </section>
-    ) : null
-  }
+  if (!c.active) return null      // l'ouverture se demande dans le menu « Actions » de la fiche
   return (
     <section className="card section crisis" aria-label={tr("Mode crise")}>
       <header className="section-head">
         <h2>{tr("Mode crise")} <span className="pill danger">{tr('ACTIF depuis {when}', { when: formatUtc(c.started_at) })}</span></h2>
-        {isManager && <button type="button" onClick={() => toggle(false)}>{tr("Clore la crise")}</button>}
+        {isManager && <button type="button" onClick={clore}>{tr("Clore la crise")}</button>}
       </header>
       {error && <p className="error" role="alert">{error}</p>}
       {Object.entries(KINDS).map(([k, label]) => (

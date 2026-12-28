@@ -6,17 +6,17 @@ Les écritures sur un ticket sont dans keryx/routes_traitement.py.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from fastapi import Depends, HTTPException, Query
 from sqlalchemy import and_, case, false, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, pris, projection, recherche, routes_suivi_client, routes_virustotal, wazuh_context
-from .ids import as_utc, rfc3339
+from . import alerte_wazuh, audit, pris, projection, recherche, routes_suivi_client, routes_virustotal, wazuh_context
+from .ids import as_utc, rfc3339, utcnow
 from .models import (
-    SEVERITIES, STATUSES, ActionClient, Attachment, Comment, MesureEndiguement, RawAlert, Tenant, Ticket,
+    SEVERITIES, STATUSES, ActionClient, Attachment, Comment, MesureEndiguement, RawAlert, Reglage, Tenant, Ticket,
     TicketEvent, User,
 )
 from .sla import state as sla_state
@@ -303,6 +303,39 @@ def register(app, ctx) -> None:
         rows, older = latest(db, TicketEvent, t, user.role == "client", max(1, min(limit, 200)), before)
         return {"items": event_views(rows), "older": older}
 
+    def reperes(db: DbSession, t: Ticket) -> dict:
+        """Repères de la fiche (ADR-0051), chez le même client : tickets récents de la machine, passé de la règle et
+        réglages déjà proposés pour elle."""
+        machine = None
+        if t.agent_name:
+            machine = db.scalar(select(func.count()).select_from(Ticket).where(
+                Ticket.tenant_id == t.tenant_id, Ticket.agent_name == t.agent_name,
+                Ticket.last_seen_at >= utcnow() - timedelta(days=30)))
+        total, averes = db.execute(select(func.count(), func.coalesce(func.sum(case(
+            (Ticket.verdict == "vrai_positif_avere", 1), else_=0)), 0)).where(
+            Ticket.tenant_id == t.tenant_id, Ticket.rule_id == t.rule_id)).one()
+        reglages = db.scalars(select(Reglage.ref).where(
+            Reglage.tenant_id == t.tenant_id, Reglage.rule_id == t.rule_id, Reglage.statut != "abandonne")
+            .order_by(Reglage.seq.desc()).limit(3)).all() if t.rule_id else []
+        return {"machine_30j": machine, "regle_tickets": total, "regle_averes": int(averes), "reglages": list(reglages)}
+
+    @app.get("/api/v1/tickets/{ref}/alertes")
+    def alerte_brute(ref: str, position: int = Query(default=0, ge=0, le=1_000_000), user: User = Depends(current_user),
+                     db: DbSession = Depends(get_db)):
+        """Une alerte brute du ticket, telle que reçue, avec son empreinte. `position` : 0 pour la plus ancienne. Pour
+        l'équipe seulement : le client ne voit jamais l'alerte brute (ADR-0027, ADR-0051)."""
+        require_role(user, "analyst", "manager")
+        t = load_ticket(db, user, ref)
+        total = db.scalar(select(func.count()).select_from(RawAlert).where(RawAlert.ticket_id == t.id)) or 0
+        a = db.scalars(select(RawAlert).where(RawAlert.ticket_id == t.id).order_by(RawAlert.received_at, RawAlert.id)
+                       .offset(position).limit(1)).first()
+        if a is None:
+            raise HTTPException(404, "Aucune alerte brute à cette position : elle a pu être purgée par la rétention.")
+        audit.record(db, user.username, "ticket.read", "ticket", t.ref, t.tenant_id, {"alerte": a.wazuh_id or a.id})
+        commit(db)
+        return {"total": total, "position": position, "wazuh_id": a.wazuh_id, "recue_le": rfc3339(a.received_at),
+                "sha256": a.sha256, "brut": a.payload}
+
     @app.get("/api/v1/tickets/{ref}")
     def get_ticket(ref: str, complet: bool = False, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         """`complet` : tous les commentaires et tout le registre des actions (rapports imprimables). Les occurrences
@@ -376,8 +409,14 @@ def register(app, ctx) -> None:
                 out["wazuh"] = wazuh
             # Identifiant Wazuh de l'alerte d'origine et état du lien, montrés dans les détails de l'alerte : sans
             # réglage, l'équipe voit où le lien se règle au lieu de ne rien voir.
-            alert_id, _, _ = wazuh_context.origin_alert(db, t)
+            alert_id, _, origine = wazuh_context.origin_alert(db, t)
             out["wazuh_alerte"] = {"id": alert_id, "lien_regle": bool(tenant_t.wazuh_dashboard_url)}
+            # Faits lus dans l'alerte d'origine ; absents (None) quand la rétention l'a purgée. La description n'est
+            # montrée en plus que si l'équipe l'a modifiée : celle de l'ingestion répète l'alerte (ADR-0051).
+            out["alerte"] = alerte_wazuh.faits(origine) if origine else None
+            out["description_modifiee"] = db.scalar(select(TicketEvent.id).where(
+                TicketEvent.ticket_id == t.id, TicketEvent.action == "description").limit(1)) is not None
+            out["reperes"] = reperes(db, t)
             # Recherches VirusTotal déjà faites sur ce ticket (ADR-0022) : pour l'équipe seulement. La clé est absente
             # pour le client, et absente pour tous quand la fonction est coupée sur l'instance.
             if settings.virustotal_enabled:

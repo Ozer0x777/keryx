@@ -189,12 +189,6 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--surface);
 .breadcrumb { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
 .ticket-head { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 12px; }
 .ticket-actions { justify-content: flex-end; }
-/* Échéances et assigné : dans l'en-tête, visibles sans faire défiler la colonne de pilotage */
-.ticket-facts { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 0; padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.ticket-facts > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.ticket-facts dt { font-size: 12px; font-weight: 600; color: var(--muted); }
-.ticket-facts dd { margin: 0; font-size: 13px; }
-.ticket-facts .mono { font-size: 12.5px; }
 .ticket-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 /* Les colonnes peuvent rétrécir sous la largeur minimale de leur contenu : un tableau large (registre des preuves) défile
    alors dans son cadre au lieu d'élargir toute la fiche sur un écran étroit. */
@@ -206,10 +200,7 @@ table.grid { width: 100%; border-collapse: collapse; background: var(--surface);
 .ticket-aside label, .ticket-aside select, .ticket-aside textarea, .ticket-aside input:not([type=checkbox]):not([type=radio]) { width: 100%; }
 label.check input { flex: none; }
 /* Barre fixe de la fiche ticket (ADR-0026) : identité, étapes, retour d'action et onglets restent à l'écran */
-.ticket-sticky { position: sticky; top: 0; z-index: 20; background: var(--bg); margin: 0 -4px 14px; padding: 6px 4px 0; border-bottom: 1px solid var(--border); box-shadow: 0 2px 4px rgba(16, 21, 28, .06); }
-.ticket-bar-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-bottom: 6px; }
-.ticket-bar-id { display: flex; align-items: baseline; gap: 10px; flex: 1 1 220px; min-width: 0; }
-.ticket-bar-id .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticket-sticky { position: sticky; top: 0; z-index: 20; background: var(--surface); margin: 0 calc(-1 * var(--marge, 32px)) 16px; padding: 10px var(--marge, 32px) 0; border-bottom: 1px solid var(--border); }
 .ticket-sticky .head-status { flex: 0 1 auto; align-items: center; }
 .ticket-tabs { margin: 0; border-bottom: 0; flex-wrap: nowrap; overflow-x: auto; }
 .ticket-tabs .tab { background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 8px 14px; min-height: 40px; white-space: nowrap; cursor: pointer; color: var(--muted); font-weight: 500; }
@@ -347,6 +338,7 @@ table.grid tr.selected td { background: var(--surface-3); }
   .shell { grid-template-columns: 1fr; }
   .sidebar { position: static; height: auto; }
   .content { padding: 16px; }
+  .ticket-sticky { --marge: 16px; }
   .login { grid-template-columns: 1fr; }
   .login-side { padding: 28px; }
   .grid2 { grid-template-columns: 1fr; }
@@ -692,23 +684,92 @@ form.row > button, form.row > .btn-link { white-space: nowrap; }
 .ticket-actions details.menu > summary { display: inline-flex; align-items: center; gap: 6px; }
 details.menu .menu-list .menu-item { display: flex; align-items: center; padding: 8px 10px; border-radius: 6px; min-height: 40px; color: var(--text); text-decoration: none; }
 details.menu .menu-list .menu-item:hover { background: var(--bg); }
-.dl-bar { display: block; height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; margin-top: 5px; max-width: 260px; }
-.dl-bar i { display: block; height: 100%; background: var(--ok-2); }
-.deadline.near .dl-bar i { background: var(--warn-bar); }
-.deadline.late .dl-bar i { background: var(--danger-2); }
-.next-steps { box-shadow: inset 4px 0 0 var(--accent); }
 .next-steps h2 { font-size: 15px; margin: 0 0 8px; }
 .check-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13.5px; }
 .check-list li { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .check-list .mark { color: var(--muted); }
 .check-list li.ok { color: var(--muted); }
 .check-list li.ok .mark { color: var(--ok-2); font-weight: 700; }
-.hint-fold > summary { cursor: pointer; color: var(--accent); margin-top: 6px; }
 /* Panneaux de pilotage : libellés plus lisibles (13 px, gras) dans la colonne de droite. */
 .ticket-aside label { font-size: 13px; font-weight: 600; }
 /* Écran étroit : « Pour avancer » et la qualification avant la description (l'action d'abord). */
 @media (max-width: 1100px) { .ticket-layout > .ticket-aside { order: -1; } }
-.ticket-bar-id .mono { white-space: nowrap; }
+
+/* ---------- Fiche de l'équipe en trois colonnes (ADR-0051) ---------- */
+.ticket-sticky .ticket-head { margin-bottom: 4px; gap: 6px 16px; align-items: center; }
+.ticket-sticky h1 { flex: 1 1 320px; min-width: 0; margin: 0; font-size: 21px; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.ticket-sticky .ticket-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.menu-list button.danger { color: var(--danger); }
+.ticket-sticky .tabs { margin: 0; border-bottom: 0; }
+.ticket-sticky .menu-list { width: max-content; max-width: 80vw; }
+.fiche-colonnes button.primary.wide { margin-top: 12px; }
+.ticket-ligne { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.ticket-ligne .head-tags { margin: 0; }
+.ticket-ligne .head-status { margin-left: auto; }
+.ticket-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin: 0; font-size: 13px; }
+.ticket-facts > div { display: flex; align-items: center; gap: 6px; }
+.ticket-facts dt { color: var(--muted); }
+.ticket-facts dd { margin: 0; font-weight: 600; }
+.deadline.near dd { color: var(--warn-text); }
+.deadline.late dd { color: var(--danger); }
+.assigne dd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.assigne select { max-width: 200px; padding: 3px 6px; min-height: 32px; font-size: 13px; }
+.fiche-colonnes { display: grid; grid-template-columns: 290px minmax(0, 1fr) 330px; gap: 16px; align-items: start; }
+.fiche-colonnes > * { min-width: 0; }
+.fiche-colonnes h2 { font-size: 15px; }
+.fiche-colonnes hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+@media (max-width: 1480px) {
+  .fiche-colonnes { grid-template-columns: minmax(0, 1fr) 320px; grid-template-areas: "centre pilotage" "centre contexte"; grid-template-rows: auto 1fr; }
+  .fiche-centre { grid-area: centre; } .fiche-contexte { grid-area: contexte; } .fiche-colonnes > .ticket-aside { grid-area: pilotage; }
+}
+@media (max-width: 1000px) {
+  .fiche-colonnes { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pilotage" "centre" "contexte"; grid-template-rows: none; }
+}
+.section-liens { margin-left: auto; display: flex; flex-wrap: wrap; gap: 14px; }
+.section-liens .link, .proposal .link { font-size: 13px; text-decoration: none; }
+.section-liens .link:hover, .proposal .link:hover { text-decoration: underline; }
+.kv.serre { gap: 7px 14px; font-size: 13.5px; }
+.kv.serre dt { font-size: 13px; font-weight: 400; }
+.faits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px 24px; margin: 0 0 14px; font-size: 13.5px; }
+.faits > div { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 10px; }
+.faits dt { color: var(--muted); }
+.faits dd { margin: 0; overflow-wrap: anywhere; }
+.regle-entiere { overflow-wrap: anywhere; font-size: 13.5px; }
+.journal pre { margin: 0; background: #10151C; color: #E6EAF0; border-radius: 8px; padding: 11px 13px; font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
+details.pli { margin-top: 14px; }
+details.pli > summary { cursor: pointer; font-size: 13px; padding: 4px 0; }
+details.pli[open] > summary { margin-bottom: 8px; }
+.json-outils input { min-width: 160px; }
+.json-empreinte { overflow-wrap: anywhere; margin: 8px 0; }
+.json-lignes { list-style: none; margin: 0; padding: 8px 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-soft); font-family: var(--mono); font-size: 12.5px; max-height: 620px; overflow: auto; }
+.json-lignes li { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 2px 10px; overflow-wrap: anywhere; }
+.json-lignes li > span:first-child { min-width: 0; }
+.json-lignes li:hover, .json-lignes li:focus-within { background: var(--accent-bg-soft); }
+.json-valeur { color: var(--ok-2); }
+.json-actions { display: inline-flex; gap: 10px; font-family: var(--sans); font-size: 12px; opacity: 0; }
+.json-lignes li:hover .json-actions, .json-lignes li:focus-within .json-actions { opacity: 1; }
+@media (hover: none) { .json-actions { opacity: 1; } }
+.json-brut { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 620px; overflow: auto; font-size: 12.5px; }
+.activite { list-style: none; margin: 0; padding: 0; }
+.activite li { margin-bottom: 10px; }
+.activite p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.note-rapide { display: grid; gap: 8px; justify-items: end; }
+.note-rapide textarea { width: 100%; }
+.verdicts { border: 0; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
+.verdicts legend { font-size: 13px; font-weight: 600; color: var(--muted); padding: 0; margin-bottom: 4px; }
+.verdicts label { flex-direction: row; align-items: center; gap: 8px; margin: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; color: var(--text); font-weight: 500; cursor: pointer; }
+.verdicts label.on { border-color: var(--accent); background: var(--accent-bg); }
+.verdicts input { min-height: 0; width: 16px; height: 16px; flex: none; }
+.verdicts:disabled label { cursor: not-allowed; opacity: .7; }
+.ticket-aside .proposal { border: 0; padding: 0; font-size: 13px; }
+.ticket-aside .proposal { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.ticket-aside .proposal .link { width: auto; }
+@media (max-width: 600px) {
+  .faits { grid-template-columns: minmax(0, 1fr); }
+  .ticket-sticky h1 { font-size: 18px; }
+}
+/* Écran bas ou étroit : seuls les onglets restent à l'écran, l'en-tête entier mangerait la moitié de la page. */
+@media (max-width: 1000px), (max-height: 560px) { .ticket-sticky { position: static; } }
 
 /* ---------- Liens entre tickets ---------- */
 .linkgroups { display: grid; gap: 10px; }
@@ -755,8 +816,6 @@ pre .hl-ip, pre .hl-user { font-weight: 600; }
 .queue.compact .av { width: 22px; height: 22px; font-size: 10px; }
 kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; background: var(--surface); }
 .shortcuts .contents { display: contents; }
-/* Barre collante : identité du ticket masquée tant que l'en-tête est à l'écran (elle reste lue par les lecteurs d'écran). */
-.ticket-sticky.head-visible .ticket-bar-id { visibility: hidden; height: 0; overflow: hidden; }
 /* Réponse aux incidents : sous-sections à plat, séparées par un filet (pas de cadre dans le cadre). */
 .pris-panel .section-body > .fold, .pris-panel .fold.card { border: 0; box-shadow: none; border-radius: 0; border-top: 1px solid var(--border); margin: 0; background: transparent; }
 .pris-panel .fold.card > details > summary { padding-left: 0; padding-right: 0; }

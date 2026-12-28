@@ -1,9 +1,10 @@
-import { answerDialog, until } from '../harness.mjs'
+import { answerDialog, ouvrirActions, until } from '../harness.mjs'
 
 export default async ({ stack, BASE, check, login }) => {
   const m = await login('manager')
   // mode crise
   await m.goto(`${BASE}/tickets/ACME-1`)
+  await ouvrirActions(m)
   await m.getByRole('button', { name: 'Ouvrir le mode crise' }).click()
   await answerDialog(m, { reason: 'exfiltration suspectée' })
   await m.waitForSelector('.head-tags .pill.danger >> text=CRISE')   // étiquette « CRISE » dans l'en-tête de la fiche
