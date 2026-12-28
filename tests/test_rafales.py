@@ -1,10 +1,12 @@
 """Garde-fou contre les rafales de tickets. [ADR-0048, section 16.1, décision 1 ; PDIS IV.2.3.g, IV.3.8.g]"""
+import io
 import json
+import zipfile
 from datetime import timedelta
 
 from sqlalchemy import func, select
 
-from keryx import rafales
+from keryx import astreinte, rafales, restitution
 from keryx.ids import utcnow
 from keryx.ingest import ingest_alert
 from keryx.models import AuditEntry, Notification, OnCallChannel, Tenant, Ticket
@@ -94,3 +96,58 @@ def test_decoupage_des_rafales():
     out = rafales.decouper(encore + lent + serie)
     assert [(x["debut"], x["tickets"]) for x in out] == [(serie[0], 30), (encore[0], 21)]
     assert rafales.decouper([]) == [] and rafales.decouper(serie[:20]) == []
+
+
+def test_rafale_qui_dure_annoncee_de_nouveau_chaque_heure(app, db, world, settings, monkeypatch):
+    """Le compte ne repasse jamais par le seuil quand le débit reste haut : l'annonce ne doit pas en dépendre."""
+    t = _astreinte(db)
+    debut = utcnow()
+    for i in range(210):                                             # un ticket toutes les 20 s pendant 70 min
+        quand = debut + timedelta(seconds=20 * i)
+        for module in ("keryx.ingest", "keryx.audit"):
+            monkeypatch.setattr(f"{module}.utcnow", lambda q=quand: q)
+        ingest_alert(db, settings, t, _alerte(i), "test")
+    db.commit()
+    assert _compte(db, Notification.motif == "rafale") == 2
+    assert _compte(db, Notification.motif == "astreinte") == rafales.SEUIL
+
+
+def test_ticket_retenu_qui_devient_critique_appelle_l_astreinte(app, db, world, settings):
+    t = _astreinte(db)
+    for i in range(25):
+        ingest_alert(db, settings, t, _alerte(i), "test")
+    db.commit()
+    avant = _compte(db, Notification.motif == "astreinte")
+    r = ingest_alert(db, settings, t, {**_alerte(24, niveau=15), "id": "suite"}, "test")
+    assert r.status == "merged" and r.ticket.astreinte_at is not None and [n.motif for n in r.notifications] == ["astreinte"]
+    assert ingest_alert(db, settings, t, {**_alerte(24, niveau=16), "id": "suite2"}, "test").notifications == []     # une seule fois
+    r2 = db.scalars(select(Ticket).where(Ticket.agent_id == "0023")).one()
+    r2.acquitted_at = utcnow()                                       # pris en charge entre-temps : personne n'est rappelé
+    db.flush()
+    assert ingest_alert(db, settings, t, {**_alerte(23, niveau=15), "id": "suite3"}, "test").notifications == []
+    db.commit()
+    assert _compte(db, Notification.motif == "astreinte") == avant + 1
+
+
+def test_identifiant_de_regle_inerte_dans_le_message(settings, db, world):
+    t = _astreinte(db)
+    m = astreinte.message_rafale(settings, t, Ticket(rule_id="<!channel> [clic](https://exemple.test)"), 21, 10)
+    assert not set("<>[]()!") & set(m["subject"].replace("[Keryx]", "") + m["text"].replace("[Keryx]", "").split("https://")[0])
+
+
+def test_rafale_et_contexte_absents_de_l_export_du_client_et_masques_a_l_admin(app, db, world, settings):
+    """[PDIS IV.3.8.g ; ADR-0053]"""
+    t = _astreinte(db)
+    for i in range(22):
+        ingest_alert(db, settings, t, _alerte(i), "test")
+    db.commit()
+    assert login(app, db, "analyst_acme").put("/api/v1/contexte/ACME", json={"markdown": "x", "version": 0}).status_code == 200
+    sortie = io.BytesIO()
+    restitution.export_client(db, settings, t, sortie)
+    journal = json.loads(zipfile.ZipFile(sortie).read("journal-audit.json"))
+    actions = {e["action"] for e in journal}
+    assert "ticket.create" in actions and not {"rafale.detectee", "contexte.modifie"} & actions
+    assert "retenue_rafale" not in json.dumps(journal)
+    vue = login(app, db, "admin").get("/api/v1/audit/entries", params={"limit": 200})
+    assert vue.status_code == 200 and "rafale.detectee" in vue.text
+    assert all("ACME-" not in json.dumps(e["details"]) for e in vue.json()["items"] if e["action"] == "rafale.detectee")

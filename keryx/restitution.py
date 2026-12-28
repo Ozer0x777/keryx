@@ -83,8 +83,8 @@ from .models import (
 _SECRET = ("password", "secret", "_enc", "token", "key_hash", "api_key", "_pem")
 SOURCE_CLIENT = "humain"            # seule origine de commentaire remise au client : ni « llm », ni « retour »
 # Entrées du journal d'audit non remises : analyse automatique, recherches VirusTotal (empreinte cherchée, même en
-# échec) et astreinte de l'équipe. La projection client les exclut ; le journal ne doit pas les redonner.
-AUDIT_INTERNE = ("analyse_llm.", "ticket.virustotal_", "astreinte.")
+# échec), astreinte de l'équipe, rafales et contexte client (interne au SOC, ADR-0053). La projection client les exclut ; le journal ne doit pas les redonner.
+AUDIT_INTERNE = ("analyse_llm.", "ticket.virustotal_", "astreinte.", "contexte.", "rafale.")
 # Fichier de l'archive pour chaque type d'objet de la projection client. Les comptes du client (code d'activation
 # haché) et la cloche de l'interface ne sont pas des données à restituer : ils n'ont pas de fichier.
 FICHIERS = {
@@ -135,6 +135,8 @@ def _journal(db: DbSession, tenant: Tenant, refs: dict[str, str], pieces_visible
         if e.action == "antivirus.analyse" and (e.details or {}).get("sha256") not in empreintes:
             continue
         ligne = _row(e)
+        if e.action == "ticket.create" and "astreinte" in (e.details or {}):      # astreinte retenue pendant une rafale
+            ligne["details"] = {k: v for k, v in e.details.items() if k != "astreinte"}
         if e.object_type == "ticket" and e.action.startswith("ticket."):
             cle = (e.object_id, e.action[len("ticket."):])
             if cle in internes and cle not in visibles:

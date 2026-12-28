@@ -11,7 +11,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **Palette Ctrl+K** (ADR-0052) : depuis toute page de l'équipe, recherche de tickets avec le champ et la valeur trouvés, filtre de la file, recherche dans Wazuh, commandes (m'assigner, faux positif, vue regroupée, mes vues). API : `GET /api/v1/recherche`. Migration 0049 : modèle d'URL de recherche Wazuh par client, facultatif, réglé par l'Admin.
 - **Regrouper par** règle, machine ou client dans la console des tickets.
 - **Contexte client** (ADR-0053) : consignes, périmètre et contacts en Markdown, montrés sur chaque ticket du client, avec aperçu et versions conservées. Interne au SOC : ni le client, ni son portail, ni son export ne le reçoivent. API : `GET` et `PUT /api/v1/contexte/{client}`, `GET /api/v1/contexte/{client}/versions`. Migration 0050.
-- **Garde-fou contre les rafales** (ADR-0048, section 17) : au-delà de 20 tickets d'une même règle chez un client en 10 minutes, l'équipe reçoit un seul message et la console affiche un bandeau. L'astreinte n'est alors appelée que pour les tickets protégés (criticité Élevée ou Critique, équipement sensible ou vital). Rien ne change pour le client. `keryx rafales` compte les rafales passées. API : `GET /api/v1/rafales`.
+- **Garde-fou contre les rafales** (ADR-0048, section 17) : au-delà de 20 tickets d'une même règle chez un client en 10 minutes, l'équipe reçoit un seul message, répété chaque heure si la rafale dure, et la console affiche un bandeau. L'astreinte n'est alors appelée que pour les tickets protégés (criticité Élevée ou Critique, équipement sensible ou vital). Rien ne change pour le client. `keryx rafales` compte les rafales passées. API : `GET /api/v1/rafales`.
 - **Copie des sauvegardes hors de la machine** (kit) : `KERYX_BACKUP_COPIE`, demandé par `install.sh`, qui dit clairement à la fin quand aucune sauvegarde ne sort de la machine.
 - **Archivage continu de la base** (kit, en option, ADR-0048 lot 3) : chaque écriture part en une minute environ vers un partage chiffré d'une autre machine ; restauration à un instant choisi (`restaurer-archive.sh`) et exercice mesuré (`exercice-archivage.sh`). Mode d'emploi : `docs/archivage-continu.md`.
 - Commande `keryx apres-restauration` ; documents `docs/reprise-autre-site.md` et `docs/clauses-convention.md`.
@@ -23,16 +23,17 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - Fiche du client : un contact sans seuil, qui reçoit un courriel pour chaque ticket, est signalé.
 - Pare-feu applicatif du kit : un réglage de règle dont le motif ou les conditions citent une commande ou du HTML était refusé (403). `./install.sh` applique la nouvelle configuration.
 - Rapport : la « disponibilité » des portails séparés mesurait la liaison avec la console ; le libellé le dit.
+- Un filtre enregistré depuis « Critiques non assignés », « En attente du client » ou « Dossiers incomplets » perdait son critère.
+- Un caractère nul dans l'adresse ou une date extrême donnait une erreur 500 au lieu d'un refus.
+- `keryx backup` interrompu laissait une archive tronquée sous son nom définitif.
 
 ### Modifié
 
-- **Kit, à vérifier à la mise à jour** : le profil `sauvegarde` fait une archive par heure et en garde 48 (une par jour et 14 auparavant), soit deux jours d'historique au lieu de quatorze. `KERYX_BACKUP_INTERVAL_S` et `KERYX_BACKUP_KEEP` déjà écrits dans `.env` sont respectés.
+- **Kit, à vérifier à la mise à jour** : le profil `sauvegarde` fait une archive par heure et garde les 48 dernières, plus une par jour pendant 14 jours (une par jour et 14 auparavant) : prévoir la place. Disque plein, les plus vieilles sont supprimées, jamais les trois dernières. `KERYX_BACKUP_INTERVAL_S` et `KERYX_BACKUP_KEEP` déjà écrits dans `.env` sont respectés.
 - File de l'équipe : triée par dernière occurrence (avant : par échéance) ; la colonne « Gravité » est retirée, le nom de la machine ne figure plus dans le titre affiché. Le portail client ne change pas.
 - Fiche ticket : la fusion et l'ouverture du mode crise sont dans le menu « Actions », l'assigné dans l'en-tête, les tickets liés sous la description.
-
-### Corrigé
-
-- Un filtre enregistré depuis « Critiques non assignés », « En attente du client » ou « Dossiers incomplets » perdait son critère.
+- Astreinte : un ticket qui ne l'avait pas prévenue l'appelle quand une nouvelle alerte le fait passer Élevé ou Critique, si cette criticité est choisie et que personne ne l'a pris en charge.
+- Raccourcis clavier : actifs aussi quand le focus est sur une case à cocher.
 
 ## [0.21.1] : 2026-12-24
 

@@ -1031,12 +1031,12 @@ Livrés, selon les sections 16.1 et 16.2 :
   l'archive et la panne la dépasserait.
 - **Sauvegarde** (défauts 4 et 9) : une par heure, 48 archives ; copie relue vers un partage monté, avec un témoin qui
   empêche d'écrire sur le disque local quand le partage est démonté ; sonde sur l'âge de la sauvegarde et de sa copie.
-  Conséquence : 48 archives horaires couvrent deux jours, contre quatorze auparavant. Garder plus longtemps relève de la
-  machine de sauvegarde, ou de `KERYX_BACKUP_KEEP`.
+  En plus, la dernière archive de chacun des 14 derniers jours, pour garder l'historique d'avant ; `KERYX_BACKUP_KEEP` écrit
+  dans `.env` reste un maximum. Disque plein : les plus vieilles cèdent la place, jamais les trois dernières.
 - **Garde-fou rafale** (décision 1, défaut 5) : `keryx/rafales.py`. Au 21e ticket d'une règle chez un client en 10
-  minutes, un seul message à l'équipe et un bandeau pendant une heure. Choix fait ici : pendant la rafale, l'astreinte
+  minutes, un seul message à l'équipe, répété chaque heure tant que la rafale dure, et un bandeau pendant une heure. Choix fait ici : pendant la rafale, l'astreinte
   n'est plus appelée ticket par ticket, sauf criticité Élevée ou Critique, équipement sensible ou vital. Un ticket
-  retenu n'est donc pas escaladé ; il reste dans la file. Aucun réglage. Mesure : `keryx rafales`.
+  retenu n'est donc pas escaladé ; il reste dans la file, et appelle l'astreinte s'il devient Élevé ou Critique. Aucun réglage. Mesure : `keryx rafales`.
 - **Contacts sans seuil** (défaut 5) : avertissement sur la fiche du client, seuils proposés dans
   `docs/clauses-convention.md`.
 - **Disponibilité du portail** (défaut 7) : libellé corrigé, sonde extérieure documentée. **Panne du portail**
@@ -1058,3 +1058,28 @@ sauvegarde avec un partage monté, démonté et une sauvegarde trop vieille, raf
   continue ; sauvegarde des configurations, qui reste manuelle (`docs/reprise-autre-site.md`, section 1).
 
 Mode d'emploi, mesures et ce qui n'a pas été essayé : `docs/archivage-continu.md`.
+
+## 19. Revue indépendante avant la 0.22 (28/12/2026)
+
+Trois relectures séparées (serveur, exploitation, interface). Défauts des sections 17 et 18 corrigés avant publication :
+
+- **Rafale** : une rafale au débit constant n'était annoncée qu'une fois ; un ticket retenu qui devenait Critique
+  n'appelait jamais l'astreinte. Corollaire de la correction, hors rafale aussi : un ticket jamais signalé à l'astreinte et
+  non pris en charge la prévient quand une nouvelle alerte le rend Élevé ou Critique, si le manager a choisi cette criticité.
+- **Partage démonté** : `archiver-pgbackrest.sh` sortait avant d'appeler pgBackRest, qui seul applique la limite des
+  journaux en attente ; le disque de la base se serait rempli. Constaté sur l'image du kit : appelé sur un dépôt absent,
+  pgBackRest échoue sous la limite, abandonne au-delà, et n'écrit rien en local.
+- **Trou dans l'archive** : signalé par `/prise/.journaux-abandonnes`, sauvegarde immédiate, sonde rouge jusque-là.
+- **Témoin** : il pouvait être déposé sur une autre partition de la machine. Partage réseau exigé, ou accord explicite.
+- **Copies** : un sous-répertoire par installation ; deux installations sur un même partage se purgeaient l'une l'autre.
+- **Export du client** : le journal remis portait l'existence du contexte client et des rafales, et l'astreinte retenue.
+- **Recherche** : la palette mettait la valeur d'un client dans le lien Wazuh d'un autre.
+
+**Essayé le 28/12/2026** sur un kit complet et jetable (Docker, limite des journaux abaissée à 32 Mio, partage simulé par un
+répertoire local) : partage retiré, sondes rouges, journaux abandonnés au-delà de la limite ; partage revenu, sauvegarde
+et sonde verte en 36 s ; exercice réussi au-delà du trou ; restauration réelle à un instant, chaîne d'audit intègre ; purge
+complète. **Non essayé** : partage NFS ou SMB réel, seconde machine, base volumineuse.
+
+**Reste connu** : après une restauration, les numéros de réglage (`ACME-R3`) et de règle Wazuh (110000 et suivants) donnés
+depuis l'archive peuvent resservir ; la recherche libre lit toutes les alertes (3 à 4 s mesurées par la revue sur 100 000
+tickets et 300 000 alertes, PostgreSQL) et demandera un index.

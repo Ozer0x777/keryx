@@ -327,8 +327,11 @@ def message_battement(settings: Settings, tenant: Tenant, etat: str, minutes: in
 def message_rafale(settings: Settings, tenant: Tenant, ticket: Ticket, n: int, minutes: int) -> dict:
     """Un seul message pour une rafale (keryx/rafales.py) : client, règle, nombre, lien vers la file filtrée."""
     link = f"{settings.public_url}/tickets?" + urlencode({"client": tenant.key, "regle": ticket.rule_id})
-    subject = f"[Keryx] RAFALE {tenant.key} : {n} tickets de la règle {ticket.rule_id} en {minutes} min"
-    text = (f"[Keryx] RAFALE : {n} nouveaux tickets de la règle {ticket.rule_id} chez le client {tenant.key} en {minutes} min. "
+    # L'identifiant vient de l'alerte : hors des caractères d'un identifiant de règle, il pourrait porter une mention ou
+    # un lien dans le canal de discussion.
+    regle = re.sub(r"[^A-Za-z0-9_.-]", "?", str(ticket.rule_id))[:64]
+    subject = f"[Keryx] RAFALE {tenant.key} : {n} tickets de la règle {regle} en {minutes} min"
+    text = (f"[Keryx] RAFALE : {n} nouveaux tickets de la règle {regle} chez le client {tenant.key} en {minutes} min. "
             f"L'astreinte n'est plus appelée ticket par ticket pour cette règle, sauf criticité Élevée ou Critique, "
             f"équipement sensible ou vital. {link}")
     return {"subject": subject, "text": text, "data": {"type": "keryx.rafale", "client": tenant.key, "regle": ticket.rule_id,

@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 
 from fastapi import Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
@@ -25,6 +25,13 @@ VERSIONS_LISTEES = 100
 class ContexteIn(BaseModel):
     markdown: str = Field(max_length=TAILLE_MAX)
     version: int = Field(ge=0)          # version lue par l'auteur ; 0 : aucune
+
+    @field_validator("markdown")
+    @classmethod
+    def _sans_nul(cls, v: str) -> str:
+        if "\x00" in v:                 # refusé par PostgreSQL
+            raise ValueError("Le texte contient un caractère nul.")
+        return v
 
 
 def register(app, ctx) -> None:

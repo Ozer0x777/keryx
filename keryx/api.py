@@ -189,7 +189,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # -- en-têtes de sécurité
     @app.middleware("http")
     async def _headers(request: Request, call_next):
-        response = await call_next(request)
+        # Caractère nul dans l'adresse ou la recherche : aucun usage, et PostgreSQL le refuse (erreur 500 sinon).
+        if b"%00" in request.scope.get("query_string", b"") or "\x00" in request.scope["path"]:
+            response = problem(422, "Requête invalide", "L'adresse contient un caractère nul.")
+        else:
+            response = await call_next(request)
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"

@@ -204,12 +204,17 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
             existing = None
 
     if existing:
+        notifications: list[Notification] = []
         existing.occurrences += 1
         existing.last_seen_at = now
         existing.updated_at = now
         if _CRIT_RANK[crit] > _CRIT_RANK.get(existing.criticite_initiale, 0):
             existing.criticite_initiale = crit  # la criticité ne redescend jamais lors d'une fusion
             existing.rule_level, existing.rule_niveau = level, a.niveau_origine
+            # Devenu protégé (Élevée, Critique) sans avoir jamais prévenu l'astreinte (retenu pendant une rafale, ou ouvert
+            # sous les criticités choisies) : elle est prévenue maintenant, sauf si l'équipe s'en occupe déjà.
+            if existing.astreinte_at is None and existing.acquitted_at is None and rafales.protege(existing):
+                notifications = astreinte.queue_new_ticket(db, settings, tenant, existing, actor)
         kept = db.scalar(select(func.count()).select_from(RawAlert).where(RawAlert.ticket_id == existing.id))
         # Plafond de stockage : au-delà, seule l'empreinte de l'alerte est conservée.
         payload = raw if kept < MAX_RAW_PER_TICKET else json.dumps({"non_conserve": "plafond atteint", "sha256": raw_hash})
@@ -220,7 +225,7 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
                            details={"occurrences": existing.occurrences, "wazuh_id": wazuh_id}))
         audit.record(db, actor, "ticket.merge_alert", "ticket", existing.ref, tenant.id,
                      {"occurrences": existing.occurrences, "alert_sha256": raw_hash})
-        return IngestResult("merged", existing)
+        return IngestResult("merged", existing, notifications=notifications)
 
     mitre, mitre_source = enrich(db, a.regle_mitre())
     seq, ref = next_ref(db, tenant)
