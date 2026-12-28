@@ -24,6 +24,10 @@ export default async ({ BASE, check, stack }) => {
     body: JSON.stringify({ timestamp: new Date().toISOString(), id: 'waf1', rule: { id: '31106', level: 12, description: 'Web attack: SQL injection', groups: ['web', 'attack'] }, agent: { id: '095', name: 'srv-waf', ip: '10.20.9.5' },
       full_log: "GET /index.php?id=1' UNION SELECT password FROM users-- HTTP/1.1 ; cat /etc/passwd ; <script>alert(1)</script>" }) })
   check(ingest.status === 200 || ingest.status === 201, `pare-feu : alerte Wazuh contenant une attaque reçue par Keryx (${ingest.status})`)
+  // Réglages de règles : le motif et les conditions citent des commandes ; l'envoi des règles au manager reste inspecté.
+  const charge = { motif: 'cat /etc/passwd; whoami <script>alert(1)</script>' }
+  check((await post('/api/v1/reglages', charge)).status === 401 && (await post('/api/v1/reglages/X-1/statut', charge)).status === 401, 'pare-feu : réglage citant une commande transmis à Keryx (401 sans session, pas 403)')
+  check((await post('/api/v1/envoi-regles/ACME', charge)).status === 403, 'pare-feu : même contenu vers l\'envoi des règles bloqué (403)')
   check((await post('/api/v1/auth/login', { username: 'jean.dupont', password: 'Un mot de passe solide !' })).status === 401, 'pare-feu : connexion ordinaire transmise à Keryx (401, pas 403)')
   // Cookies de Keryx : une valeur aléatoire qui ressemble à une injection ne bloque pas l'utilisateur (règle 10050) ;
   // le même contenu dans un autre cookie reste bloqué.

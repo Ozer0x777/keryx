@@ -21,9 +21,10 @@
      courantes sont refusées (`99-pare-feu.mjs`).
   4. **Contenu de sécurité par nature** : Keryx reçoit et stocke des alertes, des journaux, des commandes, des
      indicateurs de compromission, des adresses de connecteurs. Le corps des écritures (POST, PUT, PATCH) sur
-     l'ingestion, les tickets, l'administration, la politique des clients, la table MITRE, les modèles et le contexte
-     d'un client (ADR-0053, ajouté le 28/12/2026) n'est pas inspecté : le CRS y verrait une attaque à chaque alerte de type « injection SQL » ou « PowerShell », et une alerte
-     bloquée serait perdue. Ces requêtes portent une clé d'API ou une session et un jeton CSRF ; Keryx les valide et
+     l'ingestion, les tickets, l'administration, la politique des clients, la table MITRE, les modèles, le contexte
+     d'un client (ADR-0053) et les réglages de règles (motif et conditions d'une exception ; ces deux derniers ajoutés
+     le 28/12/2026) n'est pas inspecté : le CRS y verrait une attaque à chaque alerte de type « injection SQL » ou
+     « PowerShell », et une alerte bloquée serait perdue. L'envoi des règles au manager reste inspecté. Ces requêtes portent une clé d'API ou une session et un jeton CSRF ; Keryx les valide et
      les assainit lui-même (HTML assaini côté serveur, requêtes SQL paramétrées, CSP stricte). L'adresse, la chaîne de
      requête et les en-têtes restent inspectés sur ces chemins, et le corps des routes de connexion, de second facteur
      et de SSO reste inspecté.

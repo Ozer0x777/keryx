@@ -21,6 +21,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - Après une restauration, des numéros de ticket déjà notifiés à un client pouvaient resservir pour un autre ticket. `keryx restore` avance la numérotation de 1000 par client et l'inscrit au journal.
 - La sonde du conteneur `sauvegarde` restait verte quand les sauvegardes s'étaient arrêtées : elle contrôle l'âge de la dernière.
 - Fiche du client : un contact sans seuil, qui reçoit un courriel pour chaque ticket, est signalé.
+- Pare-feu applicatif du kit : un réglage de règle dont le motif ou les conditions citent une commande ou du HTML était refusé (403). `./install.sh` applique la nouvelle configuration.
 - Rapport : la « disponibilité » des portails séparés mesurait la liaison avec la console ; le libellé le dit.
 
 ### Modifié
