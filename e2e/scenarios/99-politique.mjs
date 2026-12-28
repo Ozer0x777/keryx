@@ -18,6 +18,7 @@ export default async ({ BASE, check, login }) => {
   const a = await login('analyste')
   await a.goto(`${BASE}/tickets/${ref}`)
   await unfold(a, 'Qualification')
+  await a.locator('section[aria-label="Qualification"] details.pli > summary').click()
   const marquage = a.getByLabel('Marquage')
   check(await eventually(async () => ['TLP:AMBER+STRICT', 'TLP:RED'].includes(await marquage.inputValue())), `ticket ouvert ${ref} relevé au plancher`)
   const desactives = await marquage.evaluate((sel) => [...sel.options].filter((o) => o.disabled).map((o) => o.value))
@@ -27,6 +28,7 @@ export default async ({ BASE, check, login }) => {
 
   await m.goto(`${BASE}/tickets/${ref}`)
   await unfold(m, 'Qualification')
+  await m.locator('section[aria-label="Qualification"] details.pli > summary').click()
   await m.getByLabel('Marquage').selectOption('TLP:GREEN')
   check(await m.getByLabel(/Motif du passage sous le TLP plancher/).isVisible(), 'manager : sous le plancher, un motif est demandé')
 }

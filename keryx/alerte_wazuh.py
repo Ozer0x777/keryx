@@ -260,6 +260,32 @@ def _lire_5(alerte: dict) -> Alerte:
     return a
 
 
+# Adresse source et compte montrés en tête de la fiche (ADR-0051) : premier champ rempli, dans cet ordre.
+SOURCE_4 = ("data.srcip", "data.src_ip", "data.win.eventdata.ipAddress", "data.aws.sourceIPAddress", "srcip")
+COMPTE_4 = ("data.dstuser", "data.srcuser", "data.win.eventdata.targetUserName", "data.win.eventdata.user", "dstuser", "srcuser")
+SOURCE_5 = ("source.ip",)
+COMPTE_5 = ("user.target.name", "destination.user.name", "user.name", "source.user.name")
+
+
+def faits(alerte) -> dict | None:
+    """Faits de l'alerte montrés sur la fiche : source, compte, emplacement et journal brut. Texte pur, borné.
+    None : alerte illisible."""
+    try:
+        a = lire(alerte)
+    except AlertRejected:
+        return None
+
+    def premier(chemins: tuple[str, ...]) -> str | None:
+        for chemin in chemins:
+            v = valeur(a.corps, chemin)
+            if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip() not in ("", "-"):
+                return _str(v, 255)
+        return None
+    cinq = a.format == FORMAT_5
+    return {"source": premier(SOURCE_5 if cinq else SOURCE_4), "compte": premier(COMPTE_5 if cinq else COMPTE_4),
+            "emplacement": a.emplacement or None, "journal": a.journal or None}
+
+
 def horodatage_iso(texte: str) -> str:
     """Un `@timestamp` de Wazuh 5 peut porter des nanosecondes : ramené à la microseconde, que Python sait lire."""
     if "." not in texte:

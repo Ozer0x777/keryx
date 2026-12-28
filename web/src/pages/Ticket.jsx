@@ -1,10 +1,9 @@
 import { t as tr } from '../i18n.js'
-import { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api, downloadBlob } from '../api.js'
 import { useAuth } from '../App.jsx'
 import { tlpAuMoins, tlpSous } from '../tlp.js'
-import { fmtMin } from '../components/Acquittement.jsx'
 import SuiviClient from '../components/SuiviClient.jsx'
 import Html from '../components/Html.jsx'
 import { aFaire, CeQuiSePasse, ClientTodo, Frise, StatutClient, VueClientEditor } from '../components/ClientVue.jsx'
@@ -17,7 +16,8 @@ const NIVEAUX_CLASSIFICATION = ['Non protégé', 'Diffusion Restreinte']
 import { ActionStatus, useActionStatus } from '../components/ActionStatus.jsx'
 import { Severity, Status, Tlp } from '../components/Badges.jsx'
 import { useConfirm } from '../components/Confirm.jsx'
-import Crisis from '../components/Crisis.jsx'
+import Crisis, { basculerCrise } from '../components/Crisis.jsx'
+import { Activite, AlerteJson, Assigne, Echeance, Faits, MachineEtRegle } from '../components/FicheEquipe.jsx'
 import IsiPanel from '../components/IsiPanel.jsx'
 import Section, { OPEN_BY_STATUS, OPEN_FOR_CLIENT, PhaseContext } from '../components/Section.jsx'
 import Stamps from '../components/Stamps.jsx'
@@ -30,8 +30,8 @@ import {
   draftKey, readDraft, UnsavedBadge, UnsavedProvider, UnsavedSummary, useLeaveGuard, useUnsaved,
   useUnsavedRegistry, writeDraft,
 } from '../components/Unsaved.jsx'
-import { dureeLisible, isoToUtcInput, untilUtc, utcClock, utcInputNow, utcInputToIso } from '../dates.js'
-import { queuePath } from '../queue.js'
+import { dureeLisible, isoToUtcInput, utcClock, utcInputNow, utcInputToIso } from '../dates.js'
+import { queuePath, titreSansMachine } from '../queue.js'
 import { destinationCommentaire, doitRelire, estOuvert, memoTexte, noticeClos, ordre } from '../fiche.js'
 import { confirmTransition, needsConfirm } from '../transitions.jsx'
 import {
@@ -52,7 +52,7 @@ function alertInDescription(t) {
 // Étape suivante normale du cycle de vie : c'est le seul bouton primaire de l'en-tête, les autres sont secondaires.
 // Onglets de la fiche pour l'équipe (ADR-0026). `zones` : les zones de saisie (components/Unsaved.jsx) qui s'y trouvent.
 const TABS = [
-  { id: 'general', label: 'Vue générale', zones: ['description', 'qualification', 'lien', 'crise'] },
+  { id: 'general', label: 'Vue générale', zones: ['description', 'qualification', 'note', 'crise'] },
   { id: 'investigation', label: 'Investigation', zones: ['mitre', 'isi'] },
   { id: 'preuves', label: 'Preuves', zones: ['piece', 'preuve-externe', 'virustotal'] },
   { id: 'communication', label: 'Communication', zones: ['commentaire'] },
@@ -80,25 +80,6 @@ function ClockNote({ delay }) {
   }
   if (delay > LATE_S) return <span className="pill">{tr('Reçu {d} après la détection', { d: dureeLisible(delay) })}</span>
   return null
-}
-
-// Échéance de l'en-tête : la date (UTC) et le temps restant ou dépassé, recalculé chaque minute.
-function Deadline({ label, iso, start }) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(id) }, [])
-  const d = untilUtc(iso, now)
-  const span = d.days ? tr('{d} j {h} h', { d: d.days, h: d.hours }) : d.hours ? tr('{h} h {m} min', { h: d.hours, m: String(d.minutes).padStart(2, '0') }) : tr('{m} min', { m: d.minutes })
-  // Barre : part du délai déjà écoulée depuis la réception du ticket ; orange au dernier quart, rouge une fois dépassée.
-  const total = start ? new Date(iso).getTime() - new Date(start).getTime() : 0
-  const used = total > 0 ? Math.min(1, Math.max(0, (now - new Date(start).getTime()) / total)) : null
-  return (
-    <div className={`deadline${d.late ? ' late' : used !== null && used > 0.75 ? ' near' : ''}`}>
-      <dt>{label}</dt>
-      <dd><span className="mono">{formatUtc(iso)}</span>{' '}
-        {d.late ? <span className="pill danger">{tr('Dépassée depuis {d}', { d: span })}</span> : <span className="muted">{tr('dans {d}', { d: span })}</span>}
-        {used !== null && <span className="dl-bar" aria-hidden="true"><i style={{ width: `${Math.round(used * 100)}%` }} /></span>}</dd>
-    </div>
-  )
 }
 
 // « Pour avancer » : ce qui manque pour l'étape suivante, d'après les règles déjà vérifiées par le serveur (cycle de vie
@@ -217,23 +198,14 @@ export default function Ticket() {
   const goTo = useCallback((tabId, sectionId) => {
     selectTab(tabId)
     setTimeout(() => {
-      const sec = document.querySelector(`section[data-section="${sectionId}"]`)
+      const sec = document.querySelector(`[data-section="${sectionId}"]`)
       if (!sec) return
-      const det = sec.querySelector(':scope > details'); if (det && !det.open) det.open = true
+      const det = sec.querySelector(':scope > details:not(.pli)'); if (det && !det.open) det.open = true
       sec.scrollIntoView({ block: 'start', behavior: 'smooth' })
       sec.querySelector('select, input, textarea, [contenteditable=true], button:not(summary *)')?.focus({ preventScroll: true })
     }, 60)
   }, [selectTab])
 
-  // Barre collante : le titre n'y apparaît qu'une fois l'en-tête de la fiche sorti de l'écran (pas de doublon, A03).
-  const [headVisible, setHeadVisible] = useState(true)
-  useEffect(() => {
-    const head = document.querySelector('.ticket-head')
-    if (!head || typeof IntersectionObserver === 'undefined') return undefined
-    const obs = new IntersectionObserver(([e]) => setHeadVisible(e.isIntersecting), { threshold: 0 })
-    obs.observe(head)
-    return () => obs.disconnect()
-  }, [t?.ref])
   // Raccourcis de la fiche (équipe, S13) : a pour prendre le ticket, c pour commenter, ? pour l'aide.
   const [aide, setAide] = useState(false)
   // « Je prends » (bouton et raccourci a) : un refus du serveur s'affiche dans la barre de la fiche, comme pour un
@@ -253,6 +225,10 @@ export default function Ticket() {
   // Saisies non enregistrées : indicateur de l'en-tête et garde-fou de sortie (ADR-0024).
   const unsaved = useUnsavedRegistry()
   useLeaveGuard(unsaved.labels, ask)
+
+  // Le menu « Actions » se referme après une action aboutie, jamais avant : à l'annulation, le focus revient au bouton.
+  const menuActions = useRef(null)
+  const fermerMenu = () => { if (menuActions.current) menuActions.current.open = false }
 
   const status = t?.status
   const phase = useMemo(() => ({ status, open: isClient ? OPEN_FOR_CLIENT : OPEN_BY_STATUS[status] || null }), [status, isClient])
@@ -310,6 +286,23 @@ export default function Ticket() {
     })
     if (r) trackHead(async () => {}, tr('Ticket rouvert à {h}', { h: utcClock() }))
   }
+  const fusionner = async (into = '') => {
+    const r = await ask({
+      title: tr('Fusionner {ref} dans un autre ticket et le clore comme doublon ?', { ref: t.ref }),
+      body: <p>{tr("Les alertes brutes et les commentaires de {ref} sont rattachés au ticket conservé. {ref} est clos en faux positif (doublon) : l'opération ne s'annule pas.", { ref: t.ref })}</p>,
+      fields: [
+        { name: 'into', label: tr('Référence du ticket à conserver'), placeholder: tr('ex. ACME-1'), mono: true, maxLength: 32, initial: into,
+          validate: (v) => (v.toUpperCase() === t.ref.toUpperCase() ? tr('Indiquer un autre ticket que celui-ci.') : '') },
+        { name: 'reason', label: tr('Motif de la fusion'), minLength: 3, maxLength: 500 },
+      ],
+      confirm: tr('Fusionner et clore'), danger: true,
+      action: ({ into: i, reason }) => run(() => api(`/tickets/${enc}/merge`, { method: 'POST', json: { into: i.toUpperCase(), reason } }), tr('Ticket fusionné.')),
+    })
+    if (!r) return
+    fermerMenu()
+    trackHead(async () => {}, tr('Ticket fusionné dans {ref} à {h}', { ref: r.values.into.toUpperCase(), h: utcClock() }))
+  }
+  const ouvrirCrise = async () => { if (await basculerCrise(ask, { enc, ref: t.ref, active: true, action: load })) fermerMenu() }
   const transition = async (s) => {
     const msg = tr('Statut : {s}.', { s: STATUS[s].label })
     if (!needsConfirm(s)) { trackHead(setStatus(s), msg); return }
@@ -329,74 +322,24 @@ export default function Ticket() {
         {/* Retour à la file telle qu'on l'a quittée : filtres, tri et vue (voir queue.js). */}
         <Link to={queuePath()}>{isClient ? tr('Mes incidents') : tr('Tickets')}</Link> / {t.client} / <span className="mono">{t.ref}</span>
       </nav>
-      <header className="ticket-head">
-        <div className="grow">
-          <h1>{isClient ? (t.titre_client || t.title) : t.title}</h1>
-          {/* Ligne 2 : étiquettes ; ligne 3 : faits (détection, réception, règle qui a créé le ticket, occurrences, agent). */}
-          {isClient ? (
+      {isClient && (
+        <header className="ticket-head">
+          <div className="grow">
+            <h1>{t.titre_client || t.title}</h1>
             <div className="row wrap gap head-tags">
               <StatutClient t={t} aDecider={aFaire(t).length > 0} />
               <Severity value={t.gravite || t.criticite_initiale} prefix={tr('Priorité : ')} />
               <Tlp value={t.tlp} />
             </div>
-          ) : (
-          <div className="row wrap gap head-tags">
-            <Status value={t.status} />
-            <Severity value={t.criticite_initiale} prefix={tr("Criticité initiale : ")} />
-            {t.gravite ? <Severity value={t.gravite} prefix={tr("Gravité : ")} /> : isTeam && <span className="pill">{tr('Gravité : à qualifier')}</span>}
-            <Tlp value={t.tlp} />
-            {t.crisis && <span className="pill danger strong">{tr('CRISE')}</span>}
+            <p className="head-facts muted small">
+              <span>{tr('Détecté {when}', { when: formatUtc(t.detected_at) })}</span>
+              <span>{tr('{n} occurrence(s)', { n: t.occurrences })}{t.occurrences > 1 && t.last_seen_at ? `, ${tr('la dernière {when}', { when: formatUtc(t.last_seen_at) })}` : ''}</span>
+              {t.agent?.name && <span>{tr('machine')} <span className="mono">{t.agent.name}</span></span>}
+              <ClockNote delay={t.reception_delay_s} />
+            </p>
           </div>
-          )}
-          <p className="head-facts muted small">
-            <span>{tr('Détecté {when}', { when: formatUtc(t.detected_at) })}</span>
-            {isTeam && <span>{tr('créé par la règle {rule} (niveau {level})', { rule: t.rule.id, level: t.rule.niveau ?? t.rule.level })}</span>}
-            <span>{tr('{n} occurrence(s)', { n: t.occurrences })}{t.occurrences > 1 && t.last_seen_at ? `, ${tr('la dernière {when}', { when: formatUtc(t.last_seen_at) })}` : ''}</span>
-            {t.agent?.name && <span>{isTeam ? tr('agent') : tr('machine')} <span className="mono">{isTeam ? [t.agent.id, t.agent.name, t.agent.ip].filter(Boolean).join(' ') : t.agent.name}</span></span>}
-            <ClockNote delay={t.reception_delay_s} />
-          </p>
-        </div>
-        {isTeam && (
-          <div className="ticket-actions">
-            {/* Rapports, Wazuh et IODEF dans un menu : le seul bouton bleu de la fiche reste l'étape suivante. */}
-            <details className="menu">
-              <summary className="btn-link">{tr('Actions')} <span aria-hidden="true">▾</span></summary>
-              <div className="menu-list">
-                <Link to={`/tickets/${enc}/rapport`} className="menu-item">{tr("Rapport imprimable")}</Link>
-                <Link to={`/tickets/${enc}/rapport-analyse`} className="menu-item">{tr("Rapport d'analyse")}</Link>
-                <Link to={`/tickets/${enc}/point-situation`} className="menu-item">{tr('Point de situation')}</Link>
-                {/* Lien calculé par le serveur pour l'équipe seulement (absent pour le client) ; HTTPS exigé ici aussi. */}
-                {t.wazuh?.alert_url?.startsWith('https://') && (
-                  <a className="menu-item" href={t.wazuh.alert_url} target="_blank" rel="noopener noreferrer">
-                    {tr("Ouvrir l'alerte dans Wazuh")}<span aria-hidden="true"> ↗</span><span className="sr-only"> {tr("(nouvel onglet)")}</span>
-                  </a>
-                )}
-                <button type="button" onClick={exportIodef}>{tr("Exporter (IODEF JSON)")}</button>
-              </div>
-            </details>
-          </div>
-        )}
-        {isTeam && (
-          <dl className="ticket-facts">
-            {t.due_qualification && <Deadline label={tr("Qualifier avant")} iso={t.due_qualification} start={t.received_at} />}
-            {t.due_resolution && <Deadline label={tr("Résoudre avant")} iso={t.due_resolution} start={t.received_at} />}
-            <div>
-              <dt>{tr('Assigné à')}</dt>
-              <dd>{t.assignee
-                ? <>{t.assignee}{t.assignee_active === false ? ` ${tr('(inactif)')}` : ''}</>
-                : open ? <span className="pill warn">{tr('Non assigné')}</span> : tr('Personne')}
-                {open && t.assignee_username !== me.username && (
-                  <> <button type="button" className="small" onClick={prendre} disabled={headBusy} aria-busy={headBusy || undefined}>{tr('Je prends')}</button></>
-                )}</dd>
-            </div>
-            <div>
-              <dt>{tr('Acquitté')}</dt>
-              <dd title={tr("De la détection Wazuh à la première action de l'équipe (prise en charge, affectation, statut, qualification)")}>
-                {t.acquitted_at ? tr('en {d}, par {who}', { d: fmtMin(t.acquittement_s / 60), who: t.acquitted_by }) : open ? <span className="pill warn">{tr('Pas encore')}</span> : tr('Jamais')}</dd>
-            </div>
-          </dl>
-        )}
-      </header>
+        </header>
+      )}
       {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['a', tr('Prendre le ticket')], ['c', tr('Écrire un commentaire')], ['?', tr('Cette aide')]]} />}
       {/* Zone live conservée pour les lecteurs d'écran ; le retour visible est au bouton de chaque section. */}
       <p className="sr-only" role="status" aria-live="polite">{notice}</p>
@@ -414,23 +357,57 @@ export default function Ticket() {
       <UnsavedProvider value={unsaved.report}>
       {isTeam ? (
         <>
-          {/* Barre fixe : identité du ticket, étapes du cycle de vie, retour d'action et onglets restent à l'écran
-              quand on fait défiler la page (ADR-0026). */}
-          <div className={`ticket-sticky${headVisible ? ' head-visible' : ''}`}>
-            <div className="ticket-bar-top">
-              <div className="ticket-bar-id"><span className="mono strong">{t.ref}</span><span className="title muted">{t.title}</span></div>
-              <div className="head-status"><UnsavedSummary labels={unsaved.labels} /><ActionStatus state={headStatus} /></div>
-              <div className="row wrap gap ticket-steps">
-                {/* Un seul bouton primaire : l'étape suivante normale, placée en dernier ; l'issue alternative est secondaire. */}
-                {[...(TRANSITIONS[t.status] || [])].sort((a, b) => (a === MAIN_NEXT[t.status]) - (b === MAIN_NEXT[t.status])).map((s) => (
-                  <button type="button" key={s} className={s === MAIN_NEXT[t.status] ? 'primary' : undefined} onClick={() => transition(s)}
-                    disabled={headBusy} aria-busy={headBusy || undefined}>
-                    → {STATUS[s].label}
-                  </button>
-                ))}
-                {!open && <button type="button" onClick={rouvrir} disabled={headBusy}>{tr('Rouvrir le ticket…')}</button>}
+          {/* En-tête fixe : titre, étapes du cycle de vie, échéances, assigné, retour d'action et onglets restent à l'écran
+              quand on fait défiler la page (ADR-0026, ADR-0051). */}
+          <div className="ticket-sticky">
+            <header className="ticket-head">
+              <h1 title={t.title}>{titreSansMachine(t)}</h1>
+              <div className="ticket-actions">
+                {/* Lien calculé par le serveur pour l'équipe seulement (absent pour le client) ; HTTPS exigé ici aussi. */}
+                {t.wazuh?.alert_url?.startsWith('https://') && (
+                  <a className="btn-link" href={t.wazuh.alert_url} target="_blank" rel="noopener noreferrer">
+                    {tr('Ouvrir dans Wazuh')}<span aria-hidden="true"> ↗</span><span className="sr-only"> {tr("(nouvel onglet)")}</span>
+                  </a>
+                )}
+                <details className="menu" ref={menuActions}>
+                  <summary className="btn-link">{tr('Actions')} <span aria-hidden="true">▾</span></summary>
+                  <div className="menu-list">
+                    <Link to={`/tickets/${enc}/rapport`} className="menu-item">{tr("Rapport imprimable")}</Link>
+                    <Link to={`/tickets/${enc}/rapport-analyse`} className="menu-item">{tr("Rapport d'analyse")}</Link>
+                    <Link to={`/tickets/${enc}/point-situation`} className="menu-item">{tr('Point de situation')}</Link>
+                    <button type="button" onClick={exportIodef}>{tr("Exporter (IODEF JSON)")}</button>
+                    {open && <button type="button" onClick={() => fusionner()}>{tr("Fusionner dans un autre ticket…")}</button>}
+                    {open && !t.crisis && <button type="button" className="danger" onClick={ouvrirCrise}>{tr('Ouvrir le mode crise')}</button>}
+                  </div>
+                </details>
+                <div className="row wrap gap ticket-steps">
+                  {/* Un seul bouton primaire : l'étape suivante normale, placée en dernier ; l'issue alternative est secondaire. */}
+                  {[...(TRANSITIONS[t.status] || [])].sort((a, b) => (a === MAIN_NEXT[t.status]) - (b === MAIN_NEXT[t.status])).map((s) => (
+                    <button type="button" key={s} className={s === MAIN_NEXT[t.status] ? 'primary' : undefined} onClick={() => transition(s)}
+                      disabled={headBusy} aria-busy={headBusy || undefined}>
+                      → {STATUS[s].label}
+                    </button>
+                  ))}
+                  {!open && <button type="button" onClick={rouvrir} disabled={headBusy}>{tr('Rouvrir le ticket…')}</button>}
+                </div>
               </div>
-            </div>
+              <div className="ticket-ligne">
+                <div className="row wrap gap head-tags">
+                  <Status value={t.status} />
+                  <Severity value={t.criticite_initiale} prefix={tr('Criticité : ')} />
+                  {t.gravite ? <Severity value={t.gravite} prefix={tr("Gravité : ")} /> : <span className="pill">{tr('Gravité : à qualifier')}</span>}
+                  <Tlp value={t.tlp} />
+                  {t.crisis && <span className="pill danger strong">{tr('CRISE')}</span>}
+                  <ClockNote delay={t.reception_delay_s} />
+                </div>
+                <div className="head-status"><UnsavedSummary labels={unsaved.labels} /><ActionStatus state={headStatus} /></div>
+                <dl className="ticket-facts">
+                  {t.due_qualification && <Echeance label={tr('Qualifier')} iso={t.due_qualification} start={t.received_at} />}
+                  {t.due_resolution && <Echeance label={tr('Résoudre')} iso={t.due_resolution} start={t.received_at} />}
+                  <Assigne t={t} enc={enc} run={run} open={open} prendre={prendre} occupe={headBusy} moi={me.username} />
+                </dl>
+              </div>
+            </header>
             <TabBar idBase="ticket" label={tr('Sections de la fiche')} active={tab} onSelect={selectTab}
               tabs={TABS.map((x) => ({
                 id: x.id, label: tr(x.label),
@@ -443,29 +420,29 @@ export default function Ticket() {
               }))} />
           </div>
           <TabPanel id="general" idBase="ticket" active={tab === 'general'}>
-            <div className="ticket-layout">
-              <div className="ticket-main">
+            <div className="fiche-colonnes">
+              <div className="fiche-contexte"><MachineEtRegle t={t} open={open} /></div>
+              <div className="fiche-centre">
                 <Crisis t={t} enc={enc} isManager={me.role === 'manager'} open={open} onChange={load} />
                 <Description t={t} enc={enc} canEdit={open} run={run} onImage={uploadImage} alertMerged={alertMerged} />
+                <Links t={t} enc={enc} open={open} fusionner={fusionner} />
+                <Activite t={t} enc={enc} run={run} open={open} goTo={goTo} texte={texteCommentaire} />
               </div>
               <aside className="ticket-aside" aria-label={tr("Pilotage du ticket")}>
-                <NextSteps t={t} goTo={goTo} />
                 <Qualification t={t} enc={enc} run={run} open={open} />
-                <Assignment t={t} enc={enc} run={run} open={open} />
-                <Links t={t} enc={enc} run={run} open={open} />
-                <Details t={t} />
+                <NextSteps t={t} goTo={goTo} />
               </aside>
             </div>
           </TabPanel>
           <TabPanel id="investigation" idBase="ticket" active={tab === 'investigation'}>
             {/* Monté pour toute l'équipe : fonction coupée, l'historique des analyses reste consultable (actions grisées). */}
             <AnalyseLlm t={t} enc={enc} reload={load} actifInstance={!!me.features?.analyse_llm} />
-            {!alertMerged && <AlertBlock t={t} />}
+            {!t.alerte && !alertMerged && <AlertBlock t={t} />}
             {t.wazuh?.context && <WazuhContext t={t} enc={enc} run={run} open={open} />}
             <Mitre t={t} enc={enc} run={run} open={open} />
             <IsiPanel t={t} enc={enc} run={run} open={open} />
             <Pris t={t} enc={enc} run={run} open={open} />
-            {alertMerged && !t.wazuh?.context && <p className="muted">{tr("L'alerte Wazuh est reprise dans la description (onglet Vue générale).")}</p>}
+            {(t.alerte || alertMerged) && !t.wazuh?.context && <p className="muted">{tr("L'alerte Wazuh est reprise dans la description (onglet Vue générale).")}</p>}
           </TabPanel>
           <TabPanel id="preuves" idBase="ticket" active={tab === 'preuves'}>
             <Attachments t={t} enc={enc} me={me} run={run} vt={vt} open={open} />
@@ -541,11 +518,14 @@ function Description({ t, enc, canEdit, run, onImage, alertMerged }) {
   const [html, setHtml] = useState(t.body_html)
   const isTeam = t.raw_alerts !== undefined
   const dirty = editing && html !== t.body_html
+  // Équipe : les faits et l'alerte complète suffisent tant que la description est celle de l'ingestion, qui les répète.
+  const faits = isTeam && !!t.alerte
+  const montrerTexte = !faits || t.description_modifiee
   useUnsaved('description', tr('description'), dirty)
   return (
-    <Section id="description" title={tr("Description")} summary={<UnsavedBadge show={dirty} />} tools={(isTeam || (canEdit && !editing)) && <>
-      {isTeam && <button type="button" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>{showHistory ? tr("Masquer l'historique") : tr('Historique')}</button>}
-      {canEdit && !editing && <button type="button" onClick={() => { setHtml(t.body_html); setEditing(true) }}>{tr("Modifier")}</button>}</>}>
+    <Section id="description" title={tr("Description")} fixe={isTeam} summary={<UnsavedBadge show={dirty} />} tools={(isTeam || (canEdit && !editing)) && <>
+      {isTeam && <button type="button" className="link" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}>{showHistory ? tr("Masquer l'historique") : tr('Historique')}</button>}
+      {canEdit && !editing && <button type="button" className="link" onClick={() => { setHtml(t.body_html); setEditing(true) }}>{tr("Modifier")}</button>}</>}>
       {showHistory && <BodyHistory enc={enc} current={t.body_html} />}
       {editing ? (
         <>
@@ -563,10 +543,12 @@ function Description({ t, enc, canEdit, run, onImage, alertMerged }) {
           </div>
           {status?.error && <ActionStatus state={status} />}
         </>
-      ) : <Html html={t.body_html} highlight />}
+      ) : montrerTexte && <Html html={t.body_html} highlight />}
       {!editing && status?.ok && <p className="saved-note"><ActionStatus state={status} /></p>}
       {dialog}
-      {alertMerged && (
+      {isTeam && <Faits t={t} />}
+      {isTeam && <AlerteJson t={t} enc={enc} />}
+      {alertMerged && !faits && isTeam && (
         // La description reprend déjà la règle, sa description et l'agent : seules les autres données de l'alerte sont ajoutées.
         <div className="alert-extra">
           <h3>{tr("Autres données de l'alerte Wazuh")}</h3>
@@ -1032,15 +1014,17 @@ function Qualification({ t, enc, run, open }) {
     track(() => run(() => api(`/tickets/${enc}/qualification`, { method: 'POST', json }), tr('Qualification enregistrée.')))
   }
   return (
-    <Section id="qualification" title={tr("Qualification")} summary={<>{t.verdict ? VERDICTS[t.verdict] : <span className="pill warn">{tr("À qualifier")}</span>}<UnsavedBadge show={dirty} /></>}>
-      <label>{tr("Verdict")}
-        <select value={v.verdict} disabled={!open || verdictLocked} onChange={(e) => setV({ ...v, verdict: e.target.value })}>
-          {/* Pas de retour à « À qualifier » une fois un verdict enregistré : le serveur n'efface rien (mise à jour
-              partielle) ; seule une réouverture remet le verdict à blanc. */}
-          {!t.verdict && <option value="">{tr("À qualifier")}</option>}
-          {Object.entries(VERDICTS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>
-      </label>
+    <Section id="qualification" title={tr("Qualification")} fixe summary={<UnsavedBadge show={dirty} />}>
+      {/* Pas de choix « À qualifier » : rien n'est coché tant qu'aucun verdict n'est donné, et le serveur n'efface pas un
+          verdict enregistré ; seule une réouverture le remet à blanc. */}
+      <fieldset className="verdicts" disabled={!open || verdictLocked}>
+        <legend>{tr("Verdict")}</legend>
+        {['faux_positif', 'vrai_positif_non_avere', 'vrai_positif_avere'].map((k) => (
+          <label key={k} className={v.verdict === k ? 'on' : undefined}>
+            <input type="radio" name={`verdict-${t.ref}`} value={k} checked={v.verdict === k} onChange={() => setV({ ...v, verdict: k })} />{VERDICTS[k]}
+          </label>
+        ))}
+      </fieldset>
       {verdictLocked && open && <p className="muted small">{tr("Verdict figé hors de la phase d'évaluation.")}</p>}
       <div className="grid2">
         <label>{tr("Dommages")}
@@ -1055,24 +1039,20 @@ function Qualification({ t, enc, run, open }) {
           </select>
         </label>
       </div>
-      {t.severity_hint && open && (
-        // Explication repliée : la grille reste consultable sans occuper le panneau en permanence (S10).
-        <details className="hint-fold"><summary className="small">{tr('Comment la gravité est calculée ?')}</summary>
-          <p className="muted small" data-testid="severity-hint">{tr("Selon l'importance « {imp} » de l'équipement : dommages limités → {a}, significatifs → {b}, graves → {c} (grille du client). La gravité est fixée par votre qualification.", { imp: IMPORTANCES[v.importance], a: tr(t.severity_hint.limites), b: tr(t.severity_hint.significatifs), c: tr(t.severity_hint.graves) })}</p>
-        </details>
-      )}
       {t.proposition && open && !t.dommages && (
         // Gravité proposée (ADR-0028) : jamais appliquée seule ; un clic la retient, et le registre dit qu'elle venait
         // de la proposition.
         <div className="proposal" data-testid="severity-proposal">
-          <p className="small">{tr('Gravité proposée : {g}, avec des dommages « {d} » (d\'après la criticité initiale {c} et l\'importance de l\'équipement). À confirmer.', { g: tr(t.proposition.gravite), d: DOMMAGES[t.proposition.dommages], c: tr(t.proposition.criticite) })}</p>
-          <button type="button" disabled={busy} onClick={() => {
+          <span title={tr('Dommages « {d} », d\'après la criticité initiale {c} et l\'importance de l\'équipement. À confirmer.', { d: DOMMAGES[t.proposition.dommages], c: tr(t.proposition.criticite) })}>{tr('Gravité proposée')} : <strong>{tr(t.proposition.gravite)}</strong></span>
+          <button type="button" className="link" disabled={busy} onClick={() => {
             setV({ ...v, dommages: t.proposition.dommages })
             track(() => run(() => api(`/tickets/${enc}/qualification`, { method: 'POST', json: { dommages: t.proposition.dommages, from_proposal: true } }), tr('Gravité proposée retenue.')))
           }}>{tr('Retenir cette gravité')}</button>
         </div>
       )}
       <div className="row between gravity"><span className="muted">{tr("Gravité qualifiée")}</span><Severity value={t.gravite} /></div>
+      <details className="pli">
+        <summary>{tr('Impact, risque, marquage, classification')}</summary>
       <label>{tr("Impact constaté")}<textarea rows="2" value={v.impact} disabled={!open} onChange={(e) => setV({ ...v, impact: e.target.value })} /></label>
       <label>{tr("Risque induit")}<textarea rows="2" value={v.risque} disabled={!open} onChange={(e) => setV({ ...v, risque: e.target.value })} /></label>
       <label>{tr("Marquage")}<select value={v.tlp} disabled={!open} aria-describedby={t.tlp_plancher ? `tlp-plancher-${t.ref}` : undefined}
@@ -1090,6 +1070,10 @@ function Qualification({ t, enc, run, open }) {
           <textarea rows="2" value={motifTlp} required minLength={10} aria-invalid={status?.error && motifTlpCourt ? 'true' : undefined} onChange={(e) => setMotifTlp(e.target.value)} />
         </label>
       )}
+      {t.severity_hint && open && (
+        <p className="muted small" data-testid="severity-hint">{tr("Selon l'importance « {imp} » de l'équipement : dommages limités → {a}, significatifs → {b}, graves → {c} (grille du client). La gravité est fixée par votre qualification.", { imp: IMPORTANCES[v.importance], a: tr(t.severity_hint.limites), b: tr(t.severity_hint.significatifs), c: tr(t.severity_hint.graves) })}</p>
+      )}
+      </details>
       {open && <button type="button" className="primary wide" onClick={save} disabled={busy} aria-busy={busy || undefined}>{tr("Enregistrer")}</button>}
       <ActionStatus state={status} />
     </Section>
@@ -1141,27 +1125,6 @@ function Mitre({ t, enc, run, open }) {
   )
 }
 
-function Assignment({ t, enc, run, open }) {
-  const [people, setPeople] = useState([])
-  const [status, track, , busy] = useActionStatus()
-  useEffect(() => { api(`/tickets/${enc}/assignables`).then((r) => setPeople(r.items)).catch(() => {}) }, [enc])
-  return (
-    <Section id="affectation" title={tr("Affectation")} summary={t.assignee || tr('Personne')}>
-      <label>{tr('Assigné à')}
-        {/* Valeur fondée sur l'identifiant de l'assigné (unique), pas sur son nom affiché (deux comptes peuvent porter le même). */}
-        <select disabled={!open || busy} aria-busy={busy || undefined} value={t.assignee_username || ''}
-          onChange={(e) => { const username = e.target.value || null; track(() => run(() => api(`/tickets/${enc}/assign`, { method: 'POST', json: { username } }), tr('Affectation enregistrée.'))) }}>
-          <option value="">{tr("Personne")}</option>
-          {t.assignee_username && !people.some((p) => p.username === t.assignee_username) &&
-            <option value={t.assignee_username} disabled>{t.assignee}{t.assignee_active === false ? ` ${tr('(inactif)')}` : ''}</option>}
-          {people.map((p) => <option key={p.username} value={p.username}>{p.display_name}</option>)}
-        </select>
-      </label>
-      <ActionStatus state={status} />
-    </Section>
-  )
-}
-
 // Liens vus de ce ticket, regroupés : le parent, les enfants, les tickets liés, les doublons (dans les deux sens).
 const LINK_GROUPS = [
   ['parent', () => tr('Parent')], ['enfant', () => tr('Enfants')], ['lie', () => tr('Liés')],
@@ -1170,7 +1133,7 @@ const LINK_GROUPS = [
 const OBS = { ip: () => tr('la même adresse'), compte: () => tr('le même compte'), hash: () => tr('la même empreinte'),
   domaine: () => tr('le même domaine'), hote: () => tr('le même hôte') }
 
-function Links({ t, enc, run, open }) {
+function Links({ t, enc, open, fusionner }) {
   const [items, setItems] = useState([])
   const [sugg, setSugg] = useState([])
   const [dlg, setDlg] = useState(null)          // null, ou la recherche de départ de la fenêtre de lien
@@ -1181,24 +1144,8 @@ function Links({ t, enc, run, open }) {
   }, [enc])
   useEffect(() => { load() }, [load, t.status])
   const drop = async (id) => { try { setItems((await api(`/tickets/${enc}/links/${id}`, { method: 'DELETE' })).items); load() } catch (x) { setErr(x.message) } }
-  const [ask, dialog] = useConfirm()
-  const [status, setStatus] = useState(null)
-  const merge = async (into = '') => {
-    const r = await ask({
-      title: tr('Fusionner {ref} dans un autre ticket et le clore comme doublon ?', { ref: t.ref }),
-      body: <p>{tr("Les alertes brutes et les commentaires de {ref} sont rattachés au ticket conservé. {ref} est clos en faux positif (doublon) : l'opération ne s'annule pas.", { ref: t.ref })}</p>,
-      fields: [
-        { name: 'into', label: tr('Référence du ticket à conserver'), placeholder: tr('ex. ACME-1'), mono: true, maxLength: 32, initial: into,
-          validate: (v) => (v.toUpperCase() === t.ref.toUpperCase() ? tr('Indiquer un autre ticket que celui-ci.') : '') },
-        { name: 'reason', label: tr('Motif de la fusion'), minLength: 3, maxLength: 500 },
-      ],
-      confirm: tr('Fusionner et clore'), danger: true,
-      action: ({ into: i, reason }) => run(() => api(`/tickets/${enc}/merge`, { method: 'POST', json: { into: i.toUpperCase(), reason } }), tr('Ticket fusionné.')),
-    })
-    if (r) setStatus({ ok: tr('Ticket fusionné dans {ref} à {h}', { ref: r.values.into.toUpperCase(), h: utcClock() }) })
-  }
   return (
-    <Section id="liens" title={tr("Tickets liés")} filled={items.length > 0 || sugg.length > 0} summary={items.length || null}>
+    <Section id="liens" title={tr("Tickets liés")} fixe tools={open && <button type="button" className="link" onClick={() => setDlg('')}>{tr('Lier un ticket…')}</button>}>
       {items.length === 0 && <p className="muted small">{tr("Aucun lien.")}</p>}
       <div className="linkgroups">
         {LINK_GROUPS.filter(([k]) => items.some((l) => l.kind === k)).map(([k, label]) => (
@@ -1230,28 +1177,7 @@ function Links({ t, enc, run, open }) {
         </div>
       )}
       {err && <p className="error" role="alert">{err}</p>}
-      <div className="row gap wrap">
-        {open && <button type="button" onClick={() => setDlg('')}>{tr('Lier un ticket…')}</button>}
-        {open && <button type="button" className="small-btn danger" onClick={() => merge()}>{tr("Fusionner dans un autre ticket…")}</button>}
-      </div>
-      {dlg !== null && <LinkDialog t={t} enc={enc} initialQuery={dlg} onClose={() => setDlg(null)} onLinked={(its) => { setItems(its); load() }} onMerge={(into) => merge(into)} />}
-      <ActionStatus state={status} />
-      {dialog}
-    </Section>
-  )
-}
-
-function Details({ t }) {
-  return (
-    <Section id="details" title={tr("Détails")}>
-      {/* Les échéances et l'assigné sont dans l'en-tête de la fiche. */}
-      <dl className="kv">
-        <dt>{tr("Client")}</dt><dd>{t.client}</dd>
-        <dt>{tr("Détecté (horloge Wazuh)")}</dt><dd className="mono small">{formatUtc(t.detected_at)}</dd>
-        {t.received_at && <><dt>{tr("Reçu par Keryx")}</dt><dd className="mono small">{formatUtc(t.received_at)}</dd></>}
-        <dt>{tr("Dernière occurrence")}</dt><dd className="mono small">{formatUtc(t.last_seen_at)}</dd>
-        <dt>{tr("REX")}</dt><dd>{t.rex_required ? tr('Obligatoire') : tr('Non requis')}</dd>
-      </dl>
+      {dlg !== null && <LinkDialog t={t} enc={enc} initialQuery={dlg} onClose={() => setDlg(null)} onLinked={(its) => { setItems(its); load() }} onMerge={(into) => fusionner(into)} />}
     </Section>
   )
 }

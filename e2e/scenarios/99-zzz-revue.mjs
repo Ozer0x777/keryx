@@ -23,11 +23,11 @@ export default async ({ stack, BASE, check, login }) => {
   const sec = m.locator('section[aria-label="Qualification"]')
   // choix vide d'une liste ; la liste doit exister, sinon le contrôle ne prouverait rien
   const vides = async (label) => { const l = sec.locator('label', { hasText: label }).locator('select'); await l.waitFor({ state: 'attached' }); return l.locator('option[value=""]').count() }
-  check(await vides('Verdict') === 0 && await vides('Dommages') === 0, 'qualification : ni « À qualifier » ni « — » une fois verdict et dommages enregistrés')
+  check(await sec.getByRole('radio', { name: /non avéré/ }).isChecked() && await vides('Dommages') === 0, 'qualification : verdict coché, plus de « — » une fois verdict et dommages enregistrés')
   const nouveau = await ingest(stack.seeds.apiKey, 'e2e-revue-3', '203')
   await m.goto(`${BASE}/tickets/${nouveau}`)
   await unfold(m, 'Qualification')
-  check(await vides('Verdict') === 1 && await vides('Dommages') === 1, 'qualification : le choix vide reste proposé tant que rien n\'est enregistré')
+  check(await sec.locator('input[type=radio]:checked').count() === 0 && await vides('Dommages') === 1, 'qualification : aucun verdict coché, choix vide proposé tant que rien n\'est enregistré')
 
   // 2. Cloche : après « Tout marquer comme lu », la réponse suivante du client recharge encore la fiche ouverte
   check((await post(m, `/api/v1/tickets/${repondu}/assign`, { username: 'analyste' })).ok(), `${repondu} affecté à l'analyste`)
@@ -45,7 +45,7 @@ export default async ({ stack, BASE, check, login }) => {
   await a.clock.fastForward(61000)    // relevé de la cloche (toutes les 60 s)
   const relue = await eventually(async () => (await a.locator('body').innerText()).includes('Nouvelle réponse reçue : la fiche a été mise à jour.'), 15000)
   // le commentaire est dans le panneau replié : présent dans la page seulement si la fiche a été relue
-  check(relue && await a.locator('text=Réponse du client après lecture e2e').count() === 1, 'cloche : après « Tout marquer comme lu », la réponse suivante du client recharge la fiche ouverte')
+  check(relue && await a.locator('section[aria-label="Commentaires"] >> text=Réponse du client après lecture e2e').count() === 1, 'cloche : après « Tout marquer comme lu », la réponse suivante du client recharge la fiche ouverte')
 
   // 3. Affectation groupée : seules les personnes qui peuvent recevoir les tickets de chaque client sélectionné
   const adm = await login('admin')

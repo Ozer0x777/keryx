@@ -7,10 +7,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 ### Ajouté
 
 - **Console des tickets** (ADR-0050) : colonnes « Dernière occurrence », « Machine » et « Client », filtre d'un clic sur la machine, la règle, le client ou la criticité, période (1 h, 24 h, 7 j, 30 j ou dates), colonnes masquables et de largeur réglable. API : `criticite`, `regle`, `agent`, `vu_depuis`, `vu_avant` et tri `last_seen` sur `GET /api/v1/tickets` ; `client` accepte plusieurs clés.
+- **Fiche ticket en trois colonnes** (ADR-0051) : faits de l'alerte, alerte JSON complète repliable (recherche, copie, tickets de même valeur), passé de la machine et de la règle, note interne rapide, lien « Ouvrir dans Wazuh » dans l'en-tête. API : `GET /api/v1/tickets/{ref}/alertes`. Le modèle de lien Wazuh accepte `{agent_name}`.
 
 ### Modifié
 
 - File de l'équipe : triée par dernière occurrence (avant : par échéance) ; la colonne « Gravité » est retirée, le nom de la machine ne figure plus dans le titre affiché. Le portail client ne change pas.
+- Fiche ticket : la fusion et l'ouverture du mode crise sont dans le menu « Actions », l'assigné dans l'en-tête, les tickets liés sous la description.
 
 ### Corrigé
 

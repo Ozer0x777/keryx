@@ -13,7 +13,7 @@
 | Variable | Valeur |
 |---|---|
 | `{alert_id}` | identifiant Wazuh de l'alerte d'origine (champ `id` de l'alerte, conservé dans `raw_alerts.wazuh_id`) |
-| `{agent_id}`, `{rule_id}` | agent et règle du ticket |
+| `{agent_id}`, `{agent_name}`, `{rule_id}` | agent (numéro, nom) et règle du ticket |
 | `{timestamp}` | date de l'alerte d'origine, UTC, RFC 3339 |
 | `{from}`, `{to}` | cinq minutes avant et après l'alerte (bornes d'une recherche) |
 | `{index_pattern}` | motif d'index du client |

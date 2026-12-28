@@ -87,6 +87,7 @@ class IndexerError(Exception):
 LINK_VARIABLES = {
     "alert_id": "identifiant Wazuh de l'alerte d'origine (champ « id » de l'alerte)",
     "agent_id": "identifiant de l'agent Wazuh du ticket",
+    "agent_name": "nom de l'agent Wazuh du ticket (champ « agent.name »)",
     "rule_id": "identifiant de la règle Wazuh du ticket",
     "timestamp": "date de l'alerte d'origine, UTC, RFC 3339",
     "from": "cinq minutes avant l'alerte, UTC, RFC 3339 (borne d'une recherche)",
@@ -97,6 +98,7 @@ _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 # Valeurs substituées dans un lien : l'identifiant vient de l'alerte (donnée non fiable). Hors de ce jeu de
 # caractères, aucun lien n'est produit plutôt qu'un lien dont le sens pourrait être détourné.
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,128}$")      # noms d'agent admis par Wazuh
 
 
 def _no_blank_or_control(value: str, what: str) -> None:
@@ -139,7 +141,7 @@ def validate_dashboard_template(value: str) -> str:
 
 
 def alert_link(template: str | None, *, alert_id: str | None, agent_id: str | None, rule_id: str | None,
-               when: datetime | None, index_pattern: str | None) -> str | None:
+               when: datetime | None, index_pattern: str | None, agent_name: str | None = None) -> str | None:
     """Adresse de l'alerte dans le tableau de bord, ou None si elle ne peut pas être construite sûrement."""
     if not template or not alert_id or not _SAFE_VALUE.match(alert_id):
         return None
@@ -149,6 +151,7 @@ def alert_link(template: str | None, *, alert_id: str | None, agent_id: str | No
     values = {
         "alert_id": alert_id,
         "agent_id": agent_id if agent_id and _SAFE_VALUE.match(agent_id) else "",
+        "agent_name": agent_name if agent_name and _SAFE_NAME.match(agent_name) else "",
         "rule_id": rule_id if rule_id and _SAFE_VALUE.match(rule_id) else "",
         "index_pattern": index_pattern or DEFAULT_INDEX_PATTERN,
         "timestamp": rfc3339(when) or "",
@@ -203,7 +206,7 @@ def ticket_view(db: DbSession, t: Ticket, tenant: Tenant) -> dict | None:
     if tenant.wazuh_dashboard_url:
         alert_id, when, _ = origin_alert(db, t)
         link = alert_link(tenant.wazuh_dashboard_url, alert_id=alert_id, agent_id=t.agent_id, rule_id=t.rule_id,
-                          when=when or as_utc(t.detected_at),
+                          when=when or as_utc(t.detected_at), agent_name=t.agent_name,
                           index_pattern=FINDINGS_PATTERN if t.format_alerte == "5" else tenant.wazuh_index_pattern)
     context = context_configured(tenant) and bool(t.agent_id)
     if not link and not context:

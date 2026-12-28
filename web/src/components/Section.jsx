@@ -23,7 +23,9 @@ export const PhaseContext = createContext({ status: '', open: null })
 // `onToggle(ouvert)` : prévient le panneau qu'il vient d'être déplié ou replié (chargement à la première ouverture).
 // `filled` (panneaux de contenu : registres, commentaires, liens…) : ouvert s'il a du contenu, replié s'il est vide,
 // quelle que soit la phase ; s'il se remplit pendant qu'on regarde la fiche, il s'ouvre. Absent : règle de la phase.
-export default function Section({ id, title, summary, tools, children, className = '', onToggle, filled }) {
+// `fixe` : panneau toujours ouvert, titre et boutons sur une ligne (vue générale de la fiche, ADR-0051) ;
+// `titreMasque` : le contenu porte ses propres titres.
+export default function Section({ id, title, summary, tools, children, className = '', onToggle, filled, fixe, titreMasque }) {
   const { status, open: openIds } = useContext(PhaseContext)
   const byDefault = filled !== undefined ? Boolean(filled) : (openIds ? openIds.includes(id) : true)
   const [open, setOpen] = useState(byDefault)
@@ -36,6 +38,14 @@ export default function Section({ id, title, summary, tools, children, className
     if (filled && !wasFilled.current) setOpen(true)
     wasFilled.current = Boolean(filled)
   }, [filled])
+  if (fixe) {
+    return (
+      <section className={`card section ${className}`.trim()} aria-label={title} data-section={id}>
+        {!titreMasque && <header className="section-head"><h2>{title}</h2>{summary}{tools && <div className="section-liens">{tools}</div>}</header>}
+        {children}
+      </section>
+    )
+  }
   return (
     // `data-section` : identifiant stable du panneau, indépendant de la langue (le titre, lui, est traduit).
     <section className={`card section fold ${className}`.trim()} aria-label={title} data-section={id}>

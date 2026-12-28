@@ -159,6 +159,7 @@ collection("GET /api/v1/client/accueil")
 # ---------------------------------------------------------------- objets d'un client : tickets
 objet("GET /api/v1/tickets/{ref}")
 objet("GET /api/v1/tickets/{ref}/comments", params=lambda d: {"before": d["comment_id"]})
+objet("GET /api/v1/tickets/{ref}/alertes")
 objet("GET /api/v1/tickets/{ref}/events", params=lambda d: {"before": d["event_id"]})
 objet("POST /api/v1/tickets/{ref}/comments", {"body_html": "<p>essai</p>", "visible_client": False})
 objet("POST /api/v1/tickets/{ref}/qualification", {"verdict": "vrai_positif_avere", "dommages": "limites"})
