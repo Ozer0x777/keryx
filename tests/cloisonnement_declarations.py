@@ -124,6 +124,7 @@ _declare(Decl(COMMUN, "dictionnaire public des indicateurs ETSI ISI, sans donné
 _AUTRE_CLIENT = lambda d: {"client": d["client"]}                                   # noqa: E731
 collection("GET /api/v1/tickets")
 collection("GET /api/v1/tickets/counts")
+collection("GET /api/v1/recherche", params=lambda d: {"q": d["ref"]})
 collection("POST /api/v1/tickets/bulk-assign", lambda d: {"refs": [d["ref"]], "username": None},
            corps_autre=lambda a, b: {"refs": [b["ref"]], "username": None})
 collection("GET /api/v1/templates")

@@ -30,6 +30,11 @@ function WazuhSettings({ client, v, set }) {
       </label>
       <p className="field-hint wz-hint">{tr("Pour l'obtenir : dans le tableau de bord Wazuh, rechercher une alerte par son identifiant (id:…) sur une courte période, copier l'adresse de la page, puis y remplacer l'identifiant par {alert_id} et les deux dates par {from} et {to}.")}</p>
       <p className="field-hint wz-hint" id={`${id}-vars`}>{tr("Variables remplacées par Keryx : {alert_id} (identifiant Wazuh de l'alerte), {agent_id}, {agent_name}, {rule_id}, {timestamp}, {from} et {to} (cinq minutes avant et après l'alerte, UTC), {index_pattern}. L'index réel et l'identifiant interne du document ne sont pas connus de Keryx.")}</p>
+      <label>{tr("Modèle d'URL d'une recherche dans le tableau de bord Wazuh (HTTPS)")}
+        <input className="mono" value={v.recherche} maxLength={500} spellCheck={false} aria-describedby={`${id}-recherche`}
+          placeholder="https://wazuh.exemple/app/…{valeur}…" onChange={(e) => set({ recherche: e.target.value })} />
+      </label>
+      <p className="field-hint wz-hint" id={`${id}-recherche`}>{tr("Pour « Chercher cette IP dans Wazuh » de la palette Ctrl+K : rechercher une adresse dans le tableau de bord, copier l'adresse de la page, puis y remplacer la valeur cherchée par {valeur}.")}</p>
       <div className="grid2">
         <label>{tr("Adresse de l'indexeur Wazuh (HTTPS)")}
           <input className="mono" value={v.indexer} maxLength={300} spellCheck={false} placeholder="https://indexeur.exemple:9200"
@@ -184,7 +189,7 @@ function ClientEditor({ client, onSaved }) {
   const [grid, setGrid] = useState(client.severity_grid || null)
   const [sla, setSla] = useState(client.sla || {})
   const [wz, setWz] = useState({
-    dashboard: client.wazuh_dashboard_url || '', indexer: client.wazuh_indexer_url || '', pattern: client.wazuh_index_pattern || '',
+    dashboard: client.wazuh_dashboard_url || '', recherche: client.wazuh_recherche_url || '', indexer: client.wazuh_indexer_url || '', pattern: client.wazuh_index_pattern || '',
     sourceKind: (client.wazuh_indexer_source || 'manager:').split(':')[0],
     sourceName: (client.wazuh_indexer_source || '').replace(/^(manager|cluster|groupe):/, ''),
     wazuh5: Boolean(client.wazuh5?.active),
@@ -216,7 +221,7 @@ function ClientEditor({ client, onSaved }) {
       conserver_contexte: conserver,
       max_attachment_mb: maxMb === '' ? null : Number(maxMb),
       severity_grid: grid, sla: Object.keys(cleanSla).length ? cleanSla : null,
-      wazuh_dashboard_url: wz.dashboard.trim() || null, wazuh_indexer_url: wz.indexer.trim() || null,
+      wazuh_dashboard_url: wz.dashboard.trim() || null, wazuh_recherche_url: wz.recherche.trim() || null, wazuh_indexer_url: wz.indexer.trim() || null,
       wazuh_index_pattern: wz.pattern.trim() || null, wazuh_indexer_source: wz.sourceName.trim() ? `${wz.sourceKind}:${wz.sourceName.trim()}` : null, wazuh_tls_verify: wz.verify, wazuh_ca_pem: wz.ca.trim() || null,
       wazuh_api_url: wz.apiUrl.trim() || null, wazuh_api_group: wz.apiGroup.trim() || null,
       wazuh_regles_accord: wz.accord.trim() || null,

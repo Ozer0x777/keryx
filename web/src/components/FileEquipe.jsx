@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   basculerColonne, COLONNES, fixerLargeur, garderColonnes, LARGEUR_MAX, LARGEUR_MIN, largeurDe, largeurMinimale, normaliser, poignee, visibles,
@@ -6,7 +6,7 @@ import {
 import { dureeLisible } from '../dates.js'
 import { t as tr } from '../i18n.js'
 import { formatUtc, STATUS } from '../labels.js'
-import { basculer, filtreActif, resumeCriticite, SEVERITIES, titreSansMachine } from '../queue.js'
+import { basculer, filtreActif, grouper, GROUPES, resumeCriticite, SEVERITIES, titreSansMachine } from '../queue.js'
 import { Severity, Tlp } from './Badges.jsx'
 import Menu from './Menu.jsx'
 
@@ -106,6 +106,18 @@ export function BarreFiltres({ filters, set, reset, clients, statuts, children }
   )
 }
 
+export function MenuGroupes({ filters, set }) {
+  const choix = GROUPES[filters.groupe]
+  const nom = choix ? tr('Regroupé par : {nom}', { nom: tr(choix) }) : tr('Regrouper par…')
+  return (
+    <Menu label={<>{nom} <span aria-hidden="true">▾</span></>} nom={nom} aligne="droite">
+      {(fermer) => [['', 'Ne pas regrouper'], ...Object.entries(GROUPES)].map(([k, l]) => (
+        <button type="button" key={k} aria-pressed={filters.groupe === k} onClick={() => { set({ groupe: k }); fermer() }}>{tr(l)}</button>
+      ))}
+    </Menu>
+  )
+}
+
 export function MenuColonnes({ prefs, setPrefs }) {
   return (
     <Menu label={tr('Colonnes')} nom={tr('Colonnes affichées')} aligne="droite">
@@ -198,12 +210,14 @@ export function TableEquipe({ items, filters, set, reset, picked, toggle, toggle
       <tbody>
         {items === null && vide(tr('Chargement…'))}
         {items?.length === 0 && vide(<>{tr('Aucun ticket ne correspond.')} <button type="button" className="link" onClick={reset}>{tr('Retirer tous les filtres')}</button></>)}
-        {items?.map((t) => (
+        {grouper(items || [], filters.groupe).map((g) => <Fragment key={g.cle}>
+        {filters.groupe && <tr className="file-groupe"><th scope="rowgroup" colSpan={cols.length + 1}>{g.nom} <span className="muted">{tr('{n} ticket(s)', { n: g.items.length })}</span></th></tr>}
+        {g.items.map((t) => (
           <tr key={t.ref} className={t.overdue ? 'overdue' : ''}>
             <td className="pick"><input type="checkbox" aria-label={tr('Sélectionner {ref}', { ref: t.ref })} checked={picked.has(t.ref)} onChange={() => toggle(t.ref)} /></td>
             {cols.map((c) => { const C = CELLULES[c.id]; return <td key={c.id} className={`c-${c.id} ${CLASSES[c.id] || ''}`}><C t={t} filters={filters} set={set} /></td> })}
           </tr>
-        ))}
+        ))}</Fragment>)}
       </tbody>
     </table>
   )

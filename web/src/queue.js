@@ -1,11 +1,12 @@
 // File de triage : l'état de la liste (filtres, tri, vue) vit dans l'URL (?status=…&sort=…), pour qu'il soit restauré
 // au retour d'un ticket, partageable et conservé au rechargement. Fonctions pures, testées par npm test.
-export const DEFAULTS = { status: '', severity: '', criticite: '', regle: '', agent: '', periode: '', du: '', au: '', client: '', rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false, a_decider: false, q: '', assignee: '', overdue: false, sort: 'created', order: 'desc', page: '1', per_page: '50' }
+export const DEFAULTS = { status: '', severity: '', criticite: '', regle: '', agent: '', periode: '', du: '', au: '', client: '', rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false, a_decider: false, q: '', assignee: '', overdue: false, sort: 'created', order: 'desc', groupe: '', page: '1', per_page: '50' }
 const BOOLEANS = ['rex_en_attente', 'overdue', 'critical_unassigned', 'awaiting_client', 'incomplete', 'a_decider']
 export const SORTS = ['created', 'updated', 'last_seen', 'detected', 'ref', 'status', 'occurrences', 'criticite', 'gravite', 'echeance']
 export const SEVERITIES = ['Critique', 'Élevée', 'Moyenne', 'Faible']   // ordre de tri métier, du plus grave au moins grave
 export const PERIODES = { '1h': 3600, '24h': 86400, '7j': 7 * 86400, '30j': 30 * 86400 }   // fenêtres glissantes, en secondes
 export const TRI_EQUIPE = { sort: 'last_seen', order: 'desc' }            // file de l'équipe : dernière occurrence d'abord (ADR-0050)
+export const GROUPES = { regle: 'Règle', machine: 'Machine', client: 'Client' }   // « Regrouper par » (ADR-0052)
 export const PER_PAGE = ['25', '50', '100']                              // tickets par page (l'API en accepte 500 au plus)
 export const OPEN_STATUSES = 'nouveau,en_evaluation,en_reponse'
 export const TO_QUALIFY = 'nouveau,en_evaluation'
@@ -26,6 +27,7 @@ export function filtersFromSearch(search) {
   f.criticite = f.criticite.split(',').filter((s) => SEVERITIES.includes(s)).join(',')
   if (f.periode !== 'perso' && !(f.periode in PERIODES)) f.periode = ''
   for (const k of ['du', 'au']) if (f.periode !== 'perso' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(f[k]) || Number.isNaN(Date.parse(`${f[k]}Z`))) f[k] = ''
+  if (!(f.groupe in GROUPES)) f.groupe = ''
   if (!PER_PAGE.includes(f.per_page)) f.per_page = DEFAULTS.per_page
   if (!/^[1-9][0-9]{0,5}$/.test(f.page)) f.page = DEFAULTS.page
   return f
@@ -52,13 +54,31 @@ export function resumeCriticite(liste) {
 }
 
 // Un filtre est-il posé ? Le tri et la page n'en sont pas.
-const HORS_FILTRE = ['sort', 'order', 'page', 'per_page']
+const HORS_FILTRE = ['sort', 'order', 'groupe', 'page', 'per_page']
 export const filtreActif = (f) => Object.keys(DEFAULTS).some((k) => !HORS_FILTRE.includes(k) && f[k] !== DEFAULTS[k])
 
 // Titre affiché sans la machine, qui a sa colonne : l'ingestion écrit « description — machine ».
 export function titreSansMachine(t) {
   const fin = ` — ${t.agent_name || 'agent inconnu'}`
   return t.title.endsWith(fin) && t.title.length > fin.length ? t.title.slice(0, -fin.length) : t.title
+}
+
+// Tickets de la page rassemblés par règle, machine ou client, dans l'ordre de la file : [{ cle, nom, items }]. Une machine
+// est propre à son client : deux clients peuvent avoir chacun leur « dc-01 ».
+export function grouper(items, par) {
+  if (!par) return [{ cle: '', nom: '', items }]
+  const nature = {
+    regle: (t) => [t.rule_id || '', [t.rule_id, titreSansMachine(t)].filter(Boolean).join(' · ')],
+    machine: (t) => [`${t.client_key}|${t.agent_name || ''}`, [t.agent_name, t.client].filter(Boolean).join(' · ')],
+    client: (t) => [t.client_key, t.client],
+  }[par]
+  const m = new Map()
+  for (const t of items) {
+    const [cle, nom] = nature(t)
+    if (!m.has(cle)) m.set(cle, { cle, nom: nom || '—', items: [] })
+    m.get(cle).items.push(t)
+  }
+  return [...m.values()]
 }
 
 // Pagination de la liste : page demandée ramenée dans les bornes, première et dernière ligne affichées (comptées à

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from . import projection
 from .models import Comment, Observable, RawAlert, Ticket
@@ -67,29 +67,30 @@ def condition(q: str, equipe: bool):
     return or_(*conds)
 
 
-def _champ_json(payload: str, valeur: str) -> str | None:
-    """Nom du champ de l'alerte brute qui contient la valeur (« data.srcip »), ou None."""
+def _champ_json(payload: str, valeur: str) -> tuple[str | None, str | None]:
+    """Champ de l'alerte brute qui contient la valeur et son contenu (« data.srcip », « 185.220.101.47 »), ou (None, None).
+    Plusieurs champs la contiennent souvent (le journal brut les répète) : le contenu le plus court l'emporte."""
     try:
         alert = json.loads(payload)
     except (TypeError, ValueError):
-        return None
+        return None, None
     vl = valeur.lower()
+    trouves: list[tuple[int, str, str]] = []
 
     def walk(obj, chemin):
         if isinstance(obj, dict):
             for k, x in obj.items():
-                r = walk(x, f"{chemin}.{k}" if chemin else str(k))
-                if r:
-                    return r
+                walk(x, f"{chemin}.{k}" if chemin else str(k))
         elif isinstance(obj, list):
             for x in obj[:200]:
-                r = walk(x, chemin)
-                if r:
-                    return r
+                walk(x, chemin)
         elif isinstance(obj, (str, int)) and vl in str(obj).lower():
-            return chemin
-        return None
-    return walk(alert, "")
+            trouves.append((len(str(obj)), chemin, str(obj)))
+    walk(alert, "")
+    if not trouves:
+        return None, None
+    _, chemin, contenu = min(trouves, key=lambda x: x[0])
+    return chemin, contenu if len(contenu) <= 80 else _extrait(contenu, valeur)
 
 
 def _extrait(texte: str, valeur: str, largeur: int = 60) -> str:
@@ -112,7 +113,8 @@ def ou_trouve(db, t: Ticket, q: str, equipe: bool) -> list[dict]:
         if n and db.scalar(select(Observable.id).where(Observable.ticket_id == t.id, Observable.kind == champ,
                                                       Observable.value == n).limit(1)):
             raw = db.scalar(select(RawAlert.payload).where(RawAlert.ticket_id == t.id, RawAlert.payload.ilike(_like(n), escape="\\")).limit(1)) if equipe else None
-            out.append({"ou": "alerte", "champ": _champ_json(raw, n) if raw else champ, "extrait": n})
+            chemin, contenu = _champ_json(raw, n) if raw else (champ, n)
+            out.append({"ou": "alerte", "champ": chemin, "extrait": n, "valeur": contenu})
         if champ == "ip" and t.agent_ip == v:
             out.append({"ou": "agent", "champ": "agent.ip", "extrait": v})
         return out[:4]
@@ -127,7 +129,8 @@ def ou_trouve(db, t: Ticket, q: str, equipe: bool) -> list[dict]:
     if equipe and len(out) < 4:
         raw = db.scalar(select(RawAlert.payload).where(RawAlert.ticket_id == t.id, RawAlert.payload.ilike(_like(v), escape="\\")).limit(1))
         if raw:
-            out.append({"ou": "alerte", "champ": _champ_json(raw, v), "extrait": v})
+            chemin, contenu = _champ_json(raw, v)
+            out.append({"ou": "alerte", "champ": chemin, "extrait": v, "valeur": contenu})
     if len(out) < 4:
         cq = select(Comment.body_html).where(Comment.ticket_id == t.id, Comment.body_html.ilike(_like(v), escape="\\"))
         if not equipe:
@@ -136,6 +139,21 @@ def ou_trouve(db, t: Ticket, q: str, equipe: bool) -> list[dict]:
         if c:
             out.append({"ou": "commentaire", "champ": None, "extrait": _extrait(c, v)})
     return out[:4]
+
+
+def valeurs(db, clients: list[str], q: str, limite: int = 2) -> list[dict]:
+    """Valeurs relevées dans les alertes de ces clients que la recherche désigne (« 185.220 » → 185.220.101.47), de la
+    plus à la moins fréquente : [{kind, value, total}]."""
+    champ, v = analyser(q)
+    if not v or not clients or champ in ("ref", "regle", "agent"):
+        return []
+    n = func.count(Observable.ticket_id.distinct())
+    req = select(Observable.kind, Observable.value, n).where(
+        Observable.tenant_id.in_(clients), Observable.value.ilike(_like(v), escape="\\"))
+    if champ:
+        req = req.where(Observable.kind == champ)
+    lignes = db.execute(req.group_by(Observable.kind, Observable.value).order_by(n.desc(), Observable.value).limit(limite))
+    return [{"kind": k, "value": x, "total": total} for k, x, total in lignes]
 
 
 def suggestions(db, t: Ticket, exclure: set[str], limite: int = 5) -> list[dict]:

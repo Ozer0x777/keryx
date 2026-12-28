@@ -8,6 +8,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 - **Console des tickets** (ADR-0050) : colonnes « Dernière occurrence », « Machine » et « Client », filtre d'un clic sur la machine, la règle, le client ou la criticité, période (1 h, 24 h, 7 j, 30 j ou dates), colonnes masquables et de largeur réglable. API : `criticite`, `regle`, `agent`, `vu_depuis`, `vu_avant` et tri `last_seen` sur `GET /api/v1/tickets` ; `client` accepte plusieurs clés.
 - **Fiche ticket en trois colonnes** (ADR-0051) : faits de l'alerte, alerte JSON complète repliable (recherche, copie, tickets de même valeur), passé de la machine et de la règle, note interne rapide, lien « Ouvrir dans Wazuh » dans l'en-tête. API : `GET /api/v1/tickets/{ref}/alertes`. Le modèle de lien Wazuh accepte `{agent_name}`.
+- **Palette Ctrl+K** (ADR-0052) : depuis toute page de l'équipe, recherche de tickets avec le champ et la valeur trouvés, filtre de la file, recherche dans Wazuh, commandes (m'assigner, faux positif, vue regroupée, mes vues). API : `GET /api/v1/recherche`. Migration 0049 : modèle d'URL de recherche Wazuh par client, facultatif, réglé par l'Admin.
+- **Regrouper par** règle, machine ou client dans la console des tickets.
 
 ### Modifié
 
