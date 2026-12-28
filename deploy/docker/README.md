@@ -19,7 +19,7 @@ Le script pose quatre questions, puis construit, démarre, attend que Keryx rép
 |---|---|
 | Mode HTTPS | `acme` : certificat obtenu et renouvelé automatiquement (il faut donner l'adresse de l'annuaire ACME de l'autorité choisie, il n'y a pas d'autorité par défaut). `fourni` : votre certificat, déposé avant dans `certs/keryx.crt` (chaîne complète) et `certs/keryx.key`. `local` : essai sur cette machine, certificat interne. |
 | Nom de domaine | Celui tapé dans le navigateur et dans Wazuh. `localhost` en mode `local`. Une adresse IPv4 est acceptée en mode `local` ou `fourni` (pas `acme`) : elle est vérifiée comme un nom, donc en mode `fourni` le certificat doit la porter dans ses noms alternatifs. |
-| Profils | Aucun, ou une liste parmi `antivirus` (ClamAV), `sso` (Keycloak), `objets` (Garage), `sauvegarde` (sauvegarde chaque jour), `worker` (tâches de fond dans un conteneur à part de l'API ; toujours ajouté pour une console). |
+| Profils | Aucun, ou une liste parmi `antivirus` (ClamAV), `sso` (Keycloak), `objets` (Garage), `sauvegarde` (sauvegarde chaque heure, copie sur une autre machine au choix), `worker` (tâches de fond dans un conteneur à part de l'API ; toujours ajouté pour une console). |
 | Sorties réseau de Keryx | `non` par défaut. `oui` s'il doit envoyer des courriels, horodater, lire un indexeur Wazuh, exporter son audit en syslog ou interroger VirusTotal. |
 
 Sans question, par exemple pour un essai local sur d'autres ports :
@@ -46,7 +46,7 @@ Procédure complète, matrice des flux et exploitation : [`docs/deploiement-port
 ## Sauvegarder, tout de suite
 
 1. **`deploy/docker/.env`** : il contient `KERYX_SECRET_KEY`, la clé maîtresse. Si elle est perdue, sont perdus sans recours les secrets TOTP de tous les comptes, les clés VirusTotal des analystes, les comptes de lecture des indexeurs Wazuh, les pièces du stockage objet et toutes les sauvegardes. Le copier hors de la machine, à part des sauvegardes.
-2. **Les données** : le profil `sauvegarde` écrit chaque jour une archive chiffrée dans le volume `sauvegardes` (les 14 dernières sont gardées). Ce volume est sur la même machine : le copier ailleurs.
+2. **Les données** : le profil `sauvegarde` écrit chaque heure une archive chiffrée dans le volume `sauvegardes` (les 48 dernières sont gardées). Ce volume est sur la même machine : monter un partage d'une autre machine et donner son chemin à `install.sh` (`KERYX_BACKUP_COPIE`), sinon copier à la main :
    ```sh
    docker compose cp sauvegarde:/sauvegardes ./copie-des-sauvegardes
    ```

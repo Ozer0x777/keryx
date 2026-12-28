@@ -1,0 +1,118 @@
+"""Sauvegarde horaire, copie hors machine et numérotation après restauration. [PDIS IV.3.6 ; ADR-0048, section 16.2]"""
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from keryx import audit, backup
+from keryx.cli import main as cli_main
+from keryx.db import make_engine, make_session_factory
+from keryx.models import AuditEntry, Tenant
+
+from .conftest import ALERT_SSH_BRUTEFORCE, SECRET_KEY, ingest, session_de_test
+
+KIT = Path(__file__).resolve().parent.parent / "deploy" / "docker"
+
+
+def _env(settings, monkeypatch):
+    if not settings.database_url.startswith("sqlite"):
+        pytest.skip("test propre à SQLite")
+    monkeypatch.setenv("KERYX_DATABASE_URL", settings.database_url)
+    monkeypatch.setenv("KERYX_SECRET_KEY", SECRET_KEY)
+    monkeypatch.setenv("KERYX_ATTACHMENTS_DIR", settings.attachments_dir)
+
+
+def _restauree(dest):
+    audit.configure(SECRET_KEY)
+    return session_de_test(make_session_factory(make_engine(f"sqlite:///{dest}/keryx.db")))
+
+
+def test_restauration_ne_redonne_pas_un_numero_deja_notifie(app, db, world, alert, settings, tmp_path, monkeypatch, capsys):
+    _env(settings, monkeypatch)
+    ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
+    out = str(tmp_path / "s.kxb")
+    assert cli_main(["backup", out]) == 0
+    db.expire_all()
+    avant = {t.key: t.next_seq for t in db.scalars(select(Tenant)).all()}
+    db.rollback()
+    assert cli_main(["restore", out, "--to", str(tmp_path / "r")]) == 0
+    assert "ACME : prochain ticket ACME-1002" in capsys.readouterr().out
+    rdb = _restauree(tmp_path / "r")
+    assert {t.key: t.next_seq for t in rdb.scalars(select(Tenant)).all()} == {k: v + 1000 for k, v in avant.items()}
+    assert audit.verify_chain(rdb) == (True, None)
+    actions = [a.action for a in rdb.scalars(select(AuditEntry)).all()]
+    assert actions.count("base.restauration") == 1 and actions.count("client.numerotation") == len(avant)
+    rdb.close()
+    # L'instance d'origine n'est pas touchée.
+    db.expire_all()
+    assert {t.key: t.next_seq for t in db.scalars(select(Tenant)).all()} == avant
+
+
+def test_marge_choisie_ou_nulle(app, db, world, alert, settings, tmp_path, monkeypatch):
+    _env(settings, monkeypatch)
+    out = str(tmp_path / "s.kxb")
+    backup.create(settings.database_url, settings.attachments_dir, SECRET_KEY, out)
+    for marge in (0, 50):
+        dest = tmp_path / f"r{marge}"
+        assert cli_main(["restore", out, "--to", str(dest), "--marge", str(marge)]) == 0
+        rdb = _restauree(dest)
+        assert {t.next_seq for t in rdb.scalars(select(Tenant)).all()} == {1 + marge}
+        rdb.close()
+    with pytest.raises(SystemExit):
+        cli_main(["restore", out, "--to", str(tmp_path / "x"), "--marge", "-5"])
+
+
+def test_apres_restauration_sur_la_base_courante(app, db, world, settings, monkeypatch):
+    _env(settings, monkeypatch)
+    assert cli_main(["apres-restauration", "--marge", "10"]) == 0
+    db.expire_all()
+    assert {t.next_seq for t in db.scalars(select(Tenant)).all()} == {11}
+
+
+# ---------------------------------------------------------------- script du kit
+def _script(tmp_path, *args, copie=None, **env):
+    faux = tmp_path / "bin"
+    faux.mkdir(exist_ok=True)
+    (faux / "python").write_text('#!/bin/sh\nfor a in "$@"; do f=$a; done\necho archive > "$f"\n', encoding="utf-8")
+    (faux / "sleep").write_text("#!/bin/sh\nkill $PPID\n", encoding="utf-8")       # un seul tour de boucle
+    for f in faux.iterdir():
+        f.chmod(0o755)
+    for d in ("dest", "etat"):
+        (tmp_path / d).mkdir(exist_ok=True)
+    return subprocess.run(["sh", str(KIT / "sauvegarde.sh"), *args], capture_output=True, text=True, timeout=20, env={
+        "PATH": f"{faux}:{os.environ['PATH']}", "SAUVEGARDE_DEST": str(tmp_path / "dest"), "SAUVEGARDE_ETAT": str(tmp_path / "etat"),
+        "SAUVEGARDE_COPIE": str(copie or "/dev/null"), **env})
+
+
+def test_copie_hors_machine_seulement_si_le_partage_est_monte(tmp_path):
+    partage = tmp_path / "partage"
+    partage.mkdir()
+    r = _script(tmp_path, copie=partage)
+    assert "partage non monté" in r.stderr and list(partage.iterdir()) == []
+    assert _script(tmp_path, "--etat", copie=partage).returncode == 1          # sauvegarde faite, copie manquante
+    (partage / ".keryx-copie").touch()
+    _script(tmp_path, copie=partage)
+    assert [p.name for p in partage.glob("*.kxb")] and not list(partage.glob("*.partiel"))
+    assert _script(tmp_path, "--etat", copie=partage).returncode == 0
+
+
+def test_sonde_lit_l_age_de_la_derniere_sauvegarde(tmp_path):
+    assert _script(tmp_path, "--etat").returncode == 1
+    _script(tmp_path)
+    assert _script(tmp_path, "--etat").returncode == 0
+    vieux = time.time() - 2 * 3600 - 60
+    os.utime(tmp_path / "etat" / "derniere-sauvegarde-reussie", (vieux, vieux))
+    assert _script(tmp_path, "--etat").returncode == 1
+    assert _script(tmp_path, "--etat", KERYX_BACKUP_INTERVAL_S="86400").returncode == 0
+
+
+def test_kit_sauvegarde_chaque_heure_et_dit_quand_rien_ne_sort_de_la_machine():
+    compose = (KIT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "KERYX_BACKUP_INTERVAL_S:-3600}" in compose and "KERYX_BACKUP_KEEP:-48}" in compose
+    assert "${KERYX_BACKUP_COPIE:-/dev/null}:/copie" in compose
+    install = (KIT / "install.sh").read_text(encoding="utf-8")
+    assert "SAUVEGARDES SUR CETTE MACHINE SEULEMENT" in install and "AUCUNE SAUVEGARDE PLANIFIÉE" in install
+    assert install.count("avertir_sauvegarde") == 2          # définie, puis appelée à la fin

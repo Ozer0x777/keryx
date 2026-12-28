@@ -11,9 +11,20 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **Palette Ctrl+K** (ADR-0052) : depuis toute page de l'équipe, recherche de tickets avec le champ et la valeur trouvés, filtre de la file, recherche dans Wazuh, commandes (m'assigner, faux positif, vue regroupée, mes vues). API : `GET /api/v1/recherche`. Migration 0049 : modèle d'URL de recherche Wazuh par client, facultatif, réglé par l'Admin.
 - **Regrouper par** règle, machine ou client dans la console des tickets.
 - **Contexte client** (ADR-0053) : consignes, périmètre et contacts en Markdown, montrés sur chaque ticket du client, avec aperçu et versions conservées. Interne au SOC : ni le client, ni son portail, ni son export ne le reçoivent. API : `GET` et `PUT /api/v1/contexte/{client}`, `GET /api/v1/contexte/{client}/versions`. Migration 0050.
+- **Garde-fou contre les rafales** (ADR-0048, section 17) : au-delà de 20 tickets d'une même règle chez un client en 10 minutes, l'équipe reçoit un seul message et la console affiche un bandeau. L'astreinte n'est alors appelée que pour les tickets protégés (criticité Élevée ou Critique, équipement sensible ou vital). Rien ne change pour le client. `keryx rafales` compte les rafales passées. API : `GET /api/v1/rafales`.
+- **Copie des sauvegardes hors de la machine** (kit) : `KERYX_BACKUP_COPIE`, demandé par `install.sh`, qui dit clairement à la fin quand aucune sauvegarde ne sort de la machine.
+- Commande `keryx apres-restauration` ; documents `docs/reprise-autre-site.md` et `docs/clauses-convention.md`.
+
+### Corrigé
+
+- Après une restauration, des numéros de ticket déjà notifiés à un client pouvaient resservir pour un autre ticket. `keryx restore` avance la numérotation de 1000 par client et l'inscrit au journal.
+- La sonde du conteneur `sauvegarde` restait verte quand les sauvegardes s'étaient arrêtées : elle contrôle l'âge de la dernière.
+- Fiche du client : un contact sans seuil, qui reçoit un courriel pour chaque ticket, est signalé.
+- Rapport : la « disponibilité » des portails séparés mesurait la liaison avec la console ; le libellé le dit.
 
 ### Modifié
 
+- **Kit, à vérifier à la mise à jour** : le profil `sauvegarde` fait une archive par heure et en garde 48 (une par jour et 14 auparavant), soit deux jours d'historique au lieu de quatorze. `KERYX_BACKUP_INTERVAL_S` et `KERYX_BACKUP_KEEP` déjà écrits dans `.env` sont respectés.
 - File de l'équipe : triée par dernière occurrence (avant : par échéance) ; la colonne « Gravité » est retirée, le nom de la machine ne figure plus dans le titre affiché. Le portail client ne change pas.
 - Fiche ticket : la fusion et l'ouverture du mode crise sont dans le menu « Actions », l'assigné dans l'en-tête, les tickets liés sous la description.
 

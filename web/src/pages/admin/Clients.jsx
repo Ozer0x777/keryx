@@ -183,6 +183,7 @@ function ClientEditor({ client, onSaved }) {
   const [emails, setEmails] = useState((client.contact_emails || []).join(', '))
   const [seuils, setSeuils] = useState(client.contacts_criticite || {})
   const listeContacts = emails.split(/[,\s;]+/).filter((e) => e.includes('@'))
+  const sansSeuil = listeContacts.filter((e) => !seuils[e] || seuils[e] === 'Faible')
   const [retention, setRetention] = useState(client.retention_months ?? '')
   const [conserver, setConserver] = useState(client.conserver_contexte !== false)
   const [maxMb, setMaxMb] = useState(client.max_attachment_mb ?? '')
@@ -244,6 +245,7 @@ function ClientEditor({ client, onSaved }) {
                 {['Faible', 'Moyenne', 'Élevée', 'Critique'].map((k) => <option key={k} value={k}>{tr(k)}</option>)}
               </select></label>
           ))}
+          {sansSeuil.length > 0 && <p className="field-hint warn-text" data-testid="contacts-sans-seuil">{tr("Sans seuil, un contact reçoit un courriel pour chaque ticket, même Faible : {c}. En cas de rafale, autant de courriels que de tickets.", { c: sansSeuil.join(', ') })}</p>}
         </fieldset>
       )}
       <label className="check"><input type="checkbox" checked={conserver} onChange={(e) => setConserver(e.target.checked)} />{' '}

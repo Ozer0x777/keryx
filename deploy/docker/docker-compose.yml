@@ -536,13 +536,14 @@ services:
     init: true                            # relaie l'arrêt à la boucle ci-dessous
     environment:
       <<: *env-keryx
-      KERYX_BACKUP_INTERVAL_S: ${KERYX_BACKUP_INTERVAL_S:-86400}
-      KERYX_BACKUP_KEEP: ${KERYX_BACKUP_KEEP:-14}
+      KERYX_BACKUP_INTERVAL_S: ${KERYX_BACKUP_INTERVAL_S:-3600}
+      KERYX_BACKUP_KEEP: ${KERYX_BACKUP_KEEP:-48}
       TMPDIR: /sauvegardes/.tmp           # l'archive se prépare sur le volume, pas en mémoire
     command: ["sh", "/usr/local/share/keryx/sauvegarde.sh"]
     volumes:
       - keryx_data:/data:ro               # pièces à sauvegarder, en lecture seule (R14)
       - sauvegardes:/sauvegardes
+      - ${KERYX_BACKUP_COPIE:-/dev/null}:/copie           # partage d'une autre machine ; /dev/null : pas de copie
       - ./sauvegarde.sh:/usr/local/share/keryx/sauvegarde.sh:ro
       - ./confiance:/etc/keryx/confiance:ro
     tmpfs:
@@ -555,7 +556,7 @@ services:
       migrations:
         condition: service_completed_successfully      # le rôle applicatif existe
     healthcheck:
-      test: ["CMD", "test", "-f", "/tmp/derniere-sauvegarde-reussie"]
+      test: ["CMD", "sh", "/usr/local/share/keryx/sauvegarde.sh", "--etat"]      # âge de la sauvegarde et de sa copie
       interval: 60s
       timeout: 5s
       retries: 2

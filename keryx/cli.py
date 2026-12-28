@@ -110,6 +110,38 @@ def _demo(db, settings, actor: str) -> int:
     return 0
 
 
+def _marge(valeur: str) -> int:
+    n = int(valeur)
+    if not 0 <= n <= 1_000_000:
+        raise argparse.ArgumentTypeError("entre 0 et 1 000 000")
+    return n
+
+
+def _avancer(rdb, settings: Settings, actor: str, marge: int | None, sauvegarde: str | None = None) -> bool:
+    """Avance la numérotation d'une base restaurée et l'inscrit dans son journal. Faux : à refaire, rien n'est écrit."""
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from . import reprise
+    marge = reprise.MARGE if marge is None else marge
+    if settings.mode == "portail":
+        print("Portail : les numéros de ticket viennent de la console, rien à avancer.")
+        return True
+    if marge == 0:
+        print("Numérotation des tickets laissée telle quelle (--marge 0) : des numéros déjà notifiés peuvent resservir.")
+        return True
+    try:
+        faits = reprise.avancer_numerotation(rdb, actor, marge, sauvegarde)
+        rdb.commit()
+    except SQLAlchemyError as exc:
+        rdb.rollback()
+        print(f"Numérotation NON avancée ({type(exc).__name__}) : base d'une version plus ancienne ? La migrer, puis lancer "
+              "« keryx apres-restauration » avant de rouvrir le service.", file=sys.stderr)
+        return False
+    print(f"Numérotation avancée de {marge} pour {len(faits)} client(s) : aucun numéro déjà notifié ne resservira."
+          + "".join(f"\n  {cle} : prochain ticket {cle}-{apres}" for cle, (_, apres) in faits.items()))
+    return True
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         return _main(argv)
@@ -135,6 +167,10 @@ def _main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("restore", help="Restaure une sauvegarde dans un dossier vide et vérifie l'audit")
     r.add_argument("file"); r.add_argument("--to", required=True)
     r.add_argument("--pg-url", help="PostgreSQL : URL d'une base VIDE où restaurer (sauvegarde PostgreSQL)")
+    r.add_argument("--marge", type=_marge, default=None, help="numéros de ticket sautés par client (1000 par défaut, 0 : aucun)")
+    ar = sub.add_parser("apres-restauration", help="Base restaurée sans « keryx restore » (pg_restore, copie de disque) : "
+                                                   "avance la numérotation des tickets de chaque client (ADR-0048)")
+    ar.add_argument("--marge", type=_marge, default=None, help="numéros de ticket sautés par client (1000 par défaut)")
     cb = sub.add_parser("copier-base", help="Copie une base Keryx (ex. SQLite d'un portail 0.14.0) dans la base "
                                             "KERYX_DATABASE_URL, vide et migrée au même niveau (ADR-0038)")
     cb.add_argument("source", help="URL de la base à copier, ex. sqlite:////data/keryx.db")
@@ -213,6 +249,8 @@ def _main(argv: list[str] | None = None) -> int:
     rp.add_argument("--cle-audit", help="clé de scellement du portail réinstallé (keryx portail cle-audit)")
     sy = sub.add_parser("synchroniser", help="Console : un cycle de synchronisation de chaque portail actif")
     sy.add_argument("--complet", action="store_true", help="compare toute la projection (sinon : les changements)")
+    rf = sub.add_parser("rafales", help="Compte les rafales de tickets : plus de 20 tickets d'une règle chez un client en 10 minutes")
+    rf.add_argument("--jours", type=int, default=90)
     sub.add_parser("demo", help="Crée le client DEMO et dix incidents fictifs, pour essayer Keryx sans Wazuh")
     args = p.parse_args(argv)
 
@@ -562,13 +600,13 @@ def _main(argv: list[str] | None = None) -> int:
         except backup.BackupError as exc:
             print(str(exc), file=sys.stderr)
             return 2
-        # Tracée dans le journal de l'instance courante (KERYX_DATABASE_URL), jamais dans la base restaurée, qui reste
-        # identique à la sauvegarde.
+        # Tracée dans le journal de l'instance courante (KERYX_DATABASE_URL). La base restaurée, une fois sa chaîne
+        # vérifiée, reçoit seulement l'avance de sa numérotation (keryx/reprise.py).
         details = {"fichier": os.path.basename(args.file), "fichiers": info["files"], "postgres": bool(info["postgres"])}
         if info["postgres"] and not args.pg_url:
             _trace(db, settings, actor, "backup.restore", {**details, "base_restauree": False})
             print(f"Sauvegarde PostgreSQL extraite dans {args.to}. Restaurer avec : pg_restore --no-owner -d <base vide> "
-                  f"{args.to}/keryx.pgdump (ou relancer avec --pg-url).")
+                  f"{args.to}/keryx.pgdump (ou relancer avec --pg-url), puis lancer « keryx apres-restauration » sur cette base.")
             return 0
         restored = Settings(database_url=args.pg_url if info["postgres"] else f"sqlite:///{args.to}/keryx.db",
                             secret_key=settings.secret_key)
@@ -579,7 +617,23 @@ def _main(argv: list[str] | None = None) -> int:
         _trace(db, settings, actor, "backup.restore", {**details, "base_restauree": True, "chaine_audit_integre": ok})
         print(f"Restauration dans {args.to} : {info['files']} fichiers, empreintes vérifiées. "
               + ("Chaîne d'audit intègre." if ok else f"CHAÎNE D'AUDIT ROMPUE à l'entrée {bad}."))
-        return 0 if ok else 1
+        if not ok:
+            print("Numérotation NON avancée : rien n'est ajouté à un journal rompu. Après examen, « keryx apres-restauration ».",
+                  file=sys.stderr)
+            return 1
+        return 0 if _avancer(rdb, settings, actor, args.marge, info["created_at"]) else 1
+
+    if args.cmd == "rafales":
+        from . import rafales
+        lignes = rafales.mesurer(db, max(1, args.jours))
+        for x in lignes:
+            minutes = int((x["fin"] - x["debut"]).total_seconds() // 60)
+            print(f"{x['debut']:%Y-%m-%d %H:%M} UTC  {x['client']}  règle {x['rule_id']}  {x['tickets']} tickets en {minutes} min")
+        print(f"{len(lignes)} rafale(s) en {max(1, args.jours)} jour(s).")
+        return 0
+
+    if args.cmd == "apres-restauration":
+        return 0 if _avancer(db, settings, actor, args.marge) else 1
 
     if args.cmd == "migrate-attachments":
         from sqlalchemy import select as _select

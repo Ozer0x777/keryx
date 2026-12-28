@@ -15,6 +15,7 @@
 #   KERYX_ACME_EMAIL, KERYX_ACME_EAB_KID, KERYX_ACME_EAB_HMAC      (selon l'autorité)
 #   KERYX_HTTP_PORT, KERYX_HTTPS_PORT, KERYX_LISTEN_ADDR           (défaut : 80, 443, toutes les adresses)
 #   KERYX_SORTIES      oui | non : sorties de Keryx (SMTP, horodatage, indexeur Wazuh, syslog, VirusTotal) (défaut : non)
+#   KERYX_BACKUP_COPIE répertoire d'un partage monté d'une autre machine, profil sauvegarde (défaut : pas de copie)
 #   KERYX_PROJECT      nom du projet compose                       (défaut : keryx)
 #   KERYX_ADMIN_USER   identifiant du premier compte Admin         (défaut : admin)
 #   KERYX_IMAGE        image publiée à récupérer au lieu de construire (ex. ghcr.io/ozer0x777/keryx)
@@ -40,6 +41,25 @@ avertir_secrets() {
 EOF
 }
 
+avertir_sauvegarde() {
+    if ! a_profil sauvegarde; then
+        cat <<EOF
+
+  !! AUCUNE SAUVEGARDE PLANIFIÉE : si ce disque est perdu, tous les tickets et toutes les pièces le sont aussi.
+  !! Ajouter « sauvegarde » à COMPOSE_PROFILES dans $ENVF, puis relancer ce script.
+EOF
+    elif [ -z "$(env_lire KERYX_BACKUP_COPIE)" ]; then
+        cat <<EOF
+
+  !! SAUVEGARDES SUR CETTE MACHINE SEULEMENT : si elle est perdue, elles le sont avec elle (PDIS IV.3.6.c).
+  !! Monter un partage d'une autre machine, écrire KERYX_BACKUP_COPIE=<répertoire> dans $ENVF, relancer ce script.
+EOF
+    else
+        dire "
+   Sauvegardes copiées dans $(env_lire KERYX_BACKUP_COPIE) : vérifier que ce partage est bien sur une autre machine."
+    fi
+}
+
 # ------------------------------------------------------------------------------------------------ outils
 env_lire() {       # env_lire NOM : valeur de NOM dans .env (dernière définition, guillemets simples retirés)
     [ -f "$ENVF" ] || return 0
@@ -61,6 +81,15 @@ demander() {       # demander VARIABLE "question" "défaut" : garde la valeur d�
     fi
     [ -n "$_v" ] || _v="$3"
     eval "$1=\$_v"
+}
+controler_copie() {   # destination de la copie des sauvegardes : chemin absolu, monté (un autre système de fichiers que /)
+    case "$1" in
+        /*) ;;
+        *) erreur "KERYX_BACKUP_COPIE doit être un chemin absolu : « $1 »." ;;
+    esac
+    case "$1" in *[!A-Za-z0-9._/-]*) erreur "KERYX_BACKUP_COPIE : lettres, chiffres, « . », « _ », « - » et « / » seulement : « $1 »." ;; esac
+    [ -d "$1" ] || erreur "KERYX_BACKUP_COPIE : $1 n'est pas un répertoire (partage non monté ?)."
+    [ "$(stat -c %d "$1")" != "$(stat -c %d /)" ] || erreur "KERYX_BACKUP_COPIE : $1 est sur le disque système de cette machine. Monter d'abord le partage de l'autre machine à cet endroit."
 }
 a_profil() { case ",$PROFILS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 dc() { docker compose "$@"; }
@@ -121,6 +150,7 @@ D_SORTIES=${KERYX_SORTIES:-}; D_PROJET=${KERYX_PROJECT:-keryx}; D_ADMIN=${KERYX_
 D_CAPACITE=${KERYX_GARAGE_CAPACITY:-10G}; D_IMAGE=${KERYX_IMAGE:-}
 D_DEPLOIEMENT=${KERYX_DEPLOIEMENT:-}; D_PORTAIL=${KERYX_PORTAIL_CLIENT:-}
 D_SIGNATURE=${KERYX_VERIFIER_SIGNATURE:-oui}
+D_COPIE=${KERYX_BACKUP_COPIE:-}
 for v in $(env | sed -n -e 's/^\(KERYX_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(POSTGRES_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(KEYCLOAK_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(GARAGE_[A-Za-z0-9_]*\)=.*/\1/p' \
                        -e 's/^\(COMPOSE_[A-Za-z0-9_]*\)=.*/\1/p'); do
@@ -180,7 +210,7 @@ else
         dire "   antivirus   ClamAV. Ses signatures sont téléchargées depuis database.clamav.net (Cisco, États-Unis)."
         dire "   sso         Keycloak : realms « soc » et « clients », second facteur OTP exigé."
         dire "   objets      Garage : stockage objet des pièces (un seul nœud : essai)."
-        dire "   sauvegarde  « keryx backup » chaque jour, dans un volume dédié."
+        dire "   sauvegarde  « keryx backup » chaque heure, 48 archives, avec copie sur une autre machine au choix."
         dire "   worker      tâches de fond dans un conteneur à part de l'API (toujours le cas pour une console)."
         printf 'Profils [] : '
         read -r PROFILS || PROFILS=""
@@ -329,6 +359,11 @@ if [ "$NOUVEAU" = 1 ]; then
     SORTIES=$D_SORTIES
     demander SORTIES "Ouvrir les sorties réseau de Keryx (SMTP, horodatage, indexeur Wazuh, syslog, VirusTotal) ? oui/non" non
     case "$SORTIES" in oui|o|O|yes|y) FERMEE=false ;; *) FERMEE=true ;; esac
+    COPIE=$D_COPIE
+    if a_profil sauvegarde; then
+        demander COPIE "Copie des sauvegardes hors de cette machine : répertoire d'un partage déjà monté (vide = aucune copie)" ""
+        [ -z "$COPIE" ] || controler_copie "$COPIE"
+    fi
     # Le conteneur caddy tourne sous l'utilisateur qui installe (il lit ainsi ./certs sans droit particulier),
     # jamais sous root.
     CUID=$(id -u); CGID=$(id -g)
@@ -366,6 +401,7 @@ EOF
     [ -z "$PORT_HTTP" ] || printf 'KERYX_HTTP_PORT=%s\n' "$PORT_HTTP" >> "$TMP"
     [ -z "$PORT_HTTPS" ] || printf 'KERYX_HTTPS_PORT=%s\n' "$PORT_HTTPS" >> "$TMP"
     [ -z "$D_ECOUTE" ] || printf 'KERYX_LISTEN_ADDR=%s\n' "$D_ECOUTE" >> "$TMP"
+    [ -z "$COPIE" ] || printf 'KERYX_BACKUP_COPIE=%s\n' "$COPIE" >> "$TMP"
     if [ "$MODE" = acme ]; then
         printf 'KERYX_ACME_CA=%s\n' "$ACME_CA" >> "$TMP"
         [ -z "$D_ACME_EMAIL" ] || printf 'KERYX_ACME_EMAIL=%s\n' "$D_ACME_EMAIL" >> "$TMP"
@@ -447,6 +483,15 @@ if [ -n "$NOM" ]; then
     docker run --rm --user 0 --network none -v "$ICI/synchro:/s" --entrypoint sh "$IMG_KERYX" -c \
         "chown 10001:10001 /s/autorite.pem /s/$NOM.pem /s/$NOM.key && chmod 0400 /s/autorite.pem /s/$NOM.pem /s/$NOM.key" \
         || erreur "droits des fichiers de synchro/ impossibles à régler."
+fi
+# Copie des sauvegardes hors machine : le témoin prouve à chaque copie que le partage est monté. Il n'est déposé
+# qu'après contrôle de la destination, par le compte du conteneur, ce qui vérifie aussi ses droits d'écriture.
+COPIE=$(env_lire KERYX_BACKUP_COPIE)
+if a_profil sauvegarde && [ -n "$COPIE" ] && ! docker run --rm --user 10001:10001 --network none -v "$COPIE:/copie:ro" --entrypoint test "$IMAGE" -f /copie/.keryx-copie; then
+    controler_copie "$COPIE"
+    docker run --rm --user 10001:10001 --network none -v "$COPIE:/copie" --entrypoint touch "$IMAGE" /copie/.keryx-copie \
+        || erreur "$COPIE : le compte 10001 du conteneur de sauvegarde ne peut pas y écrire (donner ce répertoire à l'utilisateur 10001 sur le partage)."
+    dire "   copie des sauvegardes : témoin déposé dans $COPIE"
 fi
 dc up -d postgres keryx caddy
 attendre "Keryx (migrations, /healthz)" 180 sain keryx || { dc logs --tail 40 migrations keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
@@ -610,5 +655,6 @@ cat <<EOF
     avec une autorité privée (modes local et fourni), donner son certificat au script par KERYX_CA_BUNDLE.
 EOF
 avertir_secrets
+avertir_sauvegarde
 dire "
    Arrêt : ./uninstall.sh (les volumes et .env sont conservés).  État : docker compose ps.  Journaux : docker compose logs -f keryx"

@@ -148,6 +148,7 @@ collection("PUT /api/v1/politique/criticite-regles",
            lambda d: {"regle": "5712", "criticite": "Élevée", "clients": [d["client"]]},
            corps_autre=lambda a, b: {"regle": "5712", "criticite": "Élevée", "clients": [b["client"]]})
 collection("GET /api/v1/battements")
+collection("GET /api/v1/rafales")
 collection("GET /api/v1/regles")
 collection("GET /api/v1/reglages")
 collection("POST /api/v1/reglages",

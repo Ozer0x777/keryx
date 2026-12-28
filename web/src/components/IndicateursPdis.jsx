@@ -61,10 +61,11 @@ export default function IndicateursPdis({ d }) {
       <p>{tr('{n} compte(s) Client actif(s).', { n: d.portail.comptes_actifs })}</p>
       <Tableau label={tr('Comptes et authentifications du portail')} head={[tr('Mois'), tr('Comptes créés'), tr('Comptes désactivés'), tr('Connexions réussies'), tr('Connexions échouées')]}
         rows={d.portail.authentifications_par_mois.map((a) => [a.mois, d.portail.comptes_crees_par_mois[a.mois] || 0, d.portail.comptes_desactives_par_mois?.[a.mois] || 0, a.reussies, a.echouees])} />
-      {d.portail.disponibilite && (
-        <Tableau label={tr('Disponibilité des portails séparés')} head={[tr('Client'), tr('Cycles de synchronisation'), tr('Réussis'), tr('Disponibilité'), tr('Heures sans réussite')]}
+      {d.portail.disponibilite && <>
+        <Tableau label={tr('Portails séparés joints par la console')} head={[tr('Client'), tr('Cycles de synchronisation'), tr('Réussis'), tr('Part réussie'), tr('Heures sans réussite')]}
           rows={Object.entries(d.portail.disponibilite).map(([k, v]) => [k, v.essais, v.reussites, v.pourcent == null ? '—' : `${v.pourcent} %`, v.heures_sans_reussite])} />
-      )}
+        <p className="muted small">{tr("Mesure la liaison entre la console et le portail, pas l'accès du client à son portail : celui-ci se mesure par une sonde extérieure sur le port 443.")}</p>
+      </>}
     </section>
   )
 }
