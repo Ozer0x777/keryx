@@ -13,6 +13,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **Contexte client** (ADR-0053) : consignes, périmètre et contacts en Markdown, montrés sur chaque ticket du client, avec aperçu et versions conservées. Interne au SOC : ni le client, ni son portail, ni son export ne le reçoivent. API : `GET` et `PUT /api/v1/contexte/{client}`, `GET /api/v1/contexte/{client}/versions`. Migration 0050.
 - **Garde-fou contre les rafales** (ADR-0048, section 17) : au-delà de 20 tickets d'une même règle chez un client en 10 minutes, l'équipe reçoit un seul message et la console affiche un bandeau. L'astreinte n'est alors appelée que pour les tickets protégés (criticité Élevée ou Critique, équipement sensible ou vital). Rien ne change pour le client. `keryx rafales` compte les rafales passées. API : `GET /api/v1/rafales`.
 - **Copie des sauvegardes hors de la machine** (kit) : `KERYX_BACKUP_COPIE`, demandé par `install.sh`, qui dit clairement à la fin quand aucune sauvegarde ne sort de la machine.
+- **Archivage continu de la base** (kit, en option, ADR-0048 lot 3) : chaque écriture part en une minute environ vers un partage chiffré d'une autre machine ; restauration à un instant choisi (`restaurer-archive.sh`) et exercice mesuré (`exercice-archivage.sh`). Mode d'emploi : `docs/archivage-continu.md`.
 - Commande `keryx apres-restauration` ; documents `docs/reprise-autre-site.md` et `docs/clauses-convention.md`.
 
 ### Corrigé

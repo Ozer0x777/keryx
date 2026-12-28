@@ -1,0 +1,60 @@
+# Archivage continu de la base (ADR-0048, lot 3), en option : COMPOSE_FILE=docker-compose.yml:docker-compose.archivage.yml
+# dans .env (avec un portail ou une console, ajouter ce fichier à la fin). Mode d'emploi : docs/archivage-continu.md.
+x-archivage: &archivage
+  image: keryx-postgres:16.16-pgbackrest
+  build:
+    context: ./postgres
+
+services:
+  postgres:
+    <<: *archivage
+    command:
+      - postgres
+      - -c
+      - unix_socket_directories=/var/run/postgresql,/prise
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=/usr/local/bin/archiver-pgbackrest.sh %p
+      - -c
+      - archive_timeout=60
+    environment:
+      PGBACKREST_REPO1_CIPHER_PASS: ${KERYX_ARCHIVE_CLE:?Lancer ./install.sh (KERYX_ARCHIVE_CLE absent de .env)}
+    volumes:
+      - postgres_prise:/prise
+      - ${KERYX_ARCHIVE_DEPOT:?Répertoire du partage de sauvegarde attendu dans .env (KERYX_ARCHIVE_DEPOT)}:/depot
+
+  archivage:
+    <<: *archivage
+    restart: unless-stopped
+    init: true
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    network_mode: none                    # la base est jointe par sa prise locale
+    command: ["/usr/local/bin/archivage.sh"]
+    environment:
+      PGBACKREST_REPO1_CIPHER_PASS: ${KERYX_ARCHIVE_CLE:?Lancer ./install.sh (KERYX_ARCHIVE_CLE absent de .env)}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data:ro
+      - postgres_prise:/prise
+      - ${KERYX_ARCHIVE_DEPOT:?Répertoire du partage de sauvegarde attendu dans .env (KERYX_ARCHIVE_DEPOT)}:/depot
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/archivage.sh", "--etat"]
+      interval: 60s
+      timeout: 5s
+      retries: 2
+      start_period: 600s
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1.0
+    pids_limit: 64
+
+volumes:
+  postgres_prise:

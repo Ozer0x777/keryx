@@ -90,3 +90,5 @@ Deux pièges :
 | `keycloak/` | Image de Keycloak et realms `soc` et `clients` importés au premier démarrage |
 | `garage/` | Image et configuration de Garage |
 | `sauvegarde.sh` | Boucle du profil `sauvegarde` |
+| `docker-compose.archivage.yml`, `postgres/` | Archivage continu de la base, en option (`docs/archivage-continu.md`) |
+| `exercice-archivage.sh`, `restaurer-archive.sh` | Exercice de restauration mesuré ; restauration réelle, à un instant choisi |
