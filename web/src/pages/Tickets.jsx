@@ -272,7 +272,7 @@ export default function Tickets() {
             <input type="search" aria-label={tr('Recherche')} value={draftQ} onChange={(e) => setDraftQ(e.target.value)}
               placeholder={tr('Rechercher un ticket, une machine, une IP…')}
               title={tr('Par champ : ip:, hote:, agent:, regle:, compte:, hash:, domaine:, ref: ; ou texte libre (titre, description, alerte brute, commentaires).')} />
-            <button type="button" className="ouvre-palette" aria-label={tr('Recherche et commandes (Ctrl+K)')} onClick={() => window.dispatchEvent(new Event('keryx:palette'))}><kbd>Ctrl</kbd><kbd>K</kbd></button>
+            <button type="button" className="ouvre-palette" onClick={() => window.dispatchEvent(new Event('keryx:palette'))}><span className="sr-only">{tr('Recherche et commandes')} </span><kbd>Ctrl</kbd> <kbd>K</kbd></button>
           </form>
           <div className="file-outils">
             <Menu label={<>{tr('Vue : {vue}', { vue: tr(vue || 'Tous') })} <span aria-hidden="true">▾</span></>} nom={tr('Vue : {vue}', { vue: tr(vue || 'Tous') })} aligne="droite">

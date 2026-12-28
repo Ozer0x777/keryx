@@ -1019,3 +1019,29 @@ sur le portail restauré ; deux retours en arrière rapprochés ; copie du journ
 écrit au-delà du numéro copié ; portail à jour sans faux retour en arrière ; portail réinstallé sur une base neuve
 sans réinitialisation. Non essayé : la même chose sous PostgreSQL (l'instantané de la base du portail n'est fait que
 sous SQLite dans les essais) et sur un kit réel.
+
+## 17. Petits correctifs (28/12/2026, version 0.22)
+
+Livrés, selon les sections 16.1 et 16.2 :
+
+- **Numérotation après une restauration** (défaut 3) : `keryx restore` avance la numérotation de chaque client de 1000
+  (`--marge`) et l'inscrit au journal de la base restaurée, une fois sa chaîne vérifiée. `keryx apres-restauration` fait
+  de même pour une base restaurée sans cette commande. Rien n'est avancé sur un journal rompu, ni sur un portail. Marge
+  fixe : le nombre de tickets perdus n'est pas connu ; une rafale de plus de 1000 tickets chez un client entre
+  l'archive et la panne la dépasserait.
+- **Sauvegarde** (défauts 4 et 9) : une par heure, 48 archives ; copie relue vers un partage monté, avec un témoin qui
+  empêche d'écrire sur le disque local quand le partage est démonté ; sonde sur l'âge de la sauvegarde et de sa copie.
+  Conséquence : 48 archives horaires couvrent deux jours, contre quatorze auparavant. Garder plus longtemps relève de la
+  machine de sauvegarde, ou de `KERYX_BACKUP_KEEP`.
+- **Garde-fou rafale** (décision 1, défaut 5) : `keryx/rafales.py`. Au 21e ticket d'une règle chez un client en 10
+  minutes, un seul message à l'équipe et un bandeau pendant une heure. Choix fait ici : pendant la rafale, l'astreinte
+  n'est plus appelée ticket par ticket, sauf criticité Élevée ou Critique, équipement sensible ou vital. Un ticket
+  retenu n'est donc pas escaladé ; il reste dans la file. Aucun réglage. Mesure : `keryx rafales`.
+- **Contacts sans seuil** (défaut 5) : avertissement sur la fiche du client, seuils proposés dans
+  `docs/clauses-convention.md`.
+- **Disponibilité du portail** (défaut 7) : libellé corrigé, sonde extérieure documentée. **Panne du portail**
+  (défaut 8) : clause type. **Reprise** : `docs/reprise-autre-site.md`.
+
+Essais (`tests/test_reprise_sauvegarde.py`, `tests/test_rafales.py`) [essayé] : numéros après restauration, script de
+sauvegarde avec un partage monté, démonté et une sauvegarde trop vieille, rafale de trente machines. Non essayé :
+`install.sh` avec un partage NFS ou SMB réel, reprise complète sur une seconde machine.

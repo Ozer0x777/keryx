@@ -177,6 +177,9 @@ portail. Une désactivation ferme aussitôt ses sessions.
 - **Indicateurs** (PDIS IV.5.1.e, g). Le pilotage montre la disponibilité de chaque portail : la part des cycles
   réussis, heure par heure. Il montre aussi les connexions réussies et échouées au portail, et les comptes créés et
   désactivés par mois.
+- **Disponibilité vue du client.** Le rapport périodique mesure la liaison entre la console et le portail, pas l'accès du
+  client. Pour celui-ci : une sonde placée hors du réseau du prestataire, qui demande `https://<portail>/readyz` sur le
+  port 443 chaque minute et attend un code 200.
 - **Sauvegarde.** Sur un portail comme sur la console : profil `sauvegarde` (sauvegarde chiffrée planifiée), ou
   `docker compose exec keryx python -m keryx.cli backup <fichier>`.
 - **Perte d'un portail.** Tout ce que voit le client se reconstruit depuis la console. Deux cas :

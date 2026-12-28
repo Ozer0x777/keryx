@@ -14,7 +14,7 @@ from datetime import timedelta
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import alerte_wazuh, analyse_llm, astreinte, audit, observables, reglages, regles
+from . import alerte_wazuh, analyse_llm, astreinte, audit, observables, rafales, reglages, regles
 from .alerte_wazuh import COMPLIANCE_KEYS, USEFUL_DATA_KEYS, AlertRejected, Alerte, _dict, _sans_controle, _str, _str_list  # noqa: F401
 from .config import Settings
 from .db import verrouiller_ligne
@@ -250,9 +250,17 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
                                 "mitre_source": mitre_source, "niveau_origine": a.niveau_origine,
                                 "importance_source": importance_source}))
     notifications = queue_new_ticket(db, settings, tenant, ticket)
-    notifications += astreinte.queue_new_ticket(db, settings, tenant, ticket, actor)   # équipe (ADR-0032)
+    # Équipe (ADR-0032). Rafale d'une même règle : un seul message, puis l'astreinte n'est appelée que pour un ticket
+    # protégé (keryx/rafales.py).
+    annonce, n_regle = rafales.surveiller(db, ticket, now)
+    if annonce:
+        notifications += rafales.annoncer(db, settings, tenant, ticket, n_regle)
+    retenue = n_regle > rafales.SEUIL and not rafales.protege(ticket)
+    if not retenue:
+        notifications += astreinte.queue_new_ticket(db, settings, tenant, ticket, actor)
     audit.record(db, actor, "ticket.create", "ticket", ref, tenant.id,
-                 {"rule_id": rule_id, "level": level, "alert_sha256": raw_hash})
+                 {"rule_id": rule_id, "level": level, "alert_sha256": raw_hash,
+                  **({"astreinte": "retenue_rafale"} if retenue and tenant.astreinte_active else {})})
     if settings.llm_actif:   # analyse assistée par le modèle local, mise en file (ADR-0039)
         analyse_llm.mettre_en_file(db, ticket, "systeme")
     return IngestResult("created", ticket, notifications=notifications)

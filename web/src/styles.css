@@ -833,6 +833,7 @@ kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--border)
 .contexte-pied { margin: 10px 0 0; }
 .section-liens a { font-size: 13px; color: var(--accent); text-decoration: none; }
 .section-liens a:hover { text-decoration: underline; }
+.field-hint.warn-text { color: var(--warn-text); }
 .contexte-colonnes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; align-items: start; }
 .contexte-colonnes textarea { width: 100%; resize: vertical; line-height: 1.5; }
 .contexte-versions { list-style: none; margin: 0; padding: 0; }

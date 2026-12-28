@@ -30,7 +30,7 @@ import ssl
 import time
 from dataclasses import dataclass
 from datetime import timedelta
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session as DbSession
@@ -324,14 +324,25 @@ def message_battement(settings: Settings, tenant: Tenant, etat: str, minutes: in
     return {"subject": subject, "text": text, "data": data}
 
 
-def _queue_client(db: DbSession, tenant: Tenant, msg: dict) -> Notification | None:
-    """Message sans ticket vers le canal d'astreinte du client, s'il en a un (battement manquant ou rétabli)."""
+def message_rafale(settings: Settings, tenant: Tenant, ticket: Ticket, n: int, minutes: int) -> dict:
+    """Un seul message pour une rafale (keryx/rafales.py) : client, règle, nombre, lien vers la file filtrée."""
+    link = f"{settings.public_url}/tickets?" + urlencode({"client": tenant.key, "regle": ticket.rule_id})
+    subject = f"[Keryx] RAFALE {tenant.key} : {n} tickets de la règle {ticket.rule_id} en {minutes} min"
+    text = (f"[Keryx] RAFALE : {n} nouveaux tickets de la règle {ticket.rule_id} chez le client {tenant.key} en {minutes} min. "
+            f"L'astreinte n'est plus appelée ticket par ticket pour cette règle, sauf criticité Élevée ou Critique, "
+            f"équipement sensible ou vital. {link}")
+    return {"subject": subject, "text": text, "data": {"type": "keryx.rafale", "client": tenant.key, "regle": ticket.rule_id,
+                                                       "tickets": n, "minutes": minutes, "url": link}}
+
+
+def queue_client(db: DbSession, tenant: Tenant, msg: dict, motif: str = "battement") -> Notification | None:
+    """Message sans ticket vers le canal d'astreinte du client, s'il en a un (battement manquant ou rétabli, rafale)."""
     channel = _channel(db, tenant.astreinte_canal_id)
     if channel is None:
         return None
     n = Notification(tenant_id=tenant.id, ticket_id=None, channel=channel.kind[:16], recipient=channel.name[:200],
                      content=json.dumps(msg, ensure_ascii=False), status="en_attente", canal_id=channel.id,
-                     motif="battement")
+                     motif=motif)
     db.add(n)
     db.flush()          # identifiant attribué tout de suite : l'appelant le transmet à l'envoi après validation
     return n
@@ -350,7 +361,7 @@ def receive_heartbeat(db: DbSession, settings: Settings, tenant: Tenant, source:
         minutes = int((now - as_utc(precedent)).total_seconds() // 60) if precedent else 0
         audit.record(db, "keryx", "battement.retabli", "tenant", tenant.key, tenant.id, {"source": source})
         if tenant.battement_active:
-            n = _queue_client(db, tenant, message_battement(settings, tenant, "retabli", minutes, source))
+            n = queue_client(db, tenant, message_battement(settings, tenant, "retabli", minutes, source))
             if n is not None:
                 out.append(n)
     return out
@@ -374,7 +385,7 @@ def check_heartbeats(db: DbSession, settings: Settings, now) -> tuple[list[Notif
         signales += 1
         audit.record(db, "keryx", "battement.manquant", "tenant", tenant.key, tenant.id,
                      {"dernier": rfc3339(tenant.battement_at), "minutes": minutes})
-        n = _queue_client(db, tenant, message_battement(settings, tenant, "manquant", minutes, tenant.battement_source))
+        n = queue_client(db, tenant, message_battement(settings, tenant, "manquant", minutes, tenant.battement_source))
         if n is not None:
             out.append(n)
     return out, signales

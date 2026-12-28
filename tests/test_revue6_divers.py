@@ -302,11 +302,10 @@ def test_f15_sauvegarde_refuse_de_demarrer_sur_un_reglage_qui_viderait_ou_emball
 def test_f15_purge_garde_les_n_dernieres_archives(tmp_path):
     """La purge du script, rejouée dans un dossier jetable avec une valeur admise : les N plus récentes restent."""
     script = (KIT / "sauvegarde.sh").read_text(encoding="utf-8")
-    ligne = next(x for x in script.splitlines() if 'ls -1 "$DEST"/keryx-*.kxb' in x)
-    assert 'tail -n +"$((GARDER + 1))"' in ligne
+    fonction = script[script.index("purger() {"):script.index("copier() {")]
     for jour in ("20", "21", "22", "23"):
         (tmp_path / f"keryx-202612{jour}T000000Z.kxb").touch()
-    essai = f'DEST={tmp_path}\nGARDER=2\n{ligne.strip()}\n    rm -f "$ancien"\ndone\n'
+    essai = f'GARDER=2\n{fonction}\npurger {tmp_path}\n'
     subprocess.run(["sh", "-c", essai], check=True, timeout=20)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["keryx-20261222T000000Z.kxb", "keryx-20261223T000000Z.kxb"]
 

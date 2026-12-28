@@ -5,6 +5,7 @@ import { t } from '../i18n.js'
 import { ROLES } from '../labels.js'
 import NotificationBell from './NotificationBell.jsx'
 import ChaineBanner from './ChaineBanner.jsx'
+import RafaleBanner from './RafaleBanner.jsx'
 import Logo from './Logo.jsx'
 import Palette from './Palette.jsx'
 
@@ -59,7 +60,7 @@ export default function Layout() {
         </div>
       </nav>
       <main className="content" id="contenu" tabIndex={-1}>
-        {(me.role === 'analyst' || me.role === 'manager') && <><ChaineBanner /><Palette /></>}
+        {(me.role === 'analyst' || me.role === 'manager') && <><ChaineBanner /><RafaleBanner /><Palette /></>}
         <Outlet />
       </main>
     </div>

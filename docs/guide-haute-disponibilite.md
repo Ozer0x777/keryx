@@ -42,34 +42,23 @@ Le référentiel PDIS demande trois volets (IV.3.6.a) et un dispositif de sauveg
 Objectifs publiés (ADR-0048, section 14, décision 1) : perte de deux heures au plus (sauvegarde horaire, plus le
 délai de la copie hors machine) et reprise en un jour ouvré. La perte réelle dépend de l'intervalle choisi.
 
-1. Activer le profil `sauvegarde` et passer l'intervalle à une heure [existant] :
+1. Activer le profil `sauvegarde` : une sauvegarde par heure et 48 archives par défaut depuis la 0.22 [existant].
+
+2. Copier les archives hors de la machine : monter sur l'hôte un partage de la machine de sauvegarde, puis donner son
+   chemin à `install.sh` ou l'écrire dans `.env` et relancer le script [essayé par les tests du script, pas sur un
+   partage réel] :
 
    ```sh
    # deploy/docker/.env
    COMPOSE_PROFILES=antivirus,sauvegarde
-   KERYX_BACKUP_INTERVAL_S=3600
-   KERYX_BACKUP_KEEP=48
+   KERYX_BACKUP_COPIE=/mnt/sauvegarde-keryx
    ```
 
-   ```sh
-   docker compose up -d
-   ```
+   Chaque archive est complète (base et pièces sur disque) : vérifier la place prise par les 48 archives, ici et sur le
+   partage. C'est un flux de plus à inscrire dans la matrice des flux.
 
-2. Copier les archives hors de la machine, vers la machine de sauvegarde, après chaque sauvegarde [existant pour la
-   première commande, proposé pour la seconde] :
-
-   ```sh
-   docker compose cp sauvegarde:/sauvegardes ./copie-des-sauvegardes
-   rsync -a ./copie-des-sauvegardes/ sauvegarde@sv-1.admin.interne:/srv/keryx/archives/
-   ```
-
-   Sans `--delete` : une copie ne doit pas disparaître parce que la source a été vidée. La purge des vieilles copies
-   se fait sur la machine de sauvegarde. Chaque archive est complète (base et pièces sur disque) : avec une
-   sauvegarde par heure, vérifier la place prise par les 48 archives gardées.
-
-   La copie part de la machine de Keryx vers la zone d'administration : c'est un flux de plus à inscrire dans la
-   matrice des flux. Mieux : que la machine de sauvegarde vienne chercher les archives, pour qu'une machine de
-   Keryx compromise ne puisse pas effacer les copies.
+   Mieux encore : que la machine de sauvegarde vienne chercher les archives, pour qu'une machine de Keryx compromise
+   ne puisse pas effacer les copies (`docs/reprise-autre-site.md`, section 1).
 
 3. Mettre `.env` dans un coffre, à part des archives. Une archive et sa clé au même endroit ne protègent rien.
 
@@ -311,10 +300,10 @@ nouvelle alerte. Les commandes `docker compose` ci-dessous transposent cette sui
   essayé]. Pour un client sans indexeur réglé, elles restent perdues.
 - **Wazuh 5.** Les findings sont relus depuis le curseur restauré : rattrapage automatique, borné par
   `KERYX_WAZUH5_MAX_PAR_PASSAGE` à chaque passage [lu, non essayé].
-- **Notifications.** Un client a pu recevoir un courriel pour un ticket qui n'existe plus. Son numéro sera
-  réattribué à un autre ticket : le dire au client. C'est un défaut connu : rien n'avance aujourd'hui la
-  numérotation après une restauration. La correction (`keryx restore` avance la numérotation de chaque client et
-  l'inscrit au journal) est prévue en 0.22 (ADR-0048, section 16.2, défaut 3).
+- **Notifications.** Un client a pu recevoir un courriel pour un ticket qui n'existe plus : le lui dire. Son numéro ne
+  sert pas à un autre ticket : `keryx restore` avance la numérotation de chaque client de 1000 et l'inscrit au journal
+  (depuis la 0.22). Base restaurée sans cette commande (pg_restore, retour à un instant) : lancer
+  `keryx apres-restauration` avant de rouvrir le service.
 - **Portails séparés.** Un portail n'est pas restauré avec la console. Un portail restauré de sa propre
   sauvegarde, ou redémarré sur une copie plus ancienne, est rattrapé par la console depuis la 0.21.1
   (`docs/deploiement-portail.md`, « Perte d'un portail »).
