@@ -42,6 +42,13 @@ export default {
   'Aucun ticket ne correspond.': 'No matching ticket.', 'Affecter à': 'Assign to', 'Choisir…': 'Choose…', 'Personne': 'Nobody', 'Désélectionner': 'Clear selection',
   'Actions groupées': 'Bulk actions', 'sélectionné(s)': 'selected', 'Nom du filtre': 'Filter name',
   'Criticité initiale calculée depuis le niveau de règle Wazuh · gravité fixée à la qualification.': 'Initial criticality computed from the Wazuh rule level · severity set at qualification.',
+  // File de l'équipe : console (ADR-0050)
+  'Dern. occ.': 'Last seen', '1 h': '1 h', '24 h': '24 h', '7 j': '7 d', '30 j': '30 d', 'Personnalisée…': 'Custom…',
+  'Dernière occurrence dans cette période': 'Last occurrence within this period', 'Du (UTC)': 'From (UTC)', 'Au (UTC)': 'To (UTC)',
+  'Retirer le filtre {nom}': 'Remove the {nom} filter', '+ Filtre': '+ Filter', 'Ajouter un filtre': 'Add a filter', 'Machine': 'Host',
+  'Colonnes': 'Columns', 'Colonnes affichées': 'Displayed columns', 'Colonnes par défaut': 'Default columns', 'Largeur de la colonne {nom}': 'Width of the {nom} column',
+  'Filtrer : {nom} {valeur}': 'Filter: {nom} {valeur}', '{n} occurrences': '{n} occurrences', 'dépassée': 'overdue', 'dépassée de {d}': 'overdue by {d}',
+  'Vue : {vue}': 'View: {vue}', 'Mes filtres': 'My filters', "Autres options d'affichage": 'More display options', 'tri : {nom}': 'sort: {nom}',
   // Kanban
   'Kanban des incidents': 'Incident Kanban', 'Mes tickets seulement': 'My tickets only',
   'Colonnes = phases ISO/IEC 27035 · glisser une carte change son statut (journalisé). Les faux positifs sont rangés avec les tickets clos.': 'Columns = ISO/IEC 27035 phases · dragging a card changes its status (logged). False positives are filed with closed tickets.',

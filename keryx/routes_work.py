@@ -57,7 +57,8 @@ class PrefsIn(BaseModel):
     prefs: dict[str, bool]
 
 
-FILTER_KEYS = {"status", "client", "rex_en_attente", "q", "assignee", "overdue", "severity", "sort", "order"}
+FILTER_KEYS = {"status", "client", "rex_en_attente", "q", "assignee", "overdue", "severity", "sort", "order", "criticite", "regle",
+               "agent", "periode", "du", "au", "critical_unassigned", "awaiting_client", "incomplete"}
 
 
 def verrouiller_tickets(db: DbSession, tickets: list[Ticket]) -> set[str]:

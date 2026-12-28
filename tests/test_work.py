@@ -245,4 +245,4 @@ def test_compteurs_de_la_file_cloisonnes_et_sans_entree_d_audit(app, db, world, 
     # Ni l'Admin (aucun accès aux tickets), ni le client (pas d'indicateurs internes)
     assert login(app, db, "admin").get("/api/v1/tickets/counts").status_code == 403
     assert login(app, db, "client_acme").get("/api/v1/tickets/counts").status_code == 403
-    assert a.get("/api/v1/tickets/counts", params={"client": "x" * 40}).status_code == 422
+    assert a.get("/api/v1/tickets/counts", params={"client": "x" * 2001}).status_code == 422

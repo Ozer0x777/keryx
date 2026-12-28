@@ -19,7 +19,7 @@ export default async ({ browser, stack, check }) => {
   await p.locator('input').first().fill(totp(stack.seeds.analyste.secret))
   await p.getByRole('button', { name: 'Verify' }).click()
   await p.waitForSelector('.sidebar')
-  check(await p.locator('h1', { hasText: 'Ticket queue' }).count() === 1, 'liste des tickets en anglais')
+  check(await p.locator('h1', { hasText: 'Tickets' }).count() === 1, 'liste des tickets en anglais')
   check(await p.locator('.nav-link', { hasText: 'Dashboard' }).count() === 1, 'navigation en anglais')
   await p.waitForSelector('tbody .status')
   check(await p.locator('.status', { hasText: /New|Under assessment/ }).count() > 0, 'statuts traduits')

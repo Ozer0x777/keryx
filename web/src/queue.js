@@ -1,9 +1,11 @@
 // File de triage : l'état de la liste (filtres, tri, vue) vit dans l'URL (?status=…&sort=…), pour qu'il soit restauré
 // au retour d'un ticket, partageable et conservé au rechargement. Fonctions pures, testées par npm test.
-export const DEFAULTS = { status: '', severity: '', client: '', rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false, a_decider: false, q: '', assignee: '', overdue: false, sort: 'created', order: 'desc', page: '1', per_page: '50' }
+export const DEFAULTS = { status: '', severity: '', criticite: '', regle: '', agent: '', periode: '', du: '', au: '', client: '', rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false, a_decider: false, q: '', assignee: '', overdue: false, sort: 'created', order: 'desc', page: '1', per_page: '50' }
 const BOOLEANS = ['rex_en_attente', 'overdue', 'critical_unassigned', 'awaiting_client', 'incomplete', 'a_decider']
-export const SORTS = ['created', 'updated', 'detected', 'ref', 'status', 'occurrences', 'criticite', 'gravite', 'echeance']
+export const SORTS = ['created', 'updated', 'last_seen', 'detected', 'ref', 'status', 'occurrences', 'criticite', 'gravite', 'echeance']
 export const SEVERITIES = ['Critique', 'Élevée', 'Moyenne', 'Faible']   // ordre de tri métier, du plus grave au moins grave
+export const PERIODES = { '1h': 3600, '24h': 86400, '7j': 7 * 86400, '30j': 30 * 86400 }   // fenêtres glissantes, en secondes
+export const TRI_EQUIPE = { sort: 'last_seen', order: 'desc' }            // file de l'équipe : dernière occurrence d'abord (ADR-0050)
 export const PER_PAGE = ['25', '50', '100']                              // tickets par page (l'API en accepte 500 au plus)
 export const OPEN_STATUSES = 'nouveau,en_evaluation,en_reponse'
 export const TO_QUALIFY = 'nouveau,en_evaluation'
@@ -21,9 +23,42 @@ export function filtersFromSearch(search) {
   if (!SORTS.includes(f.sort)) f.sort = DEFAULTS.sort
   if (f.order !== 'asc' && f.order !== 'desc') f.order = DEFAULTS.order
   if (f.severity && !SEVERITIES.includes(f.severity)) f.severity = ''
+  f.criticite = f.criticite.split(',').filter((s) => SEVERITIES.includes(s)).join(',')
+  if (f.periode !== 'perso' && !(f.periode in PERIODES)) f.periode = ''
+  for (const k of ['du', 'au']) if (f.periode !== 'perso' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(f[k]) || Number.isNaN(Date.parse(`${f[k]}Z`))) f[k] = ''
   if (!PER_PAGE.includes(f.per_page)) f.per_page = DEFAULTS.per_page
   if (!/^[1-9][0-9]{0,5}$/.test(f.page)) f.page = DEFAULTS.page
   return f
+}
+
+// Bornes de la dernière occurrence demandées à l'API : fenêtre glissante calculée au moment du relevé, ou dates saisies (UTC).
+export function bornesPeriode(f, now = Date.now()) {
+  if (f.periode in PERIODES) return { vu_depuis: new Date(now - PERIODES[f.periode] * 1000).toISOString() }
+  if (f.periode !== 'perso') return {}
+  return { vu_depuis: f.du ? `${f.du}:00Z` : undefined, vu_avant: f.au ? `${f.au}:00Z` : undefined }
+}
+
+// Valeur d'un filtre à choix multiples (« ACME,BETA ») : ajoute ou retire une entrée.
+export function basculer(liste, valeur) {
+  const l = (liste || '').split(',').filter(Boolean)
+  return (l.includes(valeur) ? l.filter((x) => x !== valeur) : [...l, valeur]).join(',')
+}
+
+// « Critique,Élevée » se lit « ≥ Élevée » ; toute autre combinaison est énumérée. Rend { min } ou { valeurs }.
+export function resumeCriticite(liste) {
+  const l = SEVERITIES.filter((s) => (liste || '').split(',').includes(s))
+  const suite = l.length > 1 && l.every((s, i) => s === SEVERITIES[i])
+  return suite ? { min: l[l.length - 1] } : { valeurs: l }
+}
+
+// Un filtre est-il posé ? Le tri et la page n'en sont pas.
+const HORS_FILTRE = ['sort', 'order', 'page', 'per_page']
+export const filtreActif = (f) => Object.keys(DEFAULTS).some((k) => !HORS_FILTRE.includes(k) && f[k] !== DEFAULTS[k])
+
+// Titre affiché sans la machine, qui a sa colonne : l'ingestion écrit « description — machine ».
+export function titreSansMachine(t) {
+  const fin = ` — ${t.agent_name || 'agent inconnu'}`
+  return t.title.endsWith(fin) && t.title.length > fin.length ? t.title.slice(0, -fin.length) : t.title
 }
 
 // Pagination de la liste : page demandée ramenée dans les bornes, première et dernière ligne affichées (comptées à
