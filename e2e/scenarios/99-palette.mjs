@@ -52,6 +52,10 @@ export default async ({ BASE, check, login, stack, sql }) => {
   await eventually(async () => (await pal.locator('.palette-option').first().innerText()).includes(r2))
   await m.keyboard.press('Escape')
   check(await eventually(async () => (await pal.count()) === 0 && m.url().includes(r1)), 'Échap : palette fermée, page inchangée')
+  // Un indicateur d'attaque est une recherche normale : le pare-feu applicatif ne doit pas la refuser (ADR-0035).
+  const codes = []
+  for (const q of ['<script>alert(1)</script>', "' OR 1=1--", '../../etc/passwd', 'cat /etc/passwd; whoami']) codes.push((await m.request.get(`${BASE}/api/v1/recherche`, { params: { q } })).status())
+  check(codes.every((s) => s === 200), `recherche d'une charge d'attaque acceptée (${codes.join(', ')})`)
   check(m.errors.length === 0, 'aucune erreur JavaScript')
 
   const c = await login('client')

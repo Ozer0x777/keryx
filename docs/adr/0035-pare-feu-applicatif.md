@@ -21,14 +21,15 @@
      courantes sont refusées (`99-pare-feu.mjs`).
   4. **Contenu de sécurité par nature** : Keryx reçoit et stocke des alertes, des journaux, des commandes, des
      indicateurs de compromission, des adresses de connecteurs. Le corps des écritures (POST, PUT, PATCH) sur
-     l'ingestion, les tickets, l'administration, la politique des clients, la table MITRE et les modèles n'est pas
-     inspecté : le CRS y verrait une attaque à chaque alerte de type « injection SQL » ou « PowerShell », et une alerte
+     l'ingestion, les tickets, l'administration, la politique des clients, la table MITRE, les modèles et le contexte
+     d'un client (ADR-0053, ajouté le 28/12/2026) n'est pas inspecté : le CRS y verrait une attaque à chaque alerte de type « injection SQL » ou « PowerShell », et une alerte
      bloquée serait perdue. Ces requêtes portent une clé d'API ou une session et un jeton CSRF ; Keryx les valide et
      les assainit lui-même (HTML assaini côté serveur, requêtes SQL paramétrées, CSP stricte). L'adresse, la chaîne de
      requête et les en-têtes restent inspectés sur ces chemins, et le corps des routes de connexion, de second facteur
      et de SSO reste inspecté.
-  5. **Recherche** : le texte cherché (`q`) de la file et de la recherche de liens est souvent lui-même un indicateur ;
-     il est retiré des règles d'injection, pour ces trois chemins exacts seulement.
+  5. **Recherche** : le texte cherché (`q`) de la file, de la palette Ctrl+K (ADR-0052, ajoutée le 28/12/2026) et de la
+     recherche de liens est souvent lui-même un indicateur ; il est retiré des règles d'injection, pour ces quatre
+     chemins exacts seulement.
   6. **Hôte en adresse IP** : la règle 920350 est retirée, le kit permettant l'accès par adresse IP.
   7. **Corps inspectés** : en mémoire, 2,5 Mio au plus (Caddy borne déjà chaque requête) ; pièces jointes et référentiel
      ATT&CK hors inspection (chemins de l'alinéa 4 ; les pièces passent par l'antivirus). Réponses non inspectées.
