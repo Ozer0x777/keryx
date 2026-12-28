@@ -264,6 +264,9 @@ objet("POST /api/v1/reglages/{ref}/prolonger", {"jours": 7, "motif": "essai de p
 objet("POST /api/v1/reglages/{ref}/preuves", lambda d: {"tickets": [d["ref"]]},
       corps_autre=lambda a, b: {"tickets": [b["ref"]]})
 objet("DELETE /api/v1/reglages/{ref}/preuves/{ticket}", fin=True)
+objet("GET /api/v1/contexte/{client}")
+objet("GET /api/v1/contexte/{client}/versions")
+objet("PUT /api/v1/contexte/{client}", {"markdown": "essai", "version": 0})
 objet("GET /api/v1/alertes-ecartees/{ident}")
 objet("POST /api/v1/alertes-ecartees/{ident}/ticket")
 

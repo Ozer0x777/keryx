@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useConfirm } from '../components/Confirm.jsx'
 import { api, downloadBlob } from '../api.js'
 import { ActionStatus, useActionStatus } from '../components/ActionStatus.jsx'
@@ -65,7 +65,7 @@ function Client({ c, canaux, onSaved, onDirty }) {
   const id = (x) => `${x}-${c.key}`
   return (
     <section className="card section" aria-label={c.name}>
-      <header className="section-head"><h2><span className="mono">{c.key}</span> · {c.name}</h2></header>
+      <header className="section-head"><h2><span className="mono">{c.key}</span> · {c.name}</h2><div className="section-liens"><Link to={`/contexte/${encodeURIComponent(c.key)}`} aria-label={tr('Contexte client de {c}', { c: c.name })}>{tr('Contexte client')}</Link></div></header>
       <div className="section-body stack">
         <h3>{tr('Marquage')}</h3>
         <label>{tr('TLP plancher')}

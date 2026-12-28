@@ -16,6 +16,7 @@ const NIVEAUX_CLASSIFICATION = ['Non protégé', 'Diffusion Restreinte']
 import { ActionStatus, useActionStatus } from '../components/ActionStatus.jsx'
 import { Severity, Status, Tlp } from '../components/Badges.jsx'
 import { useConfirm } from '../components/Confirm.jsx'
+import ContexteClient from '../components/ContexteClient.jsx'
 import Crisis, { basculerCrise } from '../components/Crisis.jsx'
 import { Activite, AlerteJson, Assigne, Echeance, Faits, MachineEtRegle } from '../components/FicheEquipe.jsx'
 import IsiPanel from '../components/IsiPanel.jsx'
@@ -439,7 +440,7 @@ export default function Ticket() {
           </div>
           <TabPanel id="general" idBase="ticket" active={tab === 'general'}>
             <div className="fiche-colonnes">
-              <div className="fiche-contexte"><MachineEtRegle t={t} open={open} /></div>
+              <div className="fiche-contexte"><ContexteClient client={t.client_key} /><MachineEtRegle t={t} open={open} /></div>
               <div className="fiche-centre">
                 <Crisis t={t} enc={enc} isManager={me.role === 'manager'} open={open} onChange={load} />
                 <Description t={t} enc={enc} canEdit={open} run={run} onImage={uploadImage} alertMerged={alertMerged} />

@@ -251,7 +251,7 @@ def test_elargissement_declare_avec_motif(banc):
 # avoir décidé si l'Admin l'administre (ADMIN_TOUS_CLIENTS) et si ses lignes sans client sont communes (COMMUNES).
 TABLES_FILTREES = {
     "actions_client", "alertes_ecartees", "analyses_llm", "api_keys", "attachments", "audit_log", "audit_portails",
-    "crisis_entries", "envois_regles", "hash_lookups", "logs_analyse", "mesures_endiguement", "notifications",
+    "contextes_client", "crisis_entries", "envois_regles", "hash_lookups", "logs_analyse", "mesures_endiguement", "notifications",
     "observables", "portail_mesures", "portails", "raw_alerts", "reglages", "regles_client", "saisies_rejouees",
     "sync_versions", "templates", "ticket_links", "tickets", "timestamps", "wazuh_agent_events", "wazuh_agents"}
 

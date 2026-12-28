@@ -908,6 +908,20 @@ class Template(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class ContexteClient(Base):
+    """Contexte d'un client, écrit par l'équipe en Markdown : consignes, périmètre, contacts (ADR-0053). Une ligne par
+    version, jamais modifiée ; la plus haute est en vigueur. Interne au SOC : ni le client, ni son portail, ni l'export de
+    ses données ne le reçoivent. [PDIS IV.3.8.g]"""
+    __tablename__ = "contextes_client"
+    __table_args__ = (UniqueConstraint("tenant_id", "version"),)
+    id: Mapped[str] = _id()
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    markdown: Mapped[str] = mapped_column(Text)
+    auteur: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class InboxItem(Base):
     """Notification dans l'interface : référence du ticket et nature de l'événement, sans détail de l'incident."""
     __tablename__ = "inbox"

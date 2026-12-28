@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import analyse_llm, audit, export_audit, modes, portee, pret, security, synchro, synchro_portail, taches, timestamping
 from . import (
-    pris, routes_admin, routes_astreinte, routes_auth, routes_ingestion, routes_interface, routes_isi, routes_llm,
+    pris, routes_admin, routes_astreinte, routes_auth, routes_contexte, routes_ingestion, routes_interface, routes_isi, routes_llm,
     routes_oidc, routes_ops, routes_parc, routes_pdf, routes_pieces, routes_politique, routes_portails, routes_regles,
     routes_reports, routes_suivi_client, routes_tickets, routes_timestamp, routes_traitement, routes_virustotal,
     routes_wazuh, routes_webauthn, routes_work,
@@ -455,6 +455,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     routes_virustotal.register(app, ctx)
     routes_llm.register(app, ctx)
     routes_politique.register(app, ctx)
+    routes_contexte.register(app, ctx)
     routes_regles.register(app, ctx)
     routes_astreinte.register(app, ctx)
     routes_suivi_client.register(app, ctx)

@@ -10,6 +10,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **Fiche ticket en trois colonnes** (ADR-0051) : faits de l'alerte, alerte JSON complète repliable (recherche, copie, tickets de même valeur), passé de la machine et de la règle, note interne rapide, lien « Ouvrir dans Wazuh » dans l'en-tête. API : `GET /api/v1/tickets/{ref}/alertes`. Le modèle de lien Wazuh accepte `{agent_name}`.
 - **Palette Ctrl+K** (ADR-0052) : depuis toute page de l'équipe, recherche de tickets avec le champ et la valeur trouvés, filtre de la file, recherche dans Wazuh, commandes (m'assigner, faux positif, vue regroupée, mes vues). API : `GET /api/v1/recherche`. Migration 0049 : modèle d'URL de recherche Wazuh par client, facultatif, réglé par l'Admin.
 - **Regrouper par** règle, machine ou client dans la console des tickets.
+- **Contexte client** (ADR-0053) : consignes, périmètre et contacts en Markdown, montrés sur chaque ticket du client, avec aperçu et versions conservées. Interne au SOC : ni le client, ni son portail, ni son export ne le reçoivent. API : `GET` et `PUT /api/v1/contexte/{client}`, `GET /api/v1/contexte/{client}/versions`. Migration 0050.
 
 ### Modifié
 

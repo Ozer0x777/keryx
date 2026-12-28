@@ -37,6 +37,7 @@ sans politique, avec la raison) et, si elle est à client ou fille, reçoit sa p
 | `taches_fond` | Tâches de fond : une ligne par tâche du registre. Bail (jeton du passage, processus qui le tient, échéance, nombre de reprises d'un bail expiré) et état du dernier passage (début, fin, durée, dernier succès, nom de la dernière erreur, nombre de passages et d'échecs) | PDIS IV.3.8.d, IV.5.1.e ; ADR-0043 |
 | `taches_demandes` | Mode worker : action que l'API confie au worker (synchronisation immédiate d'un portail, message d'essai d'un canal), avec ses paramètres (des identifiants), son état et son résultat ; lignes supprimées après un jour | PDIS IV.3.8.d ; ADR-0043 |
 | `ticket_links` | Liens parent / lié / doublon entre tickets d'un même client | ISO/IEC 27035 (regroupement d'incidents) ; ADR-0012 |
+| `contextes_client` | Contexte d'un client en Markdown, une ligne par version, jamais modifiée (migration 0050) | Interne au SOC, politique RLS par client ; PDIS IV.3.8.g (ADR-0053) |
 | `templates` | Modèles de commentaire et de synthèse (communs ou par client) ; un modèle commun n'est écrit que par un manager affecté à tous les clients | Confort d'analyste ; HTML assaini comme tout contenu ; PDIS IV.3.8.g, PRIS IV.3.d (ADR-0041) |
 | `inbox` | Notifications dans l'interface : référence et nature de l'événement, sans détail | PDIS IV.2.3.g (par analogie, pas de détail) ; ADR-0012 |
 | `saved_filters` | Filtres de liste enregistrés par utilisateur | Confort d'analyste |
