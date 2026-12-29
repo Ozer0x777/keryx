@@ -1,6 +1,6 @@
 # Keryx : un conteneur (API + interface web construite). Base : SQLite en test, PostgreSQL en production.
 # Étape 1 : construction de l'interface web (aucun fichier n'est chargé depuis un CDN à l'exécution).
-FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS web
+FROM node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -8,7 +8,7 @@ COPY web ./
 RUN npm run build -- --outDir dist --emptyOutDir
 
 # Étape 2 : application
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 # /sauvegardes : point de montage du volume de « keryx backup » (deploy/docker, profil sauvegarde). Le créer ici, au
 # bon propriétaire, évite tout « chown » à l'exécution : le volume nommé monté dessus en hérite.
 RUN useradd --create-home --uid 10001 keryx \
