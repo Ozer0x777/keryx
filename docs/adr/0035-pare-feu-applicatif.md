@@ -28,8 +28,8 @@
      les assainit lui-même (HTML assaini côté serveur, requêtes SQL paramétrées, CSP stricte). L'adresse, la chaîne de
      requête et les en-têtes restent inspectés sur ces chemins, et le corps des routes de connexion, de second facteur
      et de SSO reste inspecté.
-  5. **Recherche** : le texte cherché (`q`) de la file, de la palette Ctrl+K (ADR-0052, ajoutée le 28/12/2026) et de la
-     recherche de liens est souvent lui-même un indicateur ; il est retiré des règles d'injection, pour ces quatre
+  5. **Recherche** : le texte cherché (`q`) de la file, de la palette Ctrl+K (ADR-0052, ajoutée le 28/12/2026), de la page Règles (30/12/2026) et de la
+     recherche de liens est souvent lui-même un indicateur ; il est retiré des règles d'injection, pour ces cinq
      chemins exacts seulement.
   6. **Hôte en adresse IP** : la règle 920350 est retirée, le kit permettant l'accès par adresse IP.
   7. **Corps inspectés** : en mémoire, 2,5 Mio au plus (Caddy borne déjà chaque requête) ; pièces jointes et référentiel

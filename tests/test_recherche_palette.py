@@ -77,3 +77,14 @@ def test_filtre_client_vide_lu_comme_les_compteurs(app, db, world, alert):
     ingest(app, world["keys"]["ACME"], alert(ALERT_SSH_BRUTEFORCE))
     a = login(app, db, "analyst_acme")
     assert a.get("/api/v1/tickets?client=,").json()["total"] == a.get("/api/v1/tickets/counts?client=,").json()["total"] == 1
+
+
+def test_alertes_brutes_lues_seulement_si_le_reste_ne_trouve_rien(app, db, world, alert):
+    """ADR-0052, complément du 30/12/2026 : une valeur présente dans la seule alerte brute reste trouvée."""
+    ingest(app, world["keys"]["ACME"], {**alert(ALERT_SSH_BRUTEFORCE), "data": {"srcip": "198.51.100.47", "note": "motrareunique"}})
+    a = login(app, db, "analyst_acme")
+    for q in ("motrareunique", "198.51.100.47"):
+        (x,) = a.get("/api/v1/recherche", params={"q": q}).json()["items"]
+        assert x["ref"] == "ACME-1" and any(o["ou"] == "alerte" for o in x["trouve"]), q
+    assert login(app, db, "analyst_delta").get("/api/v1/recherche", params={"q": "motrareunique"}).json()["items"] == []
+    assert "raw_alerts" not in str(recherche.condition("abc", True, alertes=False)) and "raw_alerts" in str(recherche.condition("abc", True))

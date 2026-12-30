@@ -6,7 +6,7 @@ import { useEffect, useRef } from 'react'
 import { useConfirm } from './Confirm.jsx'
 
 // Éditeur riche (TipTap). Le HTML produit est assaini côté serveur (nh3, liste blanche) avant stockage.
-export default function RichEditor({ value, onChange, label, onImage, templates, minHeight = 120 }) {
+export default function RichEditor({ value, onChange, label, onImage, templates, minHeight = 120, disabled = false }) {
   const fileRef = useRef(null)
   const [ask, dialog] = useConfirm()
   const editor = useEditor({
@@ -25,13 +25,16 @@ export default function RichEditor({ value, onChange, label, onImage, templates,
     if (editor && value === '' && !editor.isEmpty) editor.commands.clearContent()
   }, [value, editor])
 
+  // Pendant l'envoi, la saisie est suspendue : un texte tapé à ce moment serait effacé avec celui qui vient de partir.
+  useEffect(() => { editor?.setEditable(!disabled, false) }, [disabled, editor])
+
   if (!editor) return null
   // Le nom accessible contient le texte affiché (« Gras, B ») : la commande vocale « cliquer sur B » doit marcher
   // (WCAG 2.5.3, étiquette dans le nom). Un symbole seul (•, ↗, { }) n'est pas du texte à prononcer : nom inchangé.
   const btn = (name, title, action, active) => {
     const label = /[\p{L}\p{N}]/u.test(name) ? `${title}, ${name}` : title   // pas de parenthèses : ignorées à la comparaison
     return (
-      <button type="button" className={`tool${active ? ' on' : ''}`} aria-label={label} title={title}
+      <button type="button" className={`tool${active ? ' on' : ''}`} aria-label={label} title={title} disabled={disabled}
         aria-pressed={active === null ? undefined : !!active} onClick={action}>{name}</button>
     )
   }
@@ -49,7 +52,7 @@ export default function RichEditor({ value, onChange, label, onImage, templates,
     else editor.chain().focus().extendMarkRange('link').setLink({ href: r.values.url }).run()
   }
   return (
-    <div className="editor">
+    <div className="editor" aria-busy={disabled || undefined}>
       <div className="toolbar" role="toolbar" aria-label={tr("Mise en forme")}>
         {btn('H2', tr('Titre de section'), () => editor.chain().focus().toggleHeading({ level: 2 }).run(), editor.isActive('heading', { level: 2 }))}
         {btn('B', tr('Gras'), () => editor.chain().focus().toggleBold().run(), editor.isActive('bold'))}
@@ -59,7 +62,7 @@ export default function RichEditor({ value, onChange, label, onImage, templates,
         {btn('{ }', tr('Bloc de code'), () => editor.chain().focus().toggleCodeBlock().run(), editor.isActive('codeBlock'))}
         {btn('↗', tr('Lien'), setLink, editor.isActive('link'))}
         {templates?.length > 0 && (
-          <select className="tpl" aria-label={tr("Insérer un modèle")} value="" onChange={(e) => {
+          <select className="tpl" disabled={disabled} aria-label={tr("Insérer un modèle")} value="" onChange={(e) => {
             const m = templates.find((x) => x.id === e.target.value)
             if (m) editor.chain().focus().insertContent(m.body_html).run()
           }}>

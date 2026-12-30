@@ -548,7 +548,7 @@ function Description({ t, enc, canEdit, run, onImage, alertMerged }) {
       {showHistory && <BodyHistory enc={enc} current={t.body_html} />}
       {editing ? (
         <>
-          <RichEditor value={html} onChange={setHtml} label={tr("Description du ticket")} onImage={onImage} minHeight={200} />
+          <RichEditor value={html} onChange={setHtml} label={tr("Description du ticket")} onImage={onImage} minHeight={200} disabled={busy} />
           <div className="row gap end">
             <button type="button" disabled={busy} onClick={async () => {
               // Une saisie modifiée n'est pas jetée sur un seul clic.
@@ -974,7 +974,7 @@ function Comments({ t, enc, isClient, me, run, onImage, templates, open }) {
         <>
           <h3>{isClient ? tr('Votre réponse') : tr('Nouveau commentaire')} <UnsavedBadge show={dirty} /></h3>
           {restored && <p className="muted small" role="status">{tr("Brouillon retrouvé : il n'a pas été publié. Il reste dans cet onglet seulement.")}</p>}
-          <RichEditor value={html} onChange={setHtml} label={isClient ? tr('Votre réponse') : tr("Nouveau commentaire")} templates={templates} onImage={onImage} />
+          <RichEditor value={html} onChange={setHtml} label={isClient ? tr('Votre réponse') : tr("Nouveau commentaire")} templates={templates} onImage={onImage} disabled={busy} />
           <div className="row gap between">
             {!isClient ? <label className="check"><input type="checkbox" checked={visible} disabled={busy} aria-describedby={destId} onChange={(e) => setVisible(e.target.checked)} /> {tr("Visible par le client")}</label> : <span />}
             <div className="row gap">

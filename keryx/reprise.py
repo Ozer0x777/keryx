@@ -7,13 +7,15 @@ avance donc d'une marge, et le journal d'audit de la base restaurée l'inscrit :
 """
 from __future__ import annotations
 
-from sqlalchemy import select, update
+from sqlalchemy import func, inspect, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from . import audit
-from .models import Tenant
+from .models import Reglage, SystemSetting, Tenant
+from .reglages import CLE_NUMEROTATION, PLAGE_WAZUH
 
 MARGE = 1000          # tickets par client : plus qu'un client n'en ouvre entre deux sauvegardes horaires, sauf rafale
+MARGE_REGLAGES = 100  # réglages par client, et règles Wazuh numérotées (plage de 10 000 pour toute l'instance)
 
 
 def avancer_numerotation(db: DbSession, actor: str, marge: int = MARGE, sauvegarde: str | None = None) -> dict[str, tuple[int, int]]:
@@ -25,6 +27,30 @@ def avancer_numerotation(db: DbSession, actor: str, marge: int = MARGE, sauvegar
         out[cle] = (avant, avant + marge)
         audit.record(db, actor, "client.numerotation", "tenant", cle, ident,
                      {"motif": "restauration", "avant": avant, "apres": avant + marge})
+    _avancer_reglages(db, actor, min(marge, MARGE_REGLAGES))
     audit.record(db, actor, "base.restauration", None, None, None,
                  {"marge": marge, "clients": len(out), **({"sauvegarde_du": sauvegarde} if sauvegarde else {})})
     return out
+
+
+def _avancer_reglages(db: DbSession, actor: str, marge: int) -> None:
+    """Même risque pour les réglages (`ACME-R3`) et pour les règles Wazuh numérotées, déjà posées sur un manager : un
+    plancher, lu par keryx/reglages.py, empêche de redonner leurs numéros [PDIS IV.2.1.n]."""
+    colonnes = {}
+    for table in ("reglages", "system_settings"):
+        if not inspect(db.connection()).has_table(table):
+            return                    # schéma antérieur aux réglages : aucun numéro n'a pu être donné
+        colonnes[table] = {c["name"] for c in inspect(db.connection()).get_columns(table)}
+    r, t = Reglage.__table__, Tenant.__table__
+    ligne = db.get(SystemSetting, CLE_NUMEROTATION)
+    avant = dict(ligne.value) if ligne else {}
+    seqs, connus = avant.get("seq", {}), dict(db.execute(select(r.c.tenant_id, func.max(r.c.seq)).group_by(r.c.tenant_id)).all())
+    valeur = {"seq": {i: max(connus.get(i) or 0, seqs.get(i, 0)) + marge for i in db.scalars(select(t.c.id))}}
+    if "numero_wazuh" in colonnes["reglages"]:
+        dernier = max(db.scalar(select(func.max(r.c.numero_wazuh))) or 0, avant.get("wazuh", 0), PLAGE_WAZUH[0] - 1)
+        valeur["wazuh"] = min(dernier + marge, PLAGE_WAZUH[1])
+    if ligne:
+        ligne.value, ligne.updated_by = valeur, actor[:64]
+    else:
+        db.add(SystemSetting(key=CLE_NUMEROTATION, value=valeur, updated_by=actor[:64]))
+    db.flush()

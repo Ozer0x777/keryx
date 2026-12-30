@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from keryx import audit, backup
+from keryx import audit, backup, reglages, reprise
 from keryx.cli import main as cli_main
 from keryx.db import make_engine, make_session_factory
 from keryx.models import AuditEntry, Tenant
@@ -70,6 +70,36 @@ def test_apres_restauration_sur_la_base_courante(app, db, world, settings, monke
     assert cli_main(["apres-restauration", "--marge", "10"]) == 0
     db.expire_all()
     assert {t.next_seq for t in db.scalars(select(Tenant)).all()} == {11}
+
+
+def test_numeros_de_reglage_et_de_regle_wazuh_jamais_redonnes_apres_une_restauration(app, db, world, settings, monkeypatch):
+    """[PDIS IV.2.1.n] Le réglage ACME-R2 et la règle 110001, créés après la sauvegarde, sont perdus avec la base mais
+    restent connus du client et du manager Wazuh."""
+    _env(settings, monkeypatch)
+    t = {x.key: x for x in db.scalars(select(Tenant)).all()}
+
+    def ouvrir(cle):
+        r = reglages.nouveau(db, t[cle], rule_id="5712", type="niveau", origine="veille", motif="essai",
+                             definition={}, cree_par="essai", tickets=[])
+        reglages.attribuer_numero(db, r)
+        db.commit()
+        return r.ref, r.numero_wazuh
+    assert ouvrir("ACME") == ("ACME-R1", 110000)
+    for _ in range(2):                          # deux restaurations de suite : la marge s'ajoute
+        db.rollback()
+        assert cli_main(["apres-restauration"]) == 0
+        db.expire_all()
+    assert ouvrir("ACME") == ("ACME-R202", 110201) and ouvrir("ACME") == ("ACME-R203", 110202)
+    assert ouvrir("DELTA") == ("DELTA-R201", 110203)
+
+
+def test_planchers_des_reglages_poses_quelle_que_soit_la_base(db, world):
+    """Joué aussi sous PostgreSQL avec la Row-Level Security (les essais par la commande sont propres à SQLite)."""
+    reprise.avancer_numerotation(db, "essai", 10)
+    db.commit()
+    t = db.scalars(select(Tenant).where(Tenant.key == "ACME")).one()
+    r = reglages.nouveau(db, t, rule_id="5712", type="niveau", origine="veille", motif="x", definition={}, cree_par="essai", tickets=[])
+    assert (r.ref, reglages.attribuer_numero(db, r)) == ("ACME-R11", 110010)
 
 
 # ---------------------------------------------------------------- script du kit

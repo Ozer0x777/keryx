@@ -70,6 +70,15 @@ export default async ({ stack, BASE, check, login }) => {
   const assigne = m.locator('.ticket-facts').getByLabel('Assigné à')
   await until(async () => (await assigne.locator('option:checked').innerText()) === 'Test analyste', 'assigné affiché')
   check(true, "en-tête : assigné du ticket")
+  // au clavier, une flèche ne change pas l'assigné : le choix attend Entrée ou « Valider », Échap l'abandonne
+  const envois = []
+  m.on('request', (r) => { if (r.url().endsWith('/assign')) envois.push(r.url()) })
+  await assigne.focus()
+  await m.keyboard.press('ArrowUp')
+  await m.locator('.assigne').getByRole('button', { name: 'Valider' }).waitFor()
+  check(envois.length === 0, "assigné au clavier : une flèche n'enregistre rien")
+  await m.keyboard.press('Escape')
+  check(await m.locator('.assigne').getByRole('button', { name: 'Valider' }).count() === 0 && await assigne.locator('option:checked').innerText() === 'Test analyste' && envois.length === 0, 'assigné au clavier : Échap abandonne le choix')
   const ouverts = await m.locator('.fold > details[open]').evaluateAll((l) => l.map((d) => d.parentElement.getAttribute('aria-label')))
   // Formulaires de la phase ouverts ; un panneau de contenu s'ouvre s'il est rempli (le registre des actions l'est dès la création).
   check(JSON.stringify(ouverts) === JSON.stringify(['Registre des actions']), `statut Nouveau : registre des actions ouvert car rempli, les autres panneaux repliables sont repliés (${ouverts.join(', ')})`)

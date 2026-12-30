@@ -1080,6 +1080,5 @@ répertoire local) : partage retiré, sondes rouges, journaux abandonnés au-del
 et sonde verte en 36 s ; exercice réussi au-delà du trou ; restauration réelle à un instant, chaîne d'audit intègre ; purge
 complète. **Non essayé** : partage NFS ou SMB réel, seconde machine, base volumineuse.
 
-**Reste connu** : après une restauration, les numéros de réglage (`ACME-R3`) et de règle Wazuh (110000 et suivants) donnés
-depuis l'archive peuvent resservir ; la recherche libre lit toutes les alertes (3 à 4 s mesurées par la revue sur 100 000
-tickets et 300 000 alertes, PostgreSQL) et demandera un index.
+**Complété le 30/12/2026** : la numérotation des réglages (`ACME-R3`) et des règles Wazuh (110000 et suivants) saute elle
+aussi 100 numéros après une restauration ; temps de la recherche libre : ADR-0052, complément.
