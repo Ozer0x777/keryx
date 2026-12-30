@@ -41,6 +41,9 @@ updates:
       # Image construite par le kit lui-même (deploy/docker/caddy-image, ADR-0035), absente de tout registre : la
       # chercher sur Docker Hub faisait échouer cette tâche. Ses images de base sont dans le bloc suivant.
       - dependency-name: "keryx-caddy"
+      # De même pour l'image de l'archivage continu (deploy/docker/postgres). Sa base, la même que celle du service
+      # postgres, se change à la main avec elle (tests/test_archivage_continu.py contrôle qu'elles sont égales).
+      - dependency-name: "keryx-postgres"
   - package-ecosystem: docker
     directories: ["/deploy/docker/keycloak", "/deploy/docker/garage", "/deploy/docker/caddy-image"]
     schedule: { interval: weekly }
