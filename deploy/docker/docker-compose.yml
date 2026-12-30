@@ -359,7 +359,7 @@ services:
   # -------------------------------------------------------------------------------------------------------
   postgres:
     <<: *durci
-    image: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+    image: postgres:16.16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27caa
     user: "999:999"                       # utilisateur « postgres » de l'image : pas de passage par root
     environment:
       # Rôle créé par l'image : propriétaire de la base et des tables, employé par le seul service migrations.
@@ -396,7 +396,7 @@ services:
   clamav:
     <<: *durci
     profiles: [antivirus]
-    image: clamav/clamav:1.5.5@sha256:64e30c0bf976198024deb3dc6d5cfe2485fb969c0f73549ba0fdb364b9469614
+    image: clamav/clamav:1.5.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
     user: "100:101"                       # utilisateur « clamav » de l'image
     entrypoint: ["/init-unprivileged"]    # point d'entrée de l'image prévu pour un démarrage sans root
     volumes:
@@ -471,7 +471,7 @@ services:
   keycloak-db:
     <<: *durci
     profiles: [sso]
-    image: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+    image: postgres:16.16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27caa
     user: "999:999"
     environment:
       POSTGRES_USER: keycloak
