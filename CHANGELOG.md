@@ -4,11 +4,17 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.22.0] : 2026-12-30
+
+Interface de l'équipe refondue (console, fiche, palette Ctrl+K, contexte client), sauvegarde horaire et archivage continu de la base, garde-fou contre les rafales.
+
+**À lire avant la mise à jour** : migrations 0049 (une colonne sur `tenants`) et 0050 (une table) ; aucune donnée réécrite. Kit Docker : relancer `./install.sh` et prévoir la place des sauvegardes (section « Modifié »). Pendant une rafale, l'astreinte n'est plus appelée ticket par ticket.
+
 ### Ajouté
 
 - **Console des tickets** (ADR-0050) : colonnes « Dernière occurrence », « Machine » et « Client », filtre d'un clic sur la machine, la règle, le client ou la criticité, période (1 h, 24 h, 7 j, 30 j ou dates), colonnes masquables et de largeur réglable. API : `criticite`, `regle`, `agent`, `vu_depuis`, `vu_avant` et tri `last_seen` sur `GET /api/v1/tickets` ; `client` accepte plusieurs clés.
 - **Fiche ticket en trois colonnes** (ADR-0051) : faits de l'alerte, alerte JSON complète repliable (recherche, copie, tickets de même valeur), passé de la machine et de la règle, note interne rapide, lien « Ouvrir dans Wazuh » dans l'en-tête. API : `GET /api/v1/tickets/{ref}/alertes`. Le modèle de lien Wazuh accepte `{agent_name}`.
-- **Palette Ctrl+K** (ADR-0052) : depuis toute page de l'équipe, recherche de tickets avec le champ et la valeur trouvés, filtre de la file, recherche dans Wazuh, commandes (m'assigner, faux positif, vue regroupée, mes vues). API : `GET /api/v1/recherche`. Migration 0049 : modèle d'URL de recherche Wazuh par client, facultatif, réglé par l'Admin.
+- **Palette Ctrl+K** (ADR-0052) : depuis toute page de l'équipe, recherche de tickets avec le champ et la valeur trouvés, filtre de la file, recherche dans Wazuh, commandes (m'assigner, faux positif, vue regroupée, mes vues). Les alertes brutes ne sont lues que si les tickets, les commentaires et les valeurs relevées ne donnent rien ; la file cherche toujours partout. API : `GET /api/v1/recherche`. Migration 0049 : modèle d'URL de recherche Wazuh par client, facultatif, réglé par l'Admin.
 - **Regrouper par** règle, machine ou client dans la console des tickets.
 - **Contexte client** (ADR-0053) : consignes, périmètre et contacts en Markdown, montrés sur chaque ticket du client, avec aperçu et versions conservées. Interne au SOC : ni le client, ni son portail, ni son export ne le reçoivent. API : `GET` et `PUT /api/v1/contexte/{client}`, `GET /api/v1/contexte/{client}/versions`. Migration 0050.
 - **Garde-fou contre les rafales** (ADR-0048, section 17) : au-delà de 20 tickets d'une même règle chez un client en 10 minutes, l'équipe reçoit un seul message, répété chaque heure si la rafale dure, et la console affiche un bandeau. L'astreinte n'est alors appelée que pour les tickets protégés (criticité Élevée ou Critique, équipement sensible ou vital). Rien ne change pour le client. `keryx rafales` compte les rafales passées. API : `GET /api/v1/rafales`.
@@ -18,7 +24,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ### Corrigé
 
-- Après une restauration, des numéros de ticket déjà notifiés à un client pouvaient resservir pour un autre ticket. `keryx restore` avance la numérotation de 1000 par client et l'inscrit au journal.
+- Après une restauration, des numéros de ticket déjà notifiés à un client pouvaient resservir pour un autre ticket. `keryx restore` avance la numérotation de 1000 par client et l'inscrit au journal. Même chose pour les réglages (`ACME-R3`) et les règles Wazuh numérotées par Keryx (110000 et suivants) : 100 numéros sautés.
+- Pare-feu applicatif du kit : la recherche de la page Règles était refusée (403) quand le texte ressemblait à une attaque.
+- Assigné, affectation groupée : au clavier, une flèche suffisait à changer l'assigné. Le choix attend maintenant Entrée ou « Valider » ; à la souris, rien ne change.
+- Commentaire et description : un texte tapé pendant l'envoi était effacé. La saisie est suspendue le temps de l'envoi.
 - La sonde du conteneur `sauvegarde` restait verte quand les sauvegardes s'étaient arrêtées : elle contrôle l'âge de la dernière.
 - Fiche du client : un contact sans seuil, qui reçoit un courriel pour chaque ticket, est signalé.
 - Pare-feu applicatif du kit : un réglage de règle dont le motif ou les conditions citent une commande ou du HTML était refusé (403). `./install.sh` applique la nouvelle configuration.
