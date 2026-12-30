@@ -20,6 +20,7 @@ export default async ({ BASE, check, stack }) => {
   // Usages légitimes : indicateurs cherchés, alerte qui contient une attaque, connexion normale (refusée par Keryx, pas par le pare-feu).
   const q = encodeURIComponent('powershell -enc <script> ../../etc/passwd UNION SELECT')
   check((await fetch(`${BASE}/api/v1/tickets?q=${q}`)).status === 401, 'pare-feu : recherche d\'un indicateur transmise à Keryx (401 sans session, pas 403)')
+  check((await fetch(`${BASE}/api/v1/regles?q=${q}`)).status === 401, 'pare-feu : même recherche dans la page Règles transmise à Keryx (401, pas 403)')
   const ingest = await fetch(`${BASE}/api/v1/ingest/wazuh`, { method: 'POST', headers: { Authorization: `Bearer ${stack.seeds.apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ timestamp: new Date().toISOString(), id: 'waf1', rule: { id: '31106', level: 12, description: 'Web attack: SQL injection', groups: ['web', 'attack'] }, agent: { id: '095', name: 'srv-waf', ip: '10.20.9.5' },
       full_log: "GET /index.php?id=1' UNION SELECT password FROM users-- HTTP/1.1 ; cat /etc/passwd ; <script>alert(1)</script>" }) })

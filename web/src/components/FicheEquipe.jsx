@@ -8,6 +8,7 @@ import { formatUtc, IMPORTANCES, STATUS } from '../labels.js'
 import { fmtMin } from './Acquittement.jsx'
 import { ActionStatus, useActionStatus } from './ActionStatus.jsx'
 import { surligner } from './Html.jsx'
+import ChoixListe from './ChoixListe.jsx'
 import Section from './Section.jsx'
 import { UnsavedBadge, useUnsaved } from './Unsaved.jsx'
 
@@ -39,13 +40,13 @@ export function Assigne({ t, enc, run, open, prendre, occupe, moi }) {
       <dt>{tr('Assigné à')}</dt>
       <dd>
         {/* Valeur fondée sur l'identifiant de l'assigné (unique), pas sur son nom affiché (deux comptes peuvent porter le même). */}
-        <select aria-label={tr('Assigné à')} disabled={!open || busy} aria-busy={busy || undefined} value={t.assignee_username || ''}
-          onChange={(e) => { const username = e.target.value || null; track(() => run(() => api(`/tickets/${enc}/assign`, { method: 'POST', json: { username } }), tr('Affectation enregistrée.'))) }}>
+        <ChoixListe aria-label={tr('Assigné à')} disabled={!open || busy} aria-busy={busy || undefined} value={t.assignee_username || ''}
+          onChoose={(v) => { const username = v || null; track(() => run(() => api(`/tickets/${enc}/assign`, { method: 'POST', json: { username } }), tr('Affectation enregistrée.'))) }}>
           <option value="">{tr('Personne')}</option>
           {t.assignee_username && !people.some((p) => p.username === t.assignee_username) &&
             <option value={t.assignee_username} disabled>{t.assignee}{t.assignee_active === false ? ` ${tr('(inactif)')}` : ''}</option>}
           {people.map((p) => <option key={p.username} value={p.username}>{p.display_name}</option>)}
-        </select>
+        </ChoixListe>
         {open && t.assignee_username !== moi && <button type="button" className="small-btn" onClick={prendre} disabled={occupe} aria-busy={occupe || undefined}>{tr('Je prends')}</button>}
         <ActionStatus state={status} />
       </dd>

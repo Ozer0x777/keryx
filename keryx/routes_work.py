@@ -151,12 +151,19 @@ def register(app, ctx) -> None:
         trouvés quand l'Admin en a réglé le lien. L'audit garde le nombre de résultats, pas la saisie."""
         staff(user)
         tenants = {t.id: t for t in user.tenants}
-        cond = recherche.condition(q, equipe=True)
-        if cond is None or not tenants:
+        champ, texte = recherche.analyser(q)
+        if not texte or not tenants:
             return {"items": [], "valeurs": [], "wazuh": []}
-        rows = db.scalars(select(Ticket).where(Ticket.tenant_id.in_(list(tenants)), cond)
-                          .order_by(case((Ticket.ref == q.strip().upper(), 0), else_=1), Ticket.last_seen_at.desc(),
-                                    Ticket.id.desc()).limit(6)).all()
+        # Les alertes brutes ne sont lues que si le reste ne trouve rien : sous Row-Level Security, aucun index de texte
+        # ne peut servir (ADR-0052, complément du 30/12/2026). La file, elle, cherche toujours partout.
+        rows = []
+        for alertes in (False, True) if champ is None else (True,):
+            cond = recherche.condition(q, equipe=True, alertes=alertes)
+            rows = db.scalars(select(Ticket).where(Ticket.tenant_id.in_(list(tenants)), cond)
+                              .order_by(case((Ticket.ref == q.strip().upper(), 0), else_=1), Ticket.last_seen_at.desc(),
+                                        Ticket.id.desc()).limit(6)).all()
+            if rows:
+                break
         valeurs = recherche.valeurs(db, list(tenants), q)
         # Valeur prise chez chaque client : celle d'un client n'est jamais envoyée au Wazuh d'un autre [PDIS IV.3.8.g].
         liens: dict[str, str] = {}

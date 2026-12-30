@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import audit, portee, regles
 from .ids import as_utc, utcnow
-from .models import AlerteEcartee, Reglage, ReglageEvent, ReglagePreuve, Tenant, Ticket, WazuhAgent
+from .models import AlerteEcartee, Reglage, ReglageEvent, ReglagePreuve, SystemSetting, Tenant, Ticket, WazuhAgent
 
 log = logging.getLogger("keryx.reglages")
 
@@ -149,6 +149,13 @@ def controle_transition(r, cible: str, user, motif: str | None, version: str | N
 
 
 # ---------------------------------------------------------------- création et historique
+CLE_NUMEROTATION = "reglages.numerotation"      # planchers posés après une restauration (keryx/reprise.py)
+
+
+def _planchers(db: DbSession) -> dict:
+    return db.scalar(select(SystemSetting.value).where(SystemSetting.key == CLE_NUMEROTATION)) or {}
+
+
 def evenement(db: DbSession, r: Reglage, actor: str, action: str, details: dict) -> None:
     """Historique du réglage et journal d'audit (détails masqués à l'Admin : préfixe « reglage. »)."""
     db.add(ReglageEvent(reglage_id=r.id, actor=actor, action=action, details=details))
@@ -161,7 +168,8 @@ def nouveau(db: DbSession, tenant: Tenant, *, rule_id: str | None, type: str, or
     """Ouvre un réglage « à examiner ». Le numéro (`ACME-R3`) est pris sous le verrou du client, le même que celui de
     l'ingestion : deux créations simultanées n'obtiennent pas le même numéro."""
     db.execute(select(Tenant.id).where(Tenant.id == tenant.id).with_for_update(key_share=True))
-    seq = (db.scalar(select(func.max(Reglage.seq)).where(Reglage.tenant_id == tenant.id)) or 0) + 1
+    seq = max(db.scalar(select(func.max(Reglage.seq)).where(Reglage.tenant_id == tenant.id)) or 0,
+              _planchers(db).get("seq", {}).get(tenant.id, 0)) + 1
     now = utcnow()
     r = Reglage(tenant_id=tenant.id, seq=seq, ref=f"{tenant.key}-R{seq}", rule_id=rule_id, type=type,
                 application=application, origine=origine, statut="a_examiner", motif=motif, definition=definition,
@@ -267,7 +275,7 @@ def numero_suivant(db: DbSession) -> int:
     # Plage commune à l'instance : le plus grand numéro se lit sur tous les clients, quelle que soit la portée.
     with portee.systeme(db, "numérotation des règles Wazuh, commune à l'instance"):
         dernier = db.scalar(select(func.max(Reglage.numero_wazuh)))
-    n = (dernier or PLAGE_WAZUH[0] - 1) + 1
+    n = max(dernier or PLAGE_WAZUH[0] - 1, _planchers(db).get("wazuh", 0)) + 1
     if n > PLAGE_WAZUH[1]:
         raise PlageEpuisee("Plage de numéros de règle réservée à Keryx épuisée (110000 à 119999).")
     return n

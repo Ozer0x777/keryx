@@ -35,8 +35,9 @@ def _like(v: str) -> str:
     return "%" + v.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
-def condition(q: str, equipe: bool):
-    """Condition SQL sur Ticket pour la recherche `q`. `equipe` : alertes brutes et commentaires internes inclus."""
+def condition(q: str, equipe: bool, alertes: bool = True):
+    """Condition SQL sur Ticket pour la recherche `q`. `equipe` : alertes brutes et commentaires internes inclus.
+    `alertes=False` : en texte libre, les valeurs relevées remplacent la lecture des alertes brutes, la plus longue."""
     champ, v = analyser(q)
     if not v:
         return None
@@ -62,7 +63,9 @@ def condition(q: str, equipe: bool):
     if not equipe:
         cq = cq.where(projection.visible(Comment))
     conds.append(Ticket.id.in_(cq))
-    if equipe:
+    if equipe and not alertes:
+        conds.append(Ticket.id.in_(select(Observable.ticket_id).where(Observable.value.ilike(like, escape="\\"))))
+    elif equipe:
         conds.append(Ticket.id.in_(select(RawAlert.ticket_id).where(RawAlert.payload.ilike(like, escape="\\"))))
     return or_(*conds)
 

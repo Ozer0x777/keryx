@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api.js'
 import { useAuth } from '../App.jsx'
+import ChoixListe from '../components/ChoixListe.jsx'
 import { Severity, Tlp } from '../components/Badges.jsx'
 import { StatutClient } from '../components/ClientVue.jsx'
 import { useConfirm } from '../components/Confirm.jsx'
@@ -374,11 +375,11 @@ export default function Tickets() {
         <div className="bulkbar card" role="region" aria-label={tr('Actions groupées')}>
           <strong>{picked.size} {tr('sélectionné(s)')}</strong>
           <label className="check">{tr('Affecter à')}
-            <select defaultValue="" onChange={(e) => { if (e.target.value !== '') bulkAssign(e.target.value === '__none' ? null : e.target.value); e.target.value = '' }}>
+            <ChoixListe value="" onChoose={(v) => bulkAssign(v === '__none' ? null : v)}>
               <option value="" disabled>{tr('Choisir…')}</option>
               <option value="__none">{tr('Personne')}</option>
               {people.map((p) => <option key={p.username} value={p.username}>{p.display_name}</option>)}
-            </select>
+            </ChoixListe>
           </label>
           <button type="button" onClick={() => setPicked(new Set())}>{tr('Désélectionner')}</button>
         </div>
