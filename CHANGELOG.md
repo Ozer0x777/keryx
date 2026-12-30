@@ -4,6 +4,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+### Dépendances
+
+- Images de base reconstruites en amont, versions inchangées : Python 3.12, Node 22, PostgreSQL 16.16 (kit et archivage continu), ClamAV 1.5.5. Outils de développement : globals 17.15.1, playwright-core 1.66.1, CodeQL Action 4.39.7 (GHSA-r4rr-x8p7-qv2x, exposition possible de jetons).
+
 ## [0.22.0] : 2026-12-30
 
 Interface de l'équipe refondue (console, fiche, palette Ctrl+K, contexte client), sauvegarde horaire et archivage continu de la base, garde-fou contre les rafales.

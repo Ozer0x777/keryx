@@ -97,3 +97,9 @@ def test_un_disque_local_n_est_pas_accepte_comme_partage_sans_accord(tmp_path):
         return subprocess.run(["sh", "-euc", 'dire() { :; }; erreur() { exit 1; }; INTERACTIF=0; D_PARTAGE="$ACCORD"\n' + fonctions + '\ncontroler_copie "$1"', "sh", str(tmp_path)],
                               env={"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "TYPE": type_, "ACCORD": accord}).returncode
     assert [essai(t) for t in ("nfs", "smb2", "btrfs", "ext2/ext3", "tmpfs")] == [0, 0, 1, 1, 1] and essai("xfs", "oui") == 0
+
+
+def test_meme_image_postgresql_avec_et_sans_archivage():
+    """Dependabot met à jour docker-compose.yml seulement : l'image de l'archivage doit suivre."""
+    base = set(re.findall(r"image: (postgres:\S+@sha256:[0-9a-f]{64})", (KIT / "docker-compose.yml").read_text(encoding="utf-8")))
+    assert len(base) == 1 and f"ARG POSTGRES_IMAGE={base.pop()}" in (KIT / "postgres" / "Dockerfile").read_text(encoding="utf-8")
