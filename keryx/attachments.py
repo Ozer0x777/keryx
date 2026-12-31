@@ -23,9 +23,11 @@ import zlib
 from dataclasses import dataclass
 
 from PIL import Image
+from sqlalchemy import func, select
 
 from .config import Settings
 from .ids import uuid7
+from .models import Attachment
 
 log = logging.getLogger("keryx.attachments")
 
@@ -119,6 +121,18 @@ def depassement_archive(data: bytes) -> str | None:
         return (f"son taux de compression est anormal (contenu {total // max(1, len(data))} fois plus gros que "
                 f"l'archive, {MAX_TAUX_COMPRESSION} au plus)")
     return None
+
+
+def controler_quota(db, settings: Settings, tenant, ajout: int) -> None:
+    """Volume des pièces gardées par client (ADR-0048, section 23). Une pièce détruite ou une preuve externe ne compte pas."""
+    quota = tenant.pieces_max_mo or settings.pieces_client_max_mo
+    if not quota:
+        return
+    pris = db.scalar(select(func.sum(Attachment.size)).where(
+        Attachment.tenant_id == tenant.id, Attachment.storage_name.is_not(None), Attachment.lifecycle != "detruit")) or 0
+    if pris + ajout > quota * 1024 * 1024:
+        raise AttachmentRejected(f"Fichier refusé, quota de pièces de ce client atteint ({quota} Mo) : prévenir l'Admin, ou "
+                                 "déclarer une preuve externe.")
 
 
 def prepare(data: bytes, settings: Settings, max_bytes: int | None = None) -> Prepared:

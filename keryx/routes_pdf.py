@@ -82,7 +82,7 @@ def register(app, ctx) -> None:
         commit(db)
 
     # ------------------------------------------------------------------ rapport périodique
-    @app.get("/api/v1/reports/period.pdf")
+    @app.get("/api/v1/reports/period.pdf", dependencies=[Depends(ctx.compter_export)])
     def period_pdf(client: str | None = None, start: str | None = Query(default=None, alias="from"), to: str | None = None,
                    user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         from datetime import date as _date
@@ -125,7 +125,7 @@ def register(app, ctx) -> None:
         return pdf_response(contenu, f"rapport-{r['client']['key']}-{r['period']['from']}_{r['period']['to']}.pdf")
 
     # ------------------------------------------------------------------ rapport d'incident
-    @app.get("/api/v1/tickets/{ref}/rapport.pdf")
+    @app.get("/api/v1/tickets/{ref}/rapport.pdf", dependencies=[Depends(ctx.compter_export)])
     def ticket_pdf(ref: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         ctx.require_role(user, "analyst", "manager")
         t = route("/api/v1/tickets/{ref}")(ref=ref, complet=True, user=user, db=db)
@@ -167,7 +167,7 @@ def register(app, ctx) -> None:
         return pdf_response(contenu, f"{t['ref']}-rapport.pdf")
 
     # ------------------------------------------------------------------ point de situation
-    @app.get("/api/v1/tickets/{ref}/point-situation.pdf")
+    @app.get("/api/v1/tickets/{ref}/point-situation.pdf", dependencies=[Depends(ctx.compter_export)])
     def point_pdf(ref: str, heures: int = Query(default=24, ge=1, le=24 * 31), user: User = Depends(current_user),
                   db: DbSession = Depends(get_db)):
         p = route("/api/v1/tickets/{ref}/point-situation")(ref=ref, heures=heures, user=user, db=db)
@@ -197,7 +197,7 @@ def register(app, ctx) -> None:
         return pdf_response(contenu, f"{p['ref']}-point-de-situation.pdf")
 
     # ------------------------------------------------------------------ rapport d'analyse (PRIS v3.2, VI.7)
-    @app.get("/api/v1/tickets/{ref}/rapport-analyse.pdf")
+    @app.get("/api/v1/tickets/{ref}/rapport-analyse.pdf", dependencies=[Depends(ctx.compter_export)])
     def analyse_pdf(ref: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         ctx.require_role(user, "analyst", "manager")
         t = route("/api/v1/tickets/{ref}")(ref=ref, complet=True, user=user, db=db)

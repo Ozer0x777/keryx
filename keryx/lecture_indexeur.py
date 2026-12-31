@@ -79,6 +79,7 @@ class Voie:
     actions: dict = {}      # echec, retablie, rejete, abandonne, hors_source : actions du journal d'audit
     champs_reduits: list = []           # champs gardés d'un document trop volumineux pour être lu en entier
     logger = logging.getLogger("keryx.wazuh")
+    tour = 0                # passages faits par ce processus : décale le premier client lu
 
     # -- état gardé sur le client
     def lire(self, t: Tenant, champ: str):
@@ -279,8 +280,9 @@ def relever_client(voie: Voie, session_factory, settings: Settings, box, tenant_
     filtres, plafond, jusqua = voie.filtres(cfg, settings), voie.max_par_passage(settings), voie.jusqua(settings, now)
     notifications: list[str] = []
     complet = False
+    fin = time.monotonic() + settings.lecture_budget_s
     try:
-        while not arret.is_set() and bilan["lus"] < plafond:
+        while not arret.is_set() and bilan["lus"] < plafond and time.monotonic() < fin:
             # Aucune transaction ouverte pendant l'appel sortant.
             hits, pleine = lire_page(cfg, depuis, filtres, apres, voie.champs_reduits, jusqua)
             # Seuls les documents de la source du client sont comparés à ce qu'il a déjà reçu : un document hors source
@@ -290,7 +292,7 @@ def relever_client(voie: Voie, session_factory, settings: Settings, box, tenant_
             connus = voie.connus(session_factory, tenant_id, dans_la_source) if dans_la_source else set()
             sautee = None              # position d'un document sauté (déjà reçu), pas encore gardée en base
             for h in hits:
-                if arret.is_set() or bilan["lus"] >= plafond:
+                if arret.is_set() or bilan["lus"] >= plafond or time.monotonic() >= fin:
                     pleine = True      # passage coupé : la suite au prochain, depuis la position de reprise
                     break
                 bilan["lus"] += 1
@@ -415,9 +417,12 @@ def _envoyer(session_factory, settings: Settings, notification_ids: list[str]) -
 
 def relever_tous(voie: Voie, session_factory, settings: Settings, box, ids: list[str],
                  arret: threading.Event | None = None) -> int:
-    """Les clients désignés, l'un après l'autre (tâche de fond). Renvoie le nombre de clients lus sans erreur."""
+    """Les clients désignés, l'un après l'autre (tâche de fond). Renvoie le nombre de clients lus sans erreur. Le premier
+    lu change à chaque passage : un client lent ne retarde pas toujours les mêmes (ADR-0048, section 23)."""
     faits = 0
-    for tid in ids:
+    depart = voie.tour % len(ids) if ids else 0
+    voie.tour += 1
+    for tid in ids[depart:] + ids[:depart]:
         if arret is not None and arret.is_set():
             break
         try:

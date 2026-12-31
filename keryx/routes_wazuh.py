@@ -162,6 +162,7 @@ def register(app, ctx) -> None:
             raise HTTPException(409, "Ce jeu a été récupéré il y a plus de 30 minutes : récupérez-le de nouveau avant de le conserver.")
         if db.scalars(select(Attachment.id).where(Attachment.ticket_id == t.id, Attachment.sha256 == digest).limit(1)).first():
             raise HTTPException(409, "Ce jeu est déjà conservé dans le registre des preuves de ce ticket.")
+        ctx.quota_pieces(db, tenant, len(raw))
         source, requested = doc.get("source") or {}, doc.get("requested") or {}
         count = len(doc.get("before") or []) + len(doc.get("after") or [])
         method = (f"{wz.METHOD_LABEL} : API _search sur {source.get('indexer')}, index {source.get('index_pattern')}, "

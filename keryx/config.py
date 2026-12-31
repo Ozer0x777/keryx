@@ -113,6 +113,13 @@ class Settings:
     ingest_client_limit: int = field(default_factory=lambda: _int("KERYX_INGEST_CLIENT_LIMIT", 600))
     ingest_client_limit_max: int = field(default_factory=lambda: _int("KERYX_INGEST_CLIENT_LIMIT_MAX", 3000))
     ingest_reserve: int = field(default_factory=lambda: _int("KERYX_INGEST_RESERVE", 120))
+    # Budget de toute l'instance (ADR-0048, section 23) : atteint, seuls les clients au-dessus de leur part attendent.
+    # Compté par processus. 0 : pas de budget.
+    ingest_instance_limit: int = field(default_factory=lambda: _int("KERYX_INGEST_INSTANCE_LIMIT", 6000))
+    # Volume des pièces gardées par client, en Mo : valeur par défaut, 0 pour aucun quota.
+    pieces_client_max_mo: int = field(default_factory=lambda: _int("KERYX_PIECES_CLIENT_MAX_MO", 0))
+    # PDF, CSV et archives produits par utilisateur et par minute.
+    export_user_limit: int = field(default_factory=lambda: _int("KERYX_EXPORT_USER_LIMIT", 30))
     # Tentatives de connexion par adresse IP et par 5 minutes. À relever derrière un proxy partagé (ADR-0010).
     login_user_limit: int = field(default_factory=lambda: _int("KERYX_LOGIN_USER_LIMIT", 10))
     login_ip_limit: int = field(default_factory=lambda: _int("KERYX_LOGIN_IP_LIMIT", 30))
@@ -248,6 +255,8 @@ class Settings:
     # findings traités au plus par client et par passage (le passage suivant reprend où celui-ci s'est arrêté).
     wazuh5_poll_s: int = field(default_factory=lambda: _borne(_int("KERYX_WAZUH5_POLL_S", 60), 10, 3600, zero=True))
     wazuh5_fenetre_s: int = field(default_factory=lambda: _borne(_int("KERYX_WAZUH5_FENETRE_S", 900), 120, 86400))
+    # Temps donné à un client par passage de lecture de son indexeur, en secondes : un client lent ne retient pas les autres.
+    lecture_budget_s: int = field(default_factory=lambda: _borne(_int("KERYX_LECTURE_BUDGET_S", 120), 10, 3600))
     wazuh5_max_par_passage: int = field(default_factory=lambda: _borne(_int("KERYX_WAZUH5_MAX_PAR_PASSAGE", 5000), 100, 100000))
     # Rattrapage des alertes de Wazuh 4.x (ADR-0049) : Keryx relit wazuh-alerts-* dans l'indexeur de chaque client en
     # Wazuh 4 dont l'indexeur est réglé, et ingère les alertes que l'envoi par le manager n'a pas apportées.
@@ -298,6 +307,8 @@ class Settings:
     llm_delai_s: int = field(default_factory=lambda: _int("KERYX_LLM_DELAI_S", 180))
     # Intervalle de relève de la file par le processus Keryx (0 : seulement la commande keryx travailleur-llm).
     # Avec plusieurs processus, un seul doit l'avoir non nul.
+    # Analyses automatiques en attente par client ; au-delà, seuls les tickets High et Critical en ajoutent. 0 : sans borne.
+    llm_attente_client: int = field(default_factory=lambda: _int("KERYX_LLM_ATTENTE_CLIENT", 200))
     llm_poll_s: int = field(default_factory=lambda: _int("KERYX_LLM_POLL_S", 5))
     # Taille maximale de logs acceptés en une fois (octets).
     llm_log_max_octets: int = field(default_factory=lambda: _int("KERYX_LLM_LOG_MAX_OCTETS", 400_000))

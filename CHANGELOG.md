@@ -20,6 +20,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **Serveur Wazuh partagé** (ADR-0056) : une seule clé d'API pour un manager qui sert plusieurs clients, chaque alerte allant au client
   du groupe de son agent. Sans client certain, l'alerte attend sur la page « Alertes à attribuer », réservée au manager affecté à
   tous les clients du serveur. API : `/api/v1/a-attribuer`, `serveur` à la création d'une clé. Migration 0054.
+- **Partage de l'instance entre clients** (ADR-0048, section 23) : analyses IA servies à tour de rôle entre clients et file bornée par
+  client ; budget de 6000 alertes par minute pour toute l'instance, qui ne freine que les clients au-dessus de leur part ; quota de
+  pièces par client, réglable par l'Admin, sans quota par défaut ; 30 exports par minute et par utilisateur ; 120 secondes de lecture
+  par client et par passage dans les indexeurs. Migration 0055.
 
 ### Corrigé
 

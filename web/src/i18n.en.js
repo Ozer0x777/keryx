@@ -2340,6 +2340,9 @@ export default {
   "Tout ajouter": "Add all",
   "Indiquer soit des tickets, soit tous les false positives de la rule.": "Give either tickets or all false positives of the rule.",
   // Débit d'ingestion par client (ADR-0048, lot 7)
+  "Volume total des pièces, en Mo (vide = {d})": "Total size of attachments, in MB (empty = {d})",
+  "Volume total des pièces, en Mo (vide = sans quota)": "Total size of attachments, in MB (empty = no quota)",
+  "Utilisé : {n} Mo. Quota atteint, un nouveau fichier est refusé ; une preuve externe reste possible.": "Used: {n} MB. Once the quota is reached, new files are refused; external evidence is still possible.",
   "Alertes reçues par minute, au plus (60 à {max}, vide = {d})": "Alerts received per minute, at most (60 to {max}, empty = {d})",
   "Toutes les clés d'API du client confondues. Au-delà, les alertes sont refusées, sauf une part réservée aux alertes High et Critical et au heartbeat. L'équipe est prévenue si cela dure cinq minutes.": "All the client's API keys together. Beyond it, alerts are refused, except a share kept for High and Critical alerts and the heartbeat. The team is told if it lasts five minutes.",
   "Débit d’alertes limité :": "Alert rate limited:",

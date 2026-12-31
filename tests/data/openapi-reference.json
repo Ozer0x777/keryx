@@ -11940,6 +11940,19 @@
        ],
        "title": "Max Attachment Mb"
       },
+      "pieces_max_mo": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "maximum": 10000000.0,
+         "minimum": 1.0
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Pieces Max Mo"
+      },
       "ingestion_limite": {
        "anyOf": [
         {
@@ -17559,6 +17572,22 @@
    "reponse": "JSONResponse",
    "dependances": [
     {
+     "appel": "compter_export",
+     "dependances": [
+      {
+       "appel": "current_user",
+       "dependances": [
+        {
+         "appel": "get_db"
+        }
+       ]
+      },
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
      "appel": "current_user",
      "dependances": [
       {
@@ -17986,6 +18015,22 @@
    "reponse": "JSONResponse",
    "dependances": [
     {
+     "appel": "compter_export",
+     "dependances": [
+      {
+       "appel": "current_user",
+       "dependances": [
+        {
+         "appel": "get_db"
+        }
+       ]
+      },
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
      "appel": "current_user",
      "dependances": [
       {
@@ -18357,6 +18402,22 @@
    "dans_openapi": true,
    "reponse": "JSONResponse",
    "dependances": [
+    {
+     "appel": "compter_export",
+     "dependances": [
+      {
+       "appel": "current_user",
+       "dependances": [
+        {
+         "appel": "get_db"
+        }
+       ]
+      },
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
     {
      "appel": "current_user",
      "dependances": [
@@ -19227,6 +19288,22 @@
    "reponse": "JSONResponse",
    "dependances": [
     {
+     "appel": "compter_export",
+     "dependances": [
+      {
+       "appel": "current_user",
+       "dependances": [
+        {
+         "appel": "get_db"
+        }
+       ]
+      },
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
      "appel": "current_user",
      "dependances": [
       {
@@ -19251,6 +19328,22 @@
    "dans_openapi": true,
    "reponse": "JSONResponse",
    "dependances": [
+    {
+     "appel": "compter_export",
+     "dependances": [
+      {
+       "appel": "current_user",
+       "dependances": [
+        {
+         "appel": "get_db"
+        }
+       ]
+      },
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
     {
      "appel": "current_user",
      "dependances": [
@@ -19277,6 +19370,22 @@
    "reponse": "JSONResponse",
    "dependances": [
     {
+     "appel": "compter_export",
+     "dependances": [
+      {
+       "appel": "current_user",
+       "dependances": [
+        {
+         "appel": "get_db"
+        }
+       ]
+      },
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
      "appel": "current_user",
      "dependances": [
       {
@@ -19301,6 +19410,22 @@
    "dans_openapi": true,
    "reponse": "JSONResponse",
    "dependances": [
+    {
+     "appel": "compter_export",
+     "dependances": [
+      {
+       "appel": "current_user",
+       "dependances": [
+        {
+         "appel": "get_db"
+        }
+       ]
+      },
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
     {
      "appel": "current_user",
      "dependances": [
@@ -19603,7 +19728,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "1b0004f497c8cb074865f3b06a10dd55fe972463b79c3551d288a9aa6b65dbb0",
+   "openapi_et_routes_sha256": "bbaf6989d94350b2aef914acdb88b109ec27f1d4ae85eb454c147af2f6c1269b",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -19677,7 +19802,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "1b0004f497c8cb074865f3b06a10dd55fe972463b79c3551d288a9aa6b65dbb0",
+   "openapi_et_routes_sha256": "bbaf6989d94350b2aef914acdb88b109ec27f1d4ae85eb454c147af2f6c1269b",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

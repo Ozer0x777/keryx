@@ -52,6 +52,7 @@ def register(app, ctx) -> None:
     ingest_fail_limiter = ctx.limiter("ingest_fail", 20, 60)
     client_limiter = ctx.limiter("ingest_client", settings.ingest_client_limit, 60)
     reserve_limiter = ctx.limiter("ingest_reserve", settings.ingest_reserve, 60)
+    budget = limites.Budget(settings.ingest_instance_limit)
     # Refus déjà prononcés, comptés par processus : au-delà, le corps n'est plus lu. Sans cette borne, une clé volée
     # ferait lire et décoder à Keryx autant d'alertes qu'elle en envoie.
     refus = RateLimiter(2 * settings.ingest_client_limit_max, 60)
@@ -119,7 +120,7 @@ def register(app, ctx) -> None:
                 if serveurs.deja_recue(db, serveur, a, sauf=client.id):
                     return 200, {"status": "duplicate"}, []
                 return _pour_client(db, client.id, source, alert, True)
-        if not client_limiter.allow(source.cle, db) and not (
+        if not (client_limiter.allow(source.cle, db) and budget.admet(source.cle)) and not (
                 a and (a.battement or crit in CRITICITES_PROTEGEES) and reserve_limiter.allow(source.cle, db)):
             refus.noter(source.cle)
             raise trop("Débit d'ingestion dépassé pour ce serveur.")
@@ -146,7 +147,7 @@ def register(app, ctx) -> None:
     def _pour_client(db, tenant_id: str, source: Source, alert, valide: bool) -> tuple[int, dict, list[str]]:
         tenant = db.get(Tenant, tenant_id)
         # Un corps illisible compte aussi dans le débit du client.
-        if not client_limiter.allow(tenant_id, db, limites.limite(settings, tenant)) and not (
+        if not (client_limiter.allow(tenant_id, db, limites.limite(settings, tenant)) and budget.admet(tenant_id)) and not (
                 valide and limites.prioritaire(settings, tenant, alert) and reserve_limiter.allow(tenant_id, db)):
             refus.noter(tenant_id)
             limites.noter_refus(db, tenant_id)
