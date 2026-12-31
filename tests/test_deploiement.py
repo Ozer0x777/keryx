@@ -65,6 +65,10 @@ def test_exemple_et_machine_unique_acceptes():
     ('type = "disque"', 'type = "bande"', "disque ou objet"),
     ('adresse = "10.10.20.11"', 'adresse = "10.10.20.11\\nx: y"', "adresse IP ou nom DNS"),
     ("[machines.an-1]", '[machines."an 1"]', "minuscules"),
+    ('adresse = "10.10.20.11"', 'adresse = "fe80::1%x\\nvolumes: {}"', "adresse IP ou nom DNS"),
+    ("processeurs = 4.0", "processeurs = nan", "nombre positif"),
+    ("processeurs = 4.0", "processeurs = inf", "nombre positif"),
+    ("fils = 20", "fils = 120", "processus_max : 288 au moins"),
 ])
 def test_controles(avant, apres, attendu):
     assert avant in EXEMPLE
@@ -76,6 +80,12 @@ def test_aucun_secret():
     assert "ressemble à un secret" in _refus(EXEMPLE.replace('"10.10.20.11"', '"postgresql://keryx:motdepasse@bd-1/keryx"'))
     assert "ressemble à un secret" in _refus(EXEMPLE.replace('"pve-b"', f'"{"a" * 43}"'))
     assert "inconnue" in _refus(EXEMPLE.replace("bail_s", "cycle_s"))          # « cycle » n'est pas « cle »
+
+
+def test_un_service_oublie_n_est_pas_coupe():
+    """Sans le rôle, COMPOSE_PROFILES décide comme avant : l'antivirus d'une installation existante continue."""
+    r = deploiement.rendre(deploiement.lire(EXEMPLE.replace('"antivirus", ', "", 1)), "an-1")
+    assert "clamav" not in r and "garage" not in r
 
 
 def test_worker_a_part():

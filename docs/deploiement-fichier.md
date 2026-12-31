@@ -61,6 +61,9 @@ mode d'emploi.
 - **Plusieurs processus.** `processus = 2` partage le travail entre deux processus sur la même machine. Ce n'est pas de la
   redondance : la machine reste unique.
 - **Fils et connexions.** Garder `fils` au plus égal à `pool + pool_debordement`, sinon des requêtes attendent une connexion.
-- **Budget d'ingestion de l'instance** : divisé entre les processus, chacun compte sa part.
+- **Budget d'ingestion de l'instance** : divisé entre les processus d'une machine. Avec deux machines API, il vaut pour chacune : le
+  budget réel est double.
+- **Rôle oublié.** Sans le rôle `antivirus`, `objets` ou `sauvegarde` sur la machine de l'API, le fichier produit n'en dit rien :
+  `COMPOSE_PROFILES` décide comme avant.
 - **Mémoire.** Les limites du kit sont prises pour les services que le fichier ne règle pas ; 1 Gio est laissé au système.
 - Aucune valeur de l'exemple n'est une mesure. La tenue en charge n'a pas été mesurée.
