@@ -20,6 +20,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
   `Élevée`, `Moyenne`, `Faible`), sauf le texte des messages.
 - Plus aucun tiret cadratin dans Keryx, réponses de l'analyse LLM comprises ; `scripts/verif_depot.py` le contrôle sur tous les
   fichiers. Les tickets déjà créés gardent leur titre.
+- **Preuves d'un tuning** : tableau avec titre, machine, verdict et date. La fiche annonce les false positives de la rule qui ne sont
+  pas cités (Keryx n'en joint que 50 en ouvrant un tuning seul) et les ajoute en un clic, par lots de 500.
 
 ### Dépendances
 

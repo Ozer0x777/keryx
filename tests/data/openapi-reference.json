@@ -12986,16 +12986,18 @@
        },
        "type": "array",
        "maxItems": 100,
-       "minItems": 1,
        "title": "Tickets"
+      },
+      "faux_positifs": {
+       "type": "boolean",
+       "title": "Faux Positifs",
+       "default": false
       }
      },
      "additionalProperties": false,
      "type": "object",
-     "required": [
-      "tickets"
-     ],
-     "title": "PreuvesIn"
+     "title": "PreuvesIn",
+     "description": "Des tickets désignés, ou tous les faux positifs de la règle qui ne sont pas encore cités."
     },
     "ProlongerIn": {
      "properties": {
@@ -19069,7 +19071,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "e6a06214a1be2da971d02c736a5f4c8635de0c79997cc661b8c07d74a74e2cd6",
+   "openapi_et_routes_sha256": "5eb74bdb73f95fbc8fe22129ae26f198ec22e0b282ab497f937fc07a2bfb53bb",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -19143,7 +19145,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "e6a06214a1be2da971d02c736a5f4c8635de0c79997cc661b8c07d74a74e2cd6",
+   "openapi_et_routes_sha256": "5eb74bdb73f95fbc8fe22129ae26f198ec22e0b282ab497f937fc07a2bfb53bb",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

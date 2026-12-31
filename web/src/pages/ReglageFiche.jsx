@@ -9,6 +9,8 @@ import { formatUtc, VERDICTS } from '../labels.js'
 import { useAuth } from '../App.jsx'
 import { APPLICATIONS, demanderTransition, FIN_MAX_J, libelleTransition, ORIGINES, STATUTS, texteMessage, TYPES } from '../reglages.jsx'
 
+const PREUVES_VUES = 20     // au-delà, la liste s'ouvre à la demande
+
 // Fiche d'un réglage (ADR-0040) : intention, conditions, preuves, historique et actions permises par son état.
 const ACTIONS = { create: 'Création', update: 'Modification', statut: "Changement d'état", preuve_ajout: 'Preuves ajoutées', preuve_retrait: 'Preuve retirée',
   numero_wazuh: 'Numéro de rule attribué', prolongation: 'Prolongation', alerte_ticket: 'Ticket ouvert depuis une alerte écartée' }
@@ -142,6 +144,7 @@ export default function ReglageFiche() {
   const [erreur, setErreur] = useState('')
   const [edition, setEdition] = useState(qs.get('edition') === '1')
   const [ajout, setAjout] = useState('')
+  const [toutes, setToutes] = useState(false)
   const [status, track] = useActionStatus()
   const [ask, dialog] = useConfirm()
   useEffect(() => { api(`/reglages/${encodeURIComponent(ref)}`).then(setR).catch((e) => setErreur(e.message)) }, [ref])
@@ -157,6 +160,7 @@ export default function ReglageFiche() {
     if (!tickets.length) return
     track(() => api(`${url}/preuves`, { method: 'POST', json: { tickets } }).then((out) => { setR(out); setAjout('') }), tr('Preuves ajoutées.'))
   }
+  const ajouterTous = () => track(() => api(`${url}/preuves`, { method: 'POST', json: { faux_positifs: true } }).then(setR), tr('Preuves ajoutées.'))
   const retirer = (t) => track(() => api(`${url}/preuves/${encodeURIComponent(t)}`, { method: 'DELETE' }).then(setR), tr('Preuve retirée.'))
   const clos = r.transitions.length === 0
   const keryx = r.application === 'keryx'
@@ -218,23 +222,6 @@ export default function ReglageFiche() {
             <h3>{tr('Conditions')}</h3>
             <Conditions r={r} />
           </section>
-          <section className="card section" aria-label={tr('Preuves')}>
-            <h2>{tr('Preuves ({n})', { n: r.preuves })}</h2>
-            {r.liste_preuves.length === 0 && <p className="muted">{tr('Aucun ticket cité.')}</p>}
-            <ul className="plain-list">
-              {r.liste_preuves.map((p) => (
-                <li key={p.ref}><Link className="mono" to={`/tickets/${encodeURIComponent(p.ref)}`}>{p.ref}</Link>{' '}
-                  <span className="muted small">{p.agent} · {p.verdict ? VERDICTS[p.verdict] : tr('non qualifié')}</span>
-                  {!clos && <> <button type="button" className="link small" onClick={() => retirer(p.ref)} aria-label={tr('Retirer la preuve {ref}', { ref: p.ref })}>{tr('Retirer')}</button></>}</li>
-              ))}
-            </ul>
-            {!clos && (
-              <form className="row gap" onSubmit={ajouter}>
-                <label className="filter">{tr('Ajouter des tickets (références)')}<input value={ajout} onChange={(e) => setAjout(e.target.value)} placeholder={`${r.client}-12, ${r.client}-15`} /></label>
-                <button type="submit">{tr('Ajouter')}</button>
-              </form>
-            )}
-          </section>
           <section className="card section" aria-label={tr('Historique')}>
             <h2>{tr('Historique')}</h2>
             <ol className="plain-list">
@@ -245,6 +232,29 @@ export default function ReglageFiche() {
                   {h.details?.verification?.avant && <span className="muted small"> · {tr('tickets {a} → {b}, false positives {c} → {d}', { a: h.details.verification.avant.tickets, b: h.details.verification.apres.tickets, c: h.details.verification.avant.faux_positifs, d: h.details.verification.apres.faux_positifs })}</span>}</li>
               ))}
             </ol>
+          </section>
+          <section className="card section pleine-largeur" aria-label={tr('Preuves')}>
+            <h2>{tr('Preuves ({n})', { n: r.preuves })}</h2>
+            {r.liste_preuves.length === 0 ? <p className="muted">{tr('Aucun ticket cité.')}</p> : (
+              <div className="table-wrap" tabIndex={0} role="region" aria-label={tr('Tickets cités en preuve')}><table className="grid">
+                <thead><tr><th scope="col">{tr('Ticket')}</th><th scope="col">{tr('Machine')}</th><th scope="col">{tr('Verdict')}</th><th scope="col">{tr('Créé le')}</th>{!clos && <th scope="col"><span className="sr-only">{tr('Action')}</span></th>}</tr></thead>
+                <tbody>{(toutes ? r.liste_preuves : r.liste_preuves.slice(0, PREUVES_VUES)).map((p) => (
+                  <tr key={p.ref}>
+                    <td><Link className="mono" to={`/tickets/${encodeURIComponent(p.ref)}`}>{p.ref}</Link> {p.titre}</td>
+                    <td>{p.agent}</td><td>{p.verdict ? VERDICTS[p.verdict] : tr('non qualifié')}</td><td className="mono small">{formatUtc(p.cree_le)}</td>
+                    {!clos && <td><button type="button" className="link small" onClick={() => retirer(p.ref)} aria-label={tr('Retirer la preuve {ref}', { ref: p.ref })}>{tr('Retirer')}</button></td>}
+                  </tr>))}</tbody>
+              </table></div>)}
+            {r.liste_preuves.length > PREUVES_VUES && <p><button type="button" className="link" aria-expanded={toutes} onClick={() => setToutes(!toutes)}>{toutes ? tr('Réduire la liste') : tr('Afficher les {n} preuves', { n: r.liste_preuves.length })}</button></p>}
+            {!clos && r.faux_positifs_non_cites > 0 && (
+              <p className="row gap wrap">{tr('{n} autre(s) false positive(s) de cette rule ne sont pas cités.', { n: r.faux_positifs_non_cites })}
+                <button type="button" onClick={ajouterTous}>{tr('Tout ajouter')}</button></p>)}
+            {!clos && (
+              <form className="row gap" onSubmit={ajouter}>
+                <label className="filter">{tr('Ajouter des tickets (références)')}<input value={ajout} onChange={(e) => setAjout(e.target.value)} placeholder={`${r.client}-12, ${r.client}-15`} /></label>
+                <button type="submit">{tr('Ajouter')}</button>
+              </form>
+            )}
           </section>
         </div>
       )}

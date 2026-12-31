@@ -2309,4 +2309,10 @@ export default {
   "Voir ces tickets": "See these tickets",
   "Les {n} plus récentes sont affichées, sur {t}.": "The {n} most recent are shown, out of {t}.",
   "Rules": "Rules",
+  // Preuves d'un tuning
+  "Réduire la liste": "Shorten the list",
+  "Afficher les {n} preuves": "Show all {n} pieces of evidence",
+  "{n} autre(s) false positive(s) de cette rule ne sont pas cités.": "{n} other false positive(s) of this rule are not cited.",
+  "Tout ajouter": "Add all",
+  "Indiquer soit des tickets, soit tous les false positives de la rule.": "Give either tickets or all false positives of the rule.",
 }

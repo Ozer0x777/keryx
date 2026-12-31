@@ -1052,3 +1052,6 @@ tr.current td { background: var(--accent-bg); }
   .deroulant-panneau, .deroulant-panneau.droite { position: fixed; left: 12px; right: 12px; top: auto; }
   .filtre-form { width: auto; }
 }
+
+/* Carte qui prend toute la largeur d'une grille de cartes */
+.pleine-largeur { grid-column: 1 / -1; }
