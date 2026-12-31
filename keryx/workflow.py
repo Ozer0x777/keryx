@@ -47,11 +47,11 @@ def check_transition(current: str, target: str, verdict: str | None, rex_require
     if target not in TRANSITIONS.get(current, set()):
         raise TransitionError(f"Transition interdite : {current} → {target}")
     if target == "faux_positif" and verdict != "faux_positif":
-        raise TransitionError("Qualifier le ticket en faux positif avant de le clore comme tel.")
+        raise TransitionError("Qualifier le ticket en false positive avant de le clore comme tel.")
     if target == "en_reponse" and verdict not in ("vrai_positif_avere", "vrai_positif_non_avere"):
-        raise TransitionError("Qualifier le ticket en vrai positif avant de passer en réponse.")
+        raise TransitionError("Qualifier le ticket en true positive avant de passer en réponse.")
     if target == "retour_experience" and not _visible_text(rex_html):
-        raise TransitionError("Rédiger le retour d'expérience avant de clore cette étape.")
+        raise TransitionError("Rédiger le post-mortem avant de clore cette étape.")
 
 
 def rex_pending(status: str, rex_required: bool) -> bool:

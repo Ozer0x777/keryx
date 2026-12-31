@@ -57,7 +57,7 @@ def message(modele: str, **params) -> dict:
     """Message pour l'équipe : texte en français, et modèle avec ses paramètres pour la traduction de l'interface."""
     return {"texte": modele.format(**params), "modele": modele, "params": {k: str(v) for k, v in params.items()}}
 
-A_LA_MAIN = "Une nouvelle règle s'écrit à la main : Keryx ne génère pas de règle à partir d'une description."
+A_LA_MAIN = "Une nouvelle rule s'écrit à la main : Keryx ne génère pas de rule à partir d'une description."
 
 
 class NonGenerable(ValueError):
@@ -113,16 +113,16 @@ def regle(r, *, numero: int, partage: bool, agents_client: set[str], description
         raise NonGenerable(A_LA_MAIN)
     rid = r.rule_id or ""
     if not _NUMERIQUE.match(rid) or not 1 <= int(rid) <= 999999:
-        raise NonGenerable("Règle « {regle} » : ce n'est pas un identifiant de règle Wazuh 4.x (1 à 999999).", regle=rid[:64])
+        raise NonGenerable("Rule « {regle} » : ce n'est pas un identifiant de rule Wazuh 4.x (1 à 999999).", regle=rid[:64])
     if not PLAGE[0] <= numero <= PLAGE[1]:
-        raise NonGenerable("Numéro de règle hors de la plage réservée à Keryx.")
+        raise NonGenerable("Numéro de rule hors de la plage réservée à Keryx.")
     d = Definition.model_validate(r.definition or {})
     manque = incomplet(r.type, d)
     if manque:
         raise NonGenerable(manque)          # message fixe de reglages.incomplet
     avert: list[dict] = []
     if r.type == "desactivation" and partage:
-        raise NonGenerable("Manager partagé entre plusieurs clients : une désactivation éteindrait la règle pour tous. "
+        raise NonGenerable("Manager partagé entre plusieurs clients : une désactivation éteindrait la rule pour tous. "
                            "Déclarer le manager dédié à ce client dans la Politique, ou viser ses agents par une exception.")
     agents = list(d.agents)
     if partage:
@@ -137,7 +137,7 @@ def regle(r, *, numero: int, partage: bool, agents_client: set[str], description
                 raise NonGenerable("Manager partagé et plus de {n} agents connus pour ce client : préciser les "
                                    "agents visés.", n=AGENTS_MAX)
             agents = sorted(agents_client)
-            avert.append(message("Manager partagé : la règle est limitée aux agents connus de ce client ({n}, parc Wazuh "
+            avert.append(message("Manager partagé : la rule est limitée aux agents connus de ce client ({n}, endpoints "
                                  "et tickets). Un agent ajouté ensuite n'est pas couvert : régénérer le fichier.", n=len(agents)))
     niveau = NIVEAUX_4X[d.niveau_cible] if r.type == "niveau" else 0
     e = ET.Element("rule", {"id": str(numero), "level": str(niveau)})
@@ -152,7 +152,7 @@ def regle(r, *, numero: int, partage: bool, agents_client: set[str], description
     for c in d.champs:
         if not c.nom.startswith("data.") or len(c.nom) <= 5:
             raise NonGenerable("Champ « {champ} » : seuls les champs décodés de l'alerte (data.…) se comparent dans une "
-                               "règle Wazuh 4.x ; pour viser un agent, utiliser la liste des agents.", champ=c.nom)
+                               "rule Wazuh 4.x ; pour viser un agent, utiliser la liste des agents.", champ=c.nom)
         nom = c.nom[5:]
         option = STATIQUES.get(nom)
         if option is None:
@@ -178,11 +178,11 @@ def regle(r, *, numero: int, partage: bool, agents_client: set[str], description
         texte = f"Keryx {ref} : règle {rid} au niveau {niveau}{orig}"
         crit = criticite_initiale(niveau)
         if crit:
-            avert.append(message("L'alerte portera le numéro {numero} (règle Keryx) au lieu de {regle}, au niveau {niveau} : "
-                                 "ticket de criticité {criticite} dans Keryx.", numero=numero, regle=rid, niveau=niveau,
+            avert.append(message("L'alerte portera le numéro {numero} (rule Keryx) au lieu de {regle}, au niveau {niveau} : "
+                                 "ticket de criticality {criticite} dans Keryx.", numero=numero, regle=rid, niveau=niveau,
                                  criticite=crit))
         else:
-            avert.append(message("L'alerte portera le numéro {numero} (règle Keryx) au lieu de {regle}, au niveau {niveau} : "
+            avert.append(message("L'alerte portera le numéro {numero} (rule Keryx) au lieu de {regle}, au niveau {niveau} : "
                                  "pas de ticket dans Keryx.", numero=numero, regle=rid, niveau=niveau))
     elif r.type == "desactivation":
         texte = f"Keryx {ref} : règle {rid} désactivée"

@@ -199,7 +199,7 @@ def test_modification_du_nom_tracee_et_courriel_non_modifiable(app, db, world):
     adm = login(app, db, "admin")
     url = "/api/v1/admin/users/analyst_acme"
     r = adm.patch(url, json={"email": "b@acme.example", "display_name": "A. Nouveau"})
-    assert r.status_code == 422 and "courriel" in r.json()["detail"] and "SSO" in r.json()["detail"]
+    assert r.status_code == 422 and "mail" in r.json()["detail"] and "SSO" in r.json()["detail"]
     assert adm.patch(url, json={"email": None}).status_code == 422               # l'effacer est aussi une modification
     assert adm.patch(url, json={"email": ""}).status_code == 422
     assert adm.patch("/api/v1/admin/users/client_acme", json={"email": "c@acme.example"}).status_code == 422   # ni en ajouter un

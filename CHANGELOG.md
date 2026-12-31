@@ -4,6 +4,23 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+### Modifié
+
+- **Notifications** (ADR-0054) : une page à la place du petit panneau, avec deux listes, « À faire » et « Pour info ». Marquer lu ou
+  non lu, supprimer une ligne, une sélection ou toutes les lues, et annuler. Les échéances dépassées ne font plus une notification
+  chacune : un seul bandeau les compte. Migration 0051.
+- **Kanban des tickets** : il quitte le menu et devient une vue de la page Tickets, avec un choix « Liste / Kanban » qui garde la
+  recherche, le client, la severity et « Mes tickets ». L'adresse `/kanban` ne change pas.
+- **Endpoints** : nouveau nom de « Parc Wazuh » et de « Mon parc », dans le menu, les pages, le rapport PDF et l'export CSV
+  (`endpoints-CLIENT.csv`). La page est à l'adresse `/endpoints` ; `/parc` y renvoie. Les routes de l'API restent `/api/v1/parc`.
+- **Vocabulaire** : l'interface, les messages du serveur, les PDF et les messages d'on-call emploient les termes anglais : false
+  positive, severity, criticality, rule, tuning, threshold, on-call, escalation, heartbeat, burst, containment, raw alert, chain of
+  custody, post-mortem, hash, token, timestamp, indexer, decoder, audit log, dashboard, firewall, backup, password, mail. Les niveaux
+  s'affichent Critical, High, Medium et Low. Les champs de l'API et les valeurs enregistrées ne changent pas (`Critique`,
+  `Élevée`, `Moyenne`, `Faible`), sauf le texte des messages.
+- Plus aucun tiret cadratin dans Keryx, réponses de l'analyse LLM comprises ; `scripts/verif_depot.py` le contrôle sur tous les
+  fichiers. Les tickets déjà créés gardent leur titre.
+
 ### Dépendances
 
 - Images de base reconstruites en amont, versions inchangées : Python 3.12, Node 22, PostgreSQL 16.16 (kit et archivage continu), ClamAV 1.5.5. Outils de développement : globals 17.15.1, playwright-core 1.66.1, CodeQL Action 4.39.7 (GHSA-r4rr-x8p7-qv2x, exposition possible de jetons).

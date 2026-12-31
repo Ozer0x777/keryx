@@ -12,14 +12,14 @@ export default async ({ stack, BASE, check, login }) => {
   await m.waitForSelector('.stats-row .stat-filter')
   const cartes = await m.locator('.stats-row .stat-filter .stat-label').allInnerTexts()
   // Une seule rangée de tuiles : ce qui demande une action d'abord, les trois vues de priorisation comprises.
-  check(JSON.stringify(cartes) === JSON.stringify(['Critiques non assignés', 'En retard', 'À qualifier', 'En réponse', 'Critiques ouverts', 'REX en attente', 'En attente du client', 'Dossiers incomplets']), `tuiles sur une rangée, actions d'abord (${cartes.join(' | ')})`)
-  const carte = m.locator('.stats-row .stat-filter', { hasText: 'Critiques non assignés' })
+  check(JSON.stringify(cartes) === JSON.stringify(['Critical non assignés', 'En retard', 'À qualifier', 'En réponse', 'Critical ouverts', 'Post-mortem en attente', 'En attente du client', 'Dossiers incomplets']), `tuiles sur une rangée, actions d'abord (${cartes.join(' | ')})`)
+  const carte = m.locator('.stats-row .stat-filter', { hasText: 'Critical non assignés' })
   await until(async () => !(await carte.locator('strong').innerText()).includes('…'), 'compteur chargé')
   check(Number(await carte.locator('strong').innerText()) >= 1, 'critiques non assignés : le compteur compte le ticket critique')
   await carte.click()
   await m.waitForFunction(() => location.search.includes('critical_unassigned=1') && !location.search.includes('assignee') && !location.search.includes('severity'))
   check(await eventually(async () => await carte.getAttribute('aria-pressed') === 'true'), 'critiques non assignés : carte enfoncée, critère propre dans l\'URL, vue d\'assigné intacte')
-  const ouverts = m.locator('.stats .stat-filter', { hasText: 'Critiques ouverts' })
+  const ouverts = m.locator('.stats .stat-filter', { hasText: 'Critical ouverts' })
   check(await eventually(async () => await ouverts.getAttribute('aria-pressed') === 'false'), 'critiques non assignés : « Critiques ouverts » n\'est pas enfoncée en même temps')
   await until(async () => (await m.locator('tbody tr').count()) >= 1 && (await m.locator('tbody').innerText()).includes(made.ticket), 'la liste montre le ticket critique')
   // Une autre vue remplace celle-ci : plus d'assigné ni de gravité cachés

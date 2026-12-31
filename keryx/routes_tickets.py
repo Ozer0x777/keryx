@@ -137,10 +137,10 @@ def register(app, ctx) -> None:
         if (sort not in sort_cols and sort != "echeance") or order not in ("asc", "desc"):
             raise HTTPException(422, f"Tri attendu parmi : {', '.join([*sort_cols, 'echeance'])} ; ordre asc ou desc.")
         if severity and severity not in SEVERITIES:
-            raise HTTPException(422, f"Gravité attendue parmi : {', '.join(SEVERITIES)}.")
+            raise HTTPException(422, f"Severity attendue parmi : {', '.join(SEVERITIES)}.")
         criticites = [c.strip() for c in (criticite or "").split(",") if c.strip()]
         if any(c not in SEVERITIES for c in criticites):
-            raise HTTPException(422, f"Criticité attendue parmi : {', '.join(SEVERITIES)}.")
+            raise HTTPException(422, f"Criticality attendue parmi : {', '.join(SEVERITIES)}.")
         col = sort_cols.get(sort, Ticket.created_at)
         query = select(Ticket).where(Ticket.tenant_id.in_(ids)).order_by(col.asc() if order == "asc" else col.desc(),
                                                                        Ticket.id.desc())
@@ -334,7 +334,7 @@ def register(app, ctx) -> None:
         a = db.scalars(select(RawAlert).where(RawAlert.ticket_id == t.id).order_by(RawAlert.received_at, RawAlert.id)
                        .offset(position).limit(1)).first()
         if a is None:
-            raise HTTPException(404, "Aucune alerte brute à cette position : elle a pu être purgée par la rétention.")
+            raise HTTPException(404, "Aucune raw alert à cette position : elle a pu être purgée par la rétention.")
         audit.record(db, user.username, "ticket.read", "ticket", t.ref, t.tenant_id, {"alerte": a.wazuh_id or a.id})
         commit(db)
         return {"total": total, "position": position, "wazuh_id": a.wazuh_id, "recue_le": rfc3339(a.received_at),

@@ -59,7 +59,7 @@ def configuration(db: DbSession, settings: Settings, box, t: Tenant) -> wz.Index
     """Accès à l'indexeur du client pour lire ses findings, ou Refus. Refusé sans compte de lecture, quand un autre
     client peut lire les mêmes index sans source distincte, ou quand la source ne borne rien en Wazuh 5."""
     if not wz.context_configured(t):
-        raise Refus("L'indexeur Wazuh de ce client n'est pas réglé (adresse et compte de lecture).", "non_configure")
+        raise Refus("L'indexer Wazuh de ce client n'est pas réglé (adresse et compte de lecture).", "non_configure")
     if wz.source_conflict(db, t) is not None:
         raise Refus("Un autre client peut lire les mêmes index sans source Wazuh distincte pour chacun : la lecture des "
                     "alertes est refusée tant qu'un Admin n'a pas réglé la source (cluster ou groupe d'agents) de ces "
@@ -67,7 +67,7 @@ def configuration(db: DbSession, settings: Settings, box, t: Tenant) -> wz.Index
     try:
         return wz.pour_version(acces_indexeur(settings, box, t), "5", wz.FINDINGS_PATTERN, wz.groupes_des_autres(db, t))
     except wz.ConfigError as exc:
-        raise Refus(f"Réglage de l'indexeur refusé : {exc}", "reglage_refuse") from None
+        raise Refus(f"Réglage de l'indexer refusé : {exc}", "reglage_refuse") from None
 
 
 class VoieFindings(lecture_indexeur.Voie):
@@ -169,7 +169,7 @@ def _correspondances(db: DbSession, t: Tenant, cfg: wz.IndexerConfig) -> None:
     try:
         lues = w5.lire(s, [r.rule_id for r in autres])
     except (wa.ApiError, w5.Refus) as exc:
-        log.info("Wazuh 5 : correspondance des règles personnalisées non lue pour %s (%s)", t.key, getattr(exc, "reason", "refus"))
+        log.info("Wazuh 5 : correspondance des rules personnalisées non lue pour %s (%s)", t.key, getattr(exc, "reason", "refus"))
         return
     finally:
         s.close()

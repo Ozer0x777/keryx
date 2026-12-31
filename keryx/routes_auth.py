@@ -22,8 +22,8 @@ from .models import Session, WebAuthnCredential, User
 
 log = logging.getLogger("keryx")
 
-GENERIC_LOGIN_ERROR = "Identifiant ou mot de passe incorrect, ou compte temporairement verrouillé."
-SSO_ONLY_ERROR = "La connexion par mot de passe est désactivée : utilisez l'authentification unique (SSO)."
+GENERIC_LOGIN_ERROR = "Identifiant ou password incorrect, ou compte temporairement verrouillé."
+SSO_ONLY_ERROR = "La connexion par password est désactivée : utilisez l'authentification unique (SSO)."
 
 
 def _no_control_chars(v: str) -> str:
@@ -179,7 +179,7 @@ def register(app, ctx) -> None:
         ip = client_ip(request)
         s = _session_from_cookie(request, db)
         if s is None or s.stage != "password":
-            raise HTTPException(401, "Étape mot de passe requise.")
+            raise HTTPException(401, "Étape password requise.")
         user = db.get(User, s.user_id)
         if user is None or not user.active or user.enrolled:
             raise HTTPException(409, "Aucun enrôlement en attente pour ce compte.")
@@ -221,7 +221,7 @@ def register(app, ctx) -> None:
             commit(db)
             raise HTTPException(401, "Code de vérification invalide.")
         if security.verify_password(user.password_hash, body.new_password):
-            raise HTTPException(422, "Choisissez un mot de passe différent du mot de passe temporaire.")
+            raise HTTPException(422, "Choisissez un password différent du password temporaire.")
         user.password_hash = security.hash_password(body.new_password)
         plain, hashed = security.new_recovery_codes()
         user.recovery_codes, user.last_totp_step, user.enrolled = hashed, step, True
@@ -235,10 +235,10 @@ def register(app, ctx) -> None:
         ip = client_ip(request)
         s = _session_from_cookie(request, db)
         if s is None or s.stage != "password":
-            raise HTTPException(401, "Étape mot de passe requise.")
+            raise HTTPException(401, "Étape password requise.")
         user = db.get(User, s.user_id)
         if user is None or not user.active:
-            raise HTTPException(401, "Étape mot de passe requise.")
+            raise HTTPException(401, "Étape password requise.")
         jeton, compte = s.token_hash, user.id
         if not login_ip_limiter.allow(ip, db) or not login_user_limiter.allow(user.username.lower(), db):
             raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
@@ -250,7 +250,7 @@ def register(app, ctx) -> None:
         s = db.scalars(select(Session).where(Session.token_hash == jeton, Session.stage == "password")
                        .execution_options(populate_existing=True)).first()
         if user is None or not user.active or s is None:
-            raise HTTPException(401, "Étape mot de passe requise.")
+            raise HTTPException(401, "Étape password requise.")
         if not user.enrolled:
             raise HTTPException(401, "Enrôlement de la double authentification requis.")
         if sso_only(user):  # SSO imposé pendant qu'une session intermédiaire existait encore

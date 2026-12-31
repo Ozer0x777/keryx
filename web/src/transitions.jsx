@@ -11,14 +11,14 @@ export const needsConfirm = (target) => CONFIRMED_STEPS.includes(target)
 export async function confirmTransition(ask, { ref, client, target, send }) {
   if (target === 'faux_positif') {
     const r = await ask({
-      title: tr('Clore {ref} comme faux positif ?', { ref }),
+      title: tr('Clore {ref} comme false positive ?', { ref }),
       body: <>
-        <p>{tr("« Faux positif » est un état final : le ticket est clos, il ne pourra plus changer de statut ni être requalifié. Le verdict « Faux positif » doit avoir été enregistré dans la qualification.")}</p>
+        <p>{tr("« False positive » est un état final : le ticket est clos, il ne pourra plus changer de statut ni être requalifié. Le verdict « False positive » doit avoir été enregistré dans la qualification.")}</p>
         <p>{tr("Le client {client} verra le changement de statut, mais pas le motif ci-dessous : il reste interne et figure au registre des actions.", { client })}</p>
       </>,
-      fields: [{ name: 'reason', type: 'textarea', label: tr('Motif du faux positif (interne)'), minLength: 10, maxLength: 1000,
+      fields: [{ name: 'reason', type: 'textarea', label: tr('Motif du false positive (interne)'), minLength: 10, maxLength: 1000,
         hint: tr("Pourquoi l'alerte n'est pas un incident : ce qui a été vérifié et la conclusion.") }],
-      confirm: tr('Clore comme faux positif'), danger: true,
+      confirm: tr('Clore comme false positive'), danger: true,
       action: ({ reason }) => send(reason),
     })
     return !!r
@@ -27,9 +27,9 @@ export async function confirmTransition(ask, { ref, client, target, send }) {
     title: tr('Passer {ref} au statut « {s} » ?', { ref, s: STATUS[target].label }),
     body: <>
       <p>{tr('Le client {client} voit ce changement de statut dans son portail.', { client })}</p>
-      {target === 'en_reponse' && <p>{tr("Le ticket passe en phase de réponse : confinement, éradication et rétablissement. Le verdict ne pourra plus changer.")}</p>}
-      {target === 'cloture' && <p>{tr("Le ticket sort de la phase de réponse : seule l'étape du retour d'expérience peut suivre, et un incident Élevé ou Critique reste en attente de ce retour d'expérience tant qu'il n'est pas rédigé.")}</p>}
-      {target === 'retour_experience' && <p>{tr("Le retour d'expérience est l'étape finale : le ticket sera figé.")}</p>}
+      {target === 'en_reponse' && <p>{tr("Le ticket passe en phase de réponse : containment, éradication et rétablissement. Le verdict ne pourra plus changer.")}</p>}
+      {target === 'cloture' && <p>{tr("Le ticket sort de la phase de réponse : seule l'étape du post-mortem peut suivre, et un incident High ou Critical reste en attente de ce post-mortem tant qu'il n'est pas rédigé.")}</p>}
+      {target === 'retour_experience' && <p>{tr("Le post-mortem est l'étape finale : le ticket sera figé.")}</p>}
     </>,
     confirm: tr('Passer au statut « {s} »', { s: STATUS[target].label }), danger: target !== 'en_reponse',
     action: () => send(),

@@ -23,22 +23,26 @@ export default async ({ stack, BASE, check, login }) => {
   const sec = m.locator('section[aria-label="Qualification"]')
   // choix vide d'une liste ; la liste doit exister, sinon le contrôle ne prouverait rien
   const vides = async (label) => { const l = sec.locator('label', { hasText: label }).locator('select'); await l.waitFor({ state: 'attached' }); return l.locator('option[value=""]').count() }
-  check(await sec.getByRole('radio', { name: /non avéré/ }).isChecked() && await vides('Dommages') === 0, 'qualification : verdict coché, plus de « — » une fois verdict et dommages enregistrés')
+  check(await sec.getByRole('radio', { name: /non avéré/ }).isChecked() && await vides('Dommages') === 0, 'qualification : verdict coché, plus de « - » une fois verdict et dommages enregistrés')
   const nouveau = await ingest(stack.seeds.apiKey, 'e2e-revue-3', '203')
   await m.goto(`${BASE}/tickets/${nouveau}`)
   await unfold(m, 'Qualification')
   check(await sec.locator('input[type=radio]:checked').count() === 0 && await vides('Dommages') === 1, 'qualification : aucun verdict coché, choix vide proposé tant que rien n\'est enregistré')
 
-  // 2. Cloche : après « Tout marquer comme lu », la réponse suivante du client recharge encore la fiche ouverte
+  // 2. Notifications : après « Marquer lu », la réponse suivante du client recharge encore la fiche ouverte
   check((await post(m, `/api/v1/tickets/${repondu}/assign`, { username: 'analyste' })).ok(), `${repondu} affecté à l'analyste`)
   const a = await login('analyste')
   await a.clock.install()
   await a.goto(`${BASE}/tickets/${repondu}`)
   await a.waitForSelector('.bell-count')
-  await a.locator('.bell-btn').click()
-  await a.getByRole('button', { name: 'Tout marquer comme lu' }).click()
+  await a.locator('.nav-link.bell').click()
+  await a.waitForSelector('.notifs')
+  for (const liste of await a.locator('.notifs').all()) {
+    if (await liste.getByLabel('Tout choisir').count()) { await liste.getByLabel('Tout choisir').check(); await liste.getByRole('button', { name: 'Marquer lu', exact: true }).click() }
+  }
   await until(async () => await a.locator('.bell-count').count() === 0, 'cloche à zéro')
-  await a.keyboard.press('Escape')
+  await a.goBack()
+  await a.waitForSelector('.ticket-head')
   const c = await login('client')
   const rep = await post(c, `/api/v1/tickets/${repondu}/comments`, { body_html: '<p>Réponse du client après lecture e2e</p>', visible_client: true })
   check(rep.status() === 201, 'le client répond sur le ticket')

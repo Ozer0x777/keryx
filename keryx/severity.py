@@ -39,6 +39,9 @@ def gravite(dommages: str, importance: str, grid: dict | None = None) -> str:
     return g[dommages][importance]
 
 
+# Libellés affichés : les valeurs enregistrées restent en français (base, API, IODEF).
+LIBELLES = {"Faible": "Low", "Moyenne": "Medium", "Élevée": "High", "Critique": "Critical"}
+
 _RANK = {"Faible": 1, "Moyenne": 2, "Élevée": 3, "Critique": 4}
 
 
@@ -97,3 +100,8 @@ def importance_equipement(tenant, agent_name: str | None, label: str | None = No
 
 def is_rex_required(severity: str | None) -> bool:
     return severity in ("Élevée", "Critique")
+
+
+def niveau(valeur: str | None) -> str | None:
+    """Libellé affiché d'une severity ou d'une criticality ; la valeur enregistrée ne change pas."""
+    return LIBELLES.get(valeur, valeur)

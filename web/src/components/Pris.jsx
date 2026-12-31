@@ -24,25 +24,25 @@ export const CHAMPS = {
   ],
   comprehension: [
     ['attaquant_present', tr("L'attaquant est-il toujours présent ?"), 'choix', PRESENCE],
-    ['mo_compromission_initiale', tr('Mode opératoire : compromission initiale'), 'texte'], ['mo_maintien', tr('Mode opératoire : maintien dans le SI'), 'texte'],
-    ['mo_dissimulation', tr('Mode opératoire : dissimulation'), 'texte'], ['mo_cartographie', tr('Mode opératoire : cartographie du SI'), 'texte'],
-    ['mo_elevation_privileges', tr('Mode opératoire : élévation de privilèges'), 'texte'], ['mo_controle', tr('Mode opératoire : contrôle des ressources compromises'), 'texte'],
-    ['mo_collecte', tr("Mode opératoire : collecte d'informations"), 'texte'], ['mo_exfiltration', tr("Mode opératoire : exfiltration d'informations"), 'texte'],
+    ['mo_compromission_initiale', tr('Modus operandi : initial compromise'), 'texte'], ['mo_maintien', tr('Modus operandi : maintien dans le SI'), 'texte'],
+    ['mo_dissimulation', tr('Modus operandi : dissimulation'), 'texte'], ['mo_cartographie', tr('Modus operandi : cartographie du SI'), 'texte'],
+    ['mo_elevation_privileges', tr('Modus operandi : élévation de privilèges'), 'texte'], ['mo_controle', tr('Modus operandi : contrôle des ressources compromises'), 'texte'],
+    ['mo_collecte', tr("Modus operandi : collecte d'informations"), 'texte'], ['mo_exfiltration', tr("Modus operandi : exfiltration d'informations"), 'texte'],
     ['potentiel_attaque', tr("Potentiel d'attaque estimé"), 'texte'], ['niveau_menace', tr('Niveau de menace estimé'), 'choix', MENACE],
     ['objectifs_attaquant', tr("Objectifs supposés de l'attaquant"), 'texte'],
-    ['vecteur_initial', tr('Vecteur initial de compromission'), 'texte'], ['privileges_obtenus', tr("Niveau de privilège obtenu par l'attaquant"), 'texte'],
+    ['vecteur_initial', tr('Initial access vector'), 'texte'], ['privileges_obtenus', tr("Niveau de privilège obtenu par l'attaquant"), 'texte'],
     ['ressources_compromises', tr('Ressources compromises'), 'texte'], ['comptes_compromis', tr("Comptes compromis, en particulier d'administration"), 'texte'],
   ],
   rapport: [
     ['qualifiee', tr('Prestation qualifiée'), 'oui_non'], ['niveau', tr('Niveau de qualification'), 'choix', { substantiel: tr('Substantiel'), eleve: tr('Élevé') }],
     ['activites', tr('Activités de réponse'), 'multi', { REC: 'REC', INV: 'INV', CODE: 'CODE', PCI: 'PCI', CRISE: 'CRISE' }],
     ['analyse', tr("Type d'analyse"), 'multi', { systeme: tr('Système'), reseau: tr('Réseau') }],
-    ['objectifs', tr('Objectifs'), 'texte'], ['criteres', tr('Critères'), 'texte'], ['perimetre_prestation', tr('Périmètre de la prestation'), 'texte'],
+    ['objectifs', tr('Objectifs'), 'texte'], ['criteres', tr('Critères'), 'texte'], ['perimetre_prestation', tr('Scope de la prestation'), 'texte'],
     ['modalites', tr('Modalités particulières'), 'texte'], ['dates_lieux', tr('Dates et lieux de la prestation'), 'texte'],
     ['documents', tr('Documents de référence (référence, version, date)'), 'texte'],
     ['synthese_manageriale', tr('Synthèse managériale (compréhensible par un non-expert)'), 'texte'],
-    ['risques_critiques', tr('Risques critiques'), 'texte'], ['endiguement_recommande', tr("Principales mesures d'endiguement recommandées"), 'texte'],
-    ['reserves', tr('Réserves sur les résultats'), 'texte'], ['ioc_recherches', tr('Indicateurs de compromission recherchés'), 'texte'],
+    ['risques_critiques', tr('Risques critiques'), 'texte'], ['endiguement_recommande', tr("Principales mesures de containment recommandées"), 'texte'],
+    ['reserves', tr('Réserves sur les résultats'), 'texte'], ['ioc_recherches', tr('Indicators of compromise recherchés'), 'texte'],
     ['elements_collectes', tr('Éléments collectés et analysés'), 'texte'], ['resultats', tr('Résultats des activités de réponse'), 'texte'],
     ['actions_a_poursuivre', tr('[Crise] Actions à initier ou à poursuivre'), 'texte'], ['points_amelioration', tr('[Crise] Points positifs et à améliorer'), 'texte'],
   ],
@@ -131,7 +131,7 @@ export function Mesures({ t, enc, run, isClient, open }) {
   const liste = t.mesures || []
   if (isClient && liste.length === 0) return null
   return (
-    <Section id="mesures" filled={liste.length > 0} title={tr("Mesures d'endiguement et procédures d'urgence")} summary={liste.filter((m) => m.etat === 'proposee').length ? <span className="pill warn">{tr('{n} à décider', { n: liste.filter((m) => m.etat === 'proposee').length })}</span> : (liste.length || null)}>
+    <Section id="mesures" filled={liste.length > 0} title={tr("Mesures de containment et procédures d'urgence")} summary={liste.filter((m) => m.etat === 'proposee').length ? <span className="pill warn">{tr('{n} à décider', { n: liste.filter((m) => m.etat === 'proposee').length })}</span> : (liste.length || null)}>
       <p className="field-hint">{isClient
         ? tr("Le SOC vous propose ces mesures pour contenir l'incident. La décision vous revient : acceptez ou refusez chacune.")
         : tr("Proposées au commanditaire, qui décide (PRIS VI.5.4) ; à réévaluer au fil de l'incident.")}</p>
@@ -160,7 +160,7 @@ export function Mesures({ t, enc, run, isClient, open }) {
         <div className="row wrap gap">
           <label>{tr('Nouvelle mesure')}<input value={libelle} maxLength={1000} onChange={(e) => setLibelle(e.target.value)} /></label>
           <label>{tr('Type')}<select value={type} onChange={(e) => setType(e.target.value)}>
-            <option value="endiguement">{tr('Endiguement')}</option><option value="urgence">{tr('Procédure d’urgence (bouton rouge)')}</option></select></label>
+            <option value="endiguement">{tr('Containment')}</option><option value="urgence">{tr('Procédure d’urgence (bouton rouge)')}</option></select></label>
           <button type="button" disabled={libelle.trim().length < 3} onClick={async () => { if (await track(() => run(() => api(`/tickets/${enc}/mesures`, { method: 'POST', json: { type, libelle } }), tr('Mesure proposée.')))) setLibelle('') }}>{tr('Proposer')}</button>
         </div>
       )}
@@ -182,10 +182,10 @@ export default function Pris({ t, enc, run, open }) {
         <Bloc t={t} enc={enc} run={run} bloc="posture" titre={tr('Posture')} editable={editable}
           aide={tr("En discrétion élevée, aucune recherche en source ouverte ne part de Keryx (VirusTotal refusé) ; à faire valider par le correspondant du commanditaire et à réviser.")} />
         <Bloc t={t} enc={enc} run={run} bloc="comprehension" titre={tr("Compréhension de l'incident")} editable={editable}
-          aide={tr('Synthèse tenue à jour (PRIS VI.5.3.e), complète la chronologie et le périmètre de la synthèse.')} />
+          aide={tr('Synthèse tenue à jour (PRIS VI.5.3.e), complète la chronologie et le scope de la synthèse.')} />
         <Mesures t={t} enc={enc} run={run} isClient={false} open={open} />
         <Bloc t={t} enc={enc} run={run} bloc="rapport" titre={tr("Cadre du rapport d'analyse")} editable={editable}
-          aide={tr("Champs du rapport d'analyse (PRIS VI.7) ; les registres, la synthèse, la crise et le retour d'expérience sont repris automatiquement.")} />
+          aide={tr("Champs du rapport d'analyse (PRIS VI.7) ; les registres, la synthèse, la crise et le post-mortem sont repris automatiquement.")} />
         <Equipe t={t} enc={enc} run={run} editable={editable} />
       </div>
     </section>

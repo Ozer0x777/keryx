@@ -110,7 +110,7 @@ function Fenetre({ cible, erreur: erreurInitiale, fermer, navigate, assigner, fa
   const commandes = [
     ...(cible ? [
       { id: 'assigner', texte: tr("M'assigner le ticket sélectionné"), touche: 'A', detail: cible, faire: () => assigner(cible).then(fermer, (e) => setErreur(e.message)) },
-      { id: 'faux-positif', texte: tr('Qualifier en faux positif'), touche: 'F', detail: cible, faire: () => { fermer(); fauxPositif(cible) } },
+      { id: 'faux-positif', texte: tr('Qualifier en false positive'), touche: 'F', detail: cible, faire: () => { fermer(); fauxPositif(cible) } },
     ] : []),
     { id: 'regrouper', texte: tr('Passer en vue regroupée'), touche: 'G', faire: () => {
       const sp = new URLSearchParams(file.split('?')[1] || ''); sp.set('groupe', sp.get('groupe') || 'regle'); aller(`/tickets?${sp}`)

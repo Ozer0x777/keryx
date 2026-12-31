@@ -199,7 +199,7 @@ def register(app, ctx) -> None:
         t = load_ticket(db, user, ref)
         ctx.require_open(t)
         if body.type not in ("endiguement", "urgence"):
-            raise HTTPException(422, "Type attendu : endiguement ou urgence.")
+            raise HTTPException(422, "Type attendu : containment ou urgence.")
         m = MesureEndiguement(ticket_id=t.id, tenant_id=t.tenant_id, type=body.type, libelle=body.libelle.strip(),
                               etat="proposee", cree_par=user.username, cree_le=utcnow())
         db.add(m)

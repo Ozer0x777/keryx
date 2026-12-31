@@ -39,7 +39,7 @@ from keryx.synchro_portail import create_sync_app
 
 from .conftest import ALERT_SSH_BRUTEFORCE, PASSWORD, _pg_database, ingest, login, session_de_test
 
-REG = {"description": "journal du pare-feu", "collected_at": "2026-11-20T10:00:00Z", "method": "export de l'équipement"}
+REG = {"description": "journal du firewall", "collected_at": "2026-11-20T10:00:00Z", "method": "export de l'équipement"}
 
 
 def zip_bytes(name="journal.txt", content=b"lignes de journal"):

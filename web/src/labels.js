@@ -1,14 +1,14 @@
 import { utcClock } from './dates.js'
 import { t } from './i18n.js'
 
-// Libellés et cycle de vie (miroir de keryx/workflow.py — le serveur reste l'autorité).
+// Libellés et cycle de vie (miroir de keryx/workflow.py - le serveur reste l'autorité).
 export const STATUS = {
   nouveau: { get label() { return t('Nouveau') }, color: '#1F5FD1', get phase() { return t('Détection et signalement') } },
   en_evaluation: { get label() { return t('En évaluation') }, color: '#B7791F', get phase() { return t('Évaluation et décision') } },
-  en_reponse: { get label() { return t('En réponse') }, color: '#B4232C', get phase() { return t('Confinement, éradication, rétablissement') } },
+  en_reponse: { get label() { return t('En réponse') }, color: '#B4232C', get phase() { return t('Containment, éradication, rétablissement') } },
   cloture: { get label() { return t('Clôturé') }, color: '#2F855A', get phase() { return t('Incident traité') } },
-  faux_positif: { get label() { return t('Faux positif') }, color: '#8D97A5', get phase() { return t('Clos après évaluation') } },
-  retour_experience: { get label() { return t("Retour d'exp.") }, color: '#5B3FC4', get phase() { return t('Tirer les enseignements') } },
+  faux_positif: { get label() { return t('False positive') }, color: '#8D97A5', get phase() { return t('Clos après évaluation') } },
+  retour_experience: { get label() { return t("Post-mortem") }, color: '#5B3FC4', get phase() { return t('Tirer les enseignements') } },
 }
 
 export const TRANSITIONS = {
@@ -23,9 +23,9 @@ export const TRANSITIONS = {
 export const KANBAN_COLUMNS = ['nouveau', 'en_evaluation', 'en_reponse', 'cloture', 'retour_experience']
 
 export const VERDICTS = {
-  get vrai_positif_avere() { return t('Vrai positif — incident avéré') },
-  get vrai_positif_non_avere() { return t('Vrai positif — non avéré') },
-  get faux_positif() { return t('Faux positif') },
+  get vrai_positif_avere() { return t('True positive - incident avéré') },
+  get vrai_positif_non_avere() { return t('True positive - non avéré') },
+  get faux_positif() { return t('False positive') },
 }
 export const DOMMAGES = { get limites() { return t('Limités') }, get significatifs() { return t('Significatifs') }, get graves() { return t('Graves') } }
 export const IMPORTANCES = { get standard() { return t('Standard') }, get sensible() { return t('Sensible') }, get vital() { return t('Vital') } }
@@ -41,7 +41,7 @@ export const MITRE_SOURCE = { get wazuh() { return t('Wazuh') }, get table() { r
 let modeDates = 'utc'
 export const setModeDates = (m) => { modeDates = m === 'local' ? 'local' : 'utc' }
 export function formatUtc(iso) {
-  if (!iso) return '—'
+  if (!iso) return '-'
   if (modeDates === 'local') {
     const d = new Date(iso)
     if (!Number.isNaN(d.getTime())) return d.toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' })

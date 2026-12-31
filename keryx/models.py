@@ -868,6 +868,8 @@ INBOX_KINDS_EQUIPE = ("assignation", "mention", "echeance", "reponse_client")
 # Portail client (C13) : décision attendue de lui, réponse du SOC, incident résolu ; chacun désactivable dans son profil.
 INBOX_KINDS_CLIENT = ("decision_attendue", "reponse_soc", "incident_resolu")
 INBOX_KINDS = INBOX_KINDS_EQUIPE + INBOX_KINDS_CLIENT
+# Celles qui attendent une action de leur destinataire, tant que le ticket est ouvert (ADR-0054).
+INBOX_KINDS_A_FAIRE = ("assignation", "mention", "reponse_client", "decision_attendue")
 
 
 class Observable(Base):
@@ -934,6 +936,8 @@ class InboxItem(Base):
     actor: Mapped[str | None] = mapped_column(String(120), nullable=True)
     dedup_key: Mapped[str | None] = mapped_column(String(120), nullable=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Supprimée par son destinataire (ADR-0054) : masquée, et rendue s'il annule. Propre à l'instance, comme la lecture.
+    supprimee_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class SavedFilter(Base):

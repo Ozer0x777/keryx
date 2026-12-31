@@ -17,11 +17,11 @@ export default function RafaleBanner() {
   if (items.length === 0) return null
   return (
     <div className="banner warn" role="status" data-testid="rafales">
-      <strong>{tr('Rafale de tickets :')}</strong>{' '}
+      <strong>{tr('Burst de tickets :')}</strong>{' '}
       {items.slice(0, 3).map((x, i) => <span key={x.client + x.rule_id}>{i > 0 && ' · '}
-        {tr('{c}, règle {r}, {n} tickets', { c: x.name, r: x.rule_id, n: x.tickets })}{' '}
+        {tr('{c}, rule {r}, {n} tickets', { c: x.name, r: x.rule_id, n: x.tickets })}{' '}
         <Link to={`/tickets?client=${encodeURIComponent(x.client)}&regle=${encodeURIComponent(x.rule_id)}`}
-          aria-label={tr('Voir les tickets de la règle {r} chez {c}', { r: x.rule_id, c: x.name })}>{tr('Voir')}</Link></span>)}
+          aria-label={tr('Voir les tickets de la rule {r} chez {c}', { r: x.rule_id, c: x.name })}>{tr('Voir')}</Link></span>)}
       {items.length > 3 && ` · ${tr('et {n} autre(s)', { n: items.length - 3 })}`}
     </div>
   )

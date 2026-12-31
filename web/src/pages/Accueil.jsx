@@ -70,10 +70,10 @@ export default function Accueil() {
       ) : <p className="banner ok">{tr("Rien n'attend votre réponse pour le moment.")}</p>}
       <section className="stats" aria-label={tr('Chiffres')}>
         <Link className={`card stat${c.attente ? ' hot' : ''}`} to="/tickets?a_decider=1"><span className="muted">{tr('Attendent votre réponse')}</span><strong>{c.attente}</strong></Link>
-        <Link className="card stat" to="/tickets?status=nouveau%2Cen_evaluation%2Cen_reponse"><span className="muted">{tr('En cours au SOC')}</span><strong>{c.en_cours}</strong><span className="muted small">{tr('dont {n} critique(s)', { n: c.critiques })}</span></Link>
+        <Link className="card stat" to="/tickets?status=nouveau%2Cen_evaluation%2Cen_reponse"><span className="muted">{tr('En cours au SOC')}</span><strong>{c.en_cours}</strong><span className="muted small">{tr('dont {n} critical', { n: c.critiques })}</span></Link>
         <Link className="card stat" to="/tickets?status=cloture%2Cretour_experience%2Cfaux_positif"><span className="muted">{tr('Résolus ce mois-ci')}</span><strong>{c.resolus_mois}</strong>
           <span className="muted small">{c.delai_moyen_h == null ? '' : tr('en {d} en moyenne', { d: dureeLisible(c.delai_moyen_h * 3600) })}</span></Link>
-        <Link className="card stat" to="/parc"><span className="muted">{tr('Machines surveillées')}</span><strong>{d.parc.total}</strong><span className="muted small">{tr('{n} hors ligne', { n: d.parc.hors_ligne.length })}</span></Link>
+        <Link className="card stat" to="/endpoints"><span className="muted">{tr('Machines surveillées')}</span><strong>{d.parc.total}</strong><span className="muted small">{tr('{n} hors ligne', { n: d.parc.hors_ligne.length })}</span></Link>
       </section>
       <div className="grid2 dash">
         <section className="card section" aria-label={tr('Dernières nouvelles du SOC')}>
@@ -85,12 +85,12 @@ export default function Accueil() {
             ))}</ul>
           )}
         </section>
-        <section className="card section" aria-label={tr('Votre parc')}>
-          <h2>{tr('Votre parc')}</h2>
-          {d.parc.total === 0 ? <p className="muted">{tr("Le relevé du parc n'est pas activé pour votre organisation.")}</p> : d.parc.hors_ligne.length === 0
+        <section className="card section" aria-label={tr('Vos endpoints')}>
+          <h2>{tr('Vos endpoints')}</h2>
+          {d.parc.total === 0 ? <p className="muted">{tr("Le relevé des endpoints n'est pas activé pour votre organisation.")}</p> : d.parc.hors_ligne.length === 0
             ? <p>{tr('Vos {n} machines remontent leurs événements au SOC.', { n: d.parc.total })}</p>
             : <p>{tr('{n} machine(s) ne répondent plus : leurs alertes n\'arrivent plus au SOC.', { n: d.parc.hors_ligne.length })} <span className="mono small">{d.parc.hors_ligne.join(', ')}</span></p>}
-          <Link to="/parc">{tr('Voir le parc')}</Link>
+          <Link to="/endpoints">{tr('Voir les endpoints')}</Link>
         </section>
       </div>
     </>

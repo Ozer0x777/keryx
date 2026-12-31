@@ -9,7 +9,7 @@ const client = (plus) => ({ client: 'ACME', active: true, concerne: true, wazuh5
 test('état du rattrapage d\'un client : le plus grave l\'emporte', () => {
   assert.equal(rattrapageEtat(null), null)
   assert.equal(rattrapageEtat(client({ concerne: false, wazuh5: true, active: false })), 'sans objet : client en Wazuh 5')
-  assert.equal(rattrapageEtat(client({ concerne: false })), "sans objet : l'indexeur n'est pas réglé")
+  assert.equal(rattrapageEtat(client({ concerne: false })), "sans objet : l'indexer n'est pas réglé")
   assert.equal(rattrapageEtat(client({ active: false, erreur: 'x' })), 'coupé')
   assert.equal(rattrapageEtat(client({ erreur: 'indexeur injoignable' })), 'en échec')
   assert.equal(rattrapageEtat(client({ lu_le: null })), 'en attente du premier passage')

@@ -158,7 +158,7 @@ def rejouer(app, db: DbSession, s: dict, contenu: bytes | None):
     if t is None:
         raise HTTPException(404, "Ticket inconnu de la console.")
     if t.tenant_id not in [x.id for x in user.tenants]:
-        raise HTTPException(404, "Ticket hors du périmètre du compte.")
+        raise HTTPException(404, "Ticket hors du scope du compte.")
     method, path = OPERATIONS[s["op"]]
     endpoint = _route(app, method, path).endpoint
     p = dict(s["params"])
@@ -184,7 +184,7 @@ def rejouer(app, db: DbSession, s: dict, contenu: bytes | None):
         raise HTTPException(422, "Saisie invalide : champs absents, mal formés ou hors bornes.") from None
     if s["op"] == "piece":
         if contenu is None or hashlib.sha256(contenu).hexdigest() != depot.sha256:
-            raise HTTPException(422, "Contenu de la pièce absent ou empreinte différente de celle du portail.")
+            raise HTTPException(422, "Contenu de la pièce absent ou hash différent de celle du portail.")
         # « rejeu_portail » : dispense de la limite de débit des dépôts, déjà appliquée sur le portail (upload_attachment).
         req = Request({"type": "http", "method": "POST", "path": "/", "query_string": b"", "state": {"rejeu_portail": True},
                        "headers": [(b"content-length", str(len(contenu) + 1024).encode())]})
@@ -1003,7 +1003,7 @@ def motif_erreur(exc: Exception) -> str:
     if isinstance(exc, PortailAExaminer):
         return str(exc)
     if isinstance(exc, ArchiveIllisible):
-        return ("Dépôt isolé illisible : mot de passe de quarantaine différent entre la console et le portail, "
+        return ("Dépôt isolé illisible : password de quarantaine différent entre la console et le portail, "
                 "ou archive altérée.")
     if isinstance(exc, RuntimeError):
         return "Certificats de synchronisation absents ou illisibles dans la console."

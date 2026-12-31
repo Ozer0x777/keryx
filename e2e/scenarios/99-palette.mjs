@@ -7,7 +7,7 @@ export default async ({ BASE, check, login, stack, sql }) => {
   const r1 = (await send(alerte('pa1', 'srv-palette-081'))).ticket
   const r2 = (await send(alerte('pa2', 'srv-palette-082'))).ticket
   const m = await login('analyste')
-  await m.goto(`${BASE}/parc`)
+  await m.goto(`${BASE}/endpoints`)
   await m.locator('main h1').first().waitFor()
   const pal = m.locator('dialog.palette')
   await m.keyboard.press('Control+k')
@@ -25,7 +25,7 @@ export default async ({ BASE, check, login, stack, sql }) => {
 
   await m.keyboard.press('g')
   check(await eventually(async () => (await m.locator('tr.file-groupe').count()) === 1 && (await m.locator('tr.file-groupe').innerText()).includes('100980')), 'touche g : file regroupée par règle')
-  await m.getByRole('button', { name: 'Regroupé par : Règle' }).click()
+  await m.getByRole('button', { name: 'Regroupé par : Rule' }).click()
   await m.getByRole('button', { name: 'Machine', exact: true }).click()
   check(await eventually(async () => (await m.locator('tr.file-groupe').count()) === 2), 'regroupée par machine')
 

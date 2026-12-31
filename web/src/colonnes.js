@@ -5,16 +5,16 @@ export const COLONNES = [
   { id: 'vu', label: 'Dern. occ.', tri: 'last_seen', largeur: 104 },
   { id: 'incident', label: 'Incident', fixe: true },
   { id: 'machine', label: 'Machine', largeur: 118 },
-  { id: 'regle', label: 'Règle', largeur: 74 },
+  { id: 'regle', label: 'Rule', largeur: 74 },
   { id: 'client', label: 'Client', largeur: 78 },
-  { id: 'criticite', label: 'Criticité', tri: 'criticite', largeur: 92 },
+  { id: 'criticite', label: 'Criticality', tri: 'criticite', largeur: 92 },
   { id: 'statut', label: 'Statut', tri: 'status', largeur: 124 },
   { id: 'echeance', label: 'Échéance', tri: 'echeance', largeur: 118 },
   { id: 'assigne', label: 'Assigné', largeur: 46 },
 ]
 export const LARGEUR_MIN = 46
 export const LARGEUR_MAX = 600
-export const INCIDENT_MIN = 190
+export const INCIDENT_MIN = 168
 const CLE = 'keryx_colonnes'
 const borne = (n) => Math.min(LARGEUR_MAX, Math.max(LARGEUR_MIN, Math.round(n)))
 

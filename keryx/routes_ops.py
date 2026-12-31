@@ -265,7 +265,7 @@ def register(app, ctx) -> None:
         label: dict[str, str] = {}
         if is_admin:
             # L'Admin reçoit un décompte par règle sur tous les clients, sans contenu de ticket : hors de sa portée.
-            with portee.systeme(db, "propositions MITRE : décompte par règle, pour l'Admin"):
+            with portee.systeme(db, "propositions MITRE : décompte par rule, pour l'Admin"):
                 lignes = db.execute(q.limit(20000)).all()
         else:
             lignes = db.execute(q.limit(20000)).all()

@@ -24,7 +24,7 @@ export function untilUtc(iso, now = Date.now()) {
 
 // Durée lisible à partir de secondes : « 45 s », « 12 min », « 2 h 14 min », « 6 j 19 h ». Arrondie, jamais négative.
 export function dureeLisible(seconds) {
-  if (seconds == null || Number.isNaN(seconds)) return '—'
+  if (seconds == null || Number.isNaN(seconds)) return '-'
   const s = Math.max(0, Math.round(seconds))
   if (s < 60) return `${s} s`
   const min = Math.round(s / 60)

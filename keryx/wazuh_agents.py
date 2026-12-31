@@ -85,7 +85,7 @@ class ApiConfig:
 
 
 def _api_message(exc: wz.IndexerError) -> ApiError:
-    text = exc.message.replace("L'indexeur Wazuh", "L'API du manager Wazuh").replace("l'indexeur Wazuh", "l'API du manager Wazuh")
+    text = exc.message.replace("L'indexer Wazuh", "L'API du manager Wazuh").replace("l'indexer Wazuh", "l'API du manager Wazuh")
     return ApiError(text, exc.reason)
 
 
@@ -205,7 +205,7 @@ def fetch(cfg: ApiConfig) -> Snapshot:
             raise ApiError(f"L'API du manager Wazuh a répondu par une erreur à l'authentification ({status}).", f"statut_{status}")
         token = (_json(data, "authentification").get("data") or {}).get("token")
         if not isinstance(token, str) or not token or len(token) > 8192 or any(c in token for c in "\r\n "):
-            raise ApiError("L'API du manager Wazuh n'a pas renvoyé de jeton utilisable.", "jeton")
+            raise ApiError("L'API du manager Wazuh n'a pas renvoyé de token utilisable.", "jeton")
         bearer = {"Authorization": f"Bearer {token}"}
         status, data = call("GET", "/", bearer)
         manager = version_of((_json(data, "version").get("data") or {}).get("api_version")) if status == 200 else None
@@ -272,9 +272,9 @@ def last_events(cfg: wz.IndexerConfig, agent_ids: list[str]) -> dict[str, dateti
         try:
             out.update(_last_events_batch(cfg, agent_ids[i:i + EVENT_BATCH]))
         except TimeoutError as exc:
-            raise wz.IndexerError(503, "L'indexeur Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
+            raise wz.IndexerError(503, "L'indexer Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
         except (OSError, http.client.HTTPException) as exc:
-            raise wz.IndexerError(503, "La connexion à l'indexeur Wazuh a été interrompue.", "connexion") from exc
+            raise wz.IndexerError(503, "La connexion à l'indexer Wazuh a été interrompue.", "connexion") from exc
     return out
 
 
@@ -297,15 +297,15 @@ def _last_events_batch(cfg: wz.IndexerConfig, agent_ids: list[str]) -> dict[str,
                                     {"Authorization": f"Basic {basic}", "Content-Type": "application/json"},
                                     json.dumps(body).encode("utf-8"), deadline)
     except ApiError as exc:
-        raise wz.IndexerError(502, exc.message.replace("l'API du manager Wazuh", "l'indexeur Wazuh").replace("L'API du manager Wazuh", "L'indexeur Wazuh"), exc.reason) from exc
+        raise wz.IndexerError(502, exc.message.replace("l'API du manager Wazuh", "l'indexer Wazuh").replace("L'API du manager Wazuh", "L'indexer Wazuh"), exc.reason) from exc
     finally:
         sock.close()
     if status != 200:
-        raise wz.IndexerError(502, f"L'indexeur Wazuh a répondu par une erreur ({status}).", f"statut_{status}")
+        raise wz.IndexerError(502, f"L'indexer Wazuh a répondu par une erreur ({status}).", f"statut_{status}")
     try:
         buckets = json.loads(data)["aggregations"]["agents"]["buckets"]
     except (ValueError, KeyError, TypeError) as exc:
-        raise wz.IndexerError(502, "La réponse de l'indexeur Wazuh n'est pas une agrégation attendue.", "reponse_invalide") from exc
+        raise wz.IndexerError(502, "La réponse de l'indexer Wazuh n'est pas une agrégation attendue.", "reponse_invalide") from exc
     wanted, out = set(agent_ids), {}
     for b in buckets if isinstance(buckets, list) else []:
         if not isinstance(b, dict) or str(b.get("key")) not in wanted:     # agent hors de la demande : écarté

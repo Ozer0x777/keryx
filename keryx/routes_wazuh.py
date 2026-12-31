@@ -66,7 +66,7 @@ def register(app, ctx) -> None:
         session = object_session(tenant)
         if session is None or wz.source_conflict(session, tenant) is not None:
             # Réglage antérieur à ADR-0031 : indexeur partagé sans source propre à chaque client. Rien n'est lu.
-            raise HTTPException(409, "Un autre client lit un indexeur Wazuh dont les index peuvent recouvrir ceux de ce client, "
+            raise HTTPException(409, "Un autre client lit un indexer Wazuh dont les index peuvent recouvrir ceux de ce client, "
                                      "sans source Wazuh distincte pour chacun : un Admin doit régler les sources "
                                      "(manager ou cluster) de ces clients.")
         try:
@@ -74,10 +74,10 @@ def register(app, ctx) -> None:
             username = box.decrypt(tenant.wazuh_indexer_user, f"wazuh_indexer_user:{tenant.id}")
             password = box.decrypt(tenant.wazuh_indexer_password, f"wazuh_indexer_password:{tenant.id}")
         except wz.ConfigError as exc:   # réglage devenu inacceptable (règle de sortie durcie depuis la saisie)
-            raise HTTPException(409, f"Le réglage de l'indexeur Wazuh de ce client est refusé : {exc}") from None
+            raise HTTPException(409, f"Le réglage de l'indexer Wazuh de ce client est refusé : {exc}") from None
         except Exception:  # noqa: BLE001 - clé maîtresse changée : le compte n'est plus déchiffrable
             log.error("Contexte Wazuh : compte de lecture indéchiffrable pour le client %s", tenant.key)
-            raise HTTPException(409, "Le compte de lecture de l'indexeur Wazuh n'est plus lisible : un Admin doit le ressaisir.") from None
+            raise HTTPException(409, "Le compte de lecture de l'indexer Wazuh n'est plus lisible : un Admin doit le ressaisir.") from None
         cfg = wz.IndexerConfig(endpoint=endpoint, username=username, password=password,
                                tls_verify=tenant.wazuh_tls_verify, ca_pem=tenant.wazuh_ca_pem,
                                index_pattern=tenant.wazuh_index_pattern or wz.DEFAULT_INDEX_PATTERN,
@@ -101,7 +101,7 @@ def register(app, ctx) -> None:
         if not user_limiter.allow(user.id, db) or not client_limiter.allow(tenant.id, db):
             raise HTTPException(429, "Trop de récupérations de contexte, réessayez dans une minute.")
         alert_id, alert_at, payload = wz.origin_alert(db, t)
-        origin = "alerte brute conservée" if payload is not None else "ticket (alerte brute non conservée)"
+        origin = "raw alert conservée" if payload is not None else "ticket (raw alert non conservée)"
         pivot = alert_at or as_utc(t.detected_at)
         alert_entry = wz.alert_entry(payload) if payload is not None else wz.entry_from_source({
             "timestamp": pivot.isoformat(), "rule": {"id": t.rule_id, "level": t.rule_level, "description": t.rule_description},
@@ -114,13 +114,13 @@ def register(app, ctx) -> None:
             # Wazuh 5 : l'événement d'origine du finding est écarté du voisinage (il est affiché à part).
             found = wz.fetch(cfg, agent_id, pivot, wz.origin_event_id(payload) or alert_id, body.before, body.after)
         except wz.IndexerError as exc:
-            log.warning("Contexte Wazuh : lecture de l'indexeur du client %s en échec (%s)", tenant_key, exc.reason)
+            log.warning("Contexte Wazuh : lecture de l'indexer du client %s en échec (%s)", tenant_key, exc.reason)
             audit.record(db, user.username, "ticket.wazuh_context_failed", "ticket", ticket_ref, tenant_id,
                          {**window, "erreur": exc.reason})
             commit(db)
             raise HTTPException(exc.status, exc.message) from None
         if found.dropped:
-            log.warning("Contexte Wazuh : %d événement(s) hors périmètre écarté(s) pour le client %s", found.dropped, tenant_key)
+            log.warning("Contexte Wazuh : %d événement(s) hors scope écarté(s) pour le client %s", found.dropped, tenant_key)
         doc = wz.build_document(ticket_ref=ticket_ref, client_key=tenant_key, fetched_at=utcnow(), fetched_by=user.username,
                                 cfg=cfg, agent_id=agent_id, alert_id=alert_id, alert_at=pivot, alert_source=origin,
                                 alert_entry=alert_entry, before=body.before, after=body.after, context=found)
@@ -184,9 +184,9 @@ def register(app, ctx) -> None:
             db.add(a)
             db.flush()
             db.add(CustodyEvent(attachment_id=a.id, actor=user.username, action="depot",
-                                reason="jeu lu par Keryx dans l'indexeur Wazuh, conservé à la demande de l'analyste"))
+                                reason="jeu lu par Keryx dans l'indexer Wazuh, conservé à la demande de l'analyste"))
             ctx.event(db, t, user, "piece_jointe", {"id": a.id, "fichier": a.filename, "sha256": a.sha256,
-                                                    "antivirus": status, "origine": "indexeur Wazuh"})
+                                                    "antivirus": status, "origine": "indexer Wazuh"})
             audit.record(db, user.username, "ticket.wazuh_context_keep", "ticket", t.ref, t.tenant_id,
                          {"piece": a.id, "sha256": digest, "before": requested.get("before"), "after": requested.get("after"),
                           "resultats": count})

@@ -18,15 +18,15 @@ export default async ({ BASE, check, login, stack }) => {
 
   const m = await login('manager')
   await m.goto(`${BASE}/pilotage`)
-  const bloc = m.locator('section[aria-label="Délai d\'acquittement"]')
-  const vu = await eventually(async () => (await bloc.count()) === 1 && /critique/i.test(await bloc.innerText()), 10000)
+  const bloc = m.locator('section[aria-label="Délai d\'acknowledgement"]')
+  const vu = await eventually(async () => (await bloc.count()) === 1 && /critical/i.test(await bloc.innerText()), 10000)
   check(vu, "pilotage : délai d'acquittement par criticité")
 
   const rapport = async () => (await m.request.get(`${BASE}/api/v1/reports/period?client=ACME`)).json()
   check(!('acquittement' in await rapport()), 'rapport client : délai absent par défaut')
   await m.goto(`${BASE}/politique`)
   const acme = m.locator('section[aria-label="Acme Industrie"]')
-  await acme.getByLabel(/Inclure le délai d'acquittement/).check()
+  await acme.getByLabel(/Inclure le délai d'acknowledgement/).check()
   await acme.getByRole('button', { name: 'Enregistrer' }).click()
   check(await eventually(async () => 'acquittement' in await rapport()), 'rapport client : délai présent une fois activé par le manager')
 }

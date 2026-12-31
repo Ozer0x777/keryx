@@ -58,7 +58,7 @@ def register(app, ctx) -> None:
     def register_begin(body: RegisterBeginIn, request: Request, user: User = Depends(current_user),
                        db: DbSession = Depends(get_db)):
         if not security.verify_password(user.password_hash, body.password):
-            raise HTTPException(403, "Mot de passe incorrect.")
+            raise HTTPException(403, "Password incorrect.")
         options = generate_registration_options(
             rp_id=host, rp_name="Keryx", user_id=user.id.encode(), user_name=user.username,
             user_display_name=user.display_name,
@@ -106,12 +106,12 @@ def register(app, ctx) -> None:
     def pending(request: Request, db: DbSession) -> tuple[Session, User]:
         s = ctx.session_from_cookie(request, db)
         if s is None or s.stage != "password":
-            raise HTTPException(401, "Étape mot de passe requise.")
+            raise HTTPException(401, "Étape password requise.")
         user = db.get(User, s.user_id)
         if user is None or not user.active or not user.enrolled:
-            raise HTTPException(401, "Étape mot de passe requise.")
+            raise HTTPException(401, "Étape password requise.")
         if ctx.sso_only(user):  # SSO obligatoire : pas de second facteur local pour un compte non Admin
-            raise HTTPException(403, "La connexion par mot de passe est désactivée : utilisez l'authentification unique (SSO).")
+            raise HTTPException(403, "La connexion par password est désactivée : utilisez l'authentification unique (SSO).")
         ip = ctx.client_ip(request)
         # La session de la requête est passée au limiteur : elle tient déjà le verrou SQLite (voir DbRateLimiter).
         if not ctx.login_ip_limiter.allow(ip, db) or not ctx.login_user_limiter.allow(user.username.lower(), db):

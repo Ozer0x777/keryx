@@ -164,7 +164,7 @@ def parse_proxy(value: str | None) -> str | None:
 def gui_url(digest: str) -> str:
     """Adresse de la fiche du fichier sur le site de VirusTotal : hôte officiel et empreinte validée, rien d'autre."""
     if hash_kind(digest) is None:
-        raise ValueError("empreinte invalide")
+        raise ValueError("hash invalide")
     return GUI_FILE_URL + digest
 
 
@@ -288,7 +288,7 @@ class Client:
         # minuscules, donc ni « / », ni « ? », ni « .. » ne peuvent changer le chemin demandé à VirusTotal.
         kind = hash_kind(digest)
         if kind is None or not re.fullmatch(HASH_PATTERN, digest):
-            raise ValueError("empreinte invalide")
+            raise ValueError("hash invalide")
         deadline = time.monotonic() + TOTAL_TIMEOUT_S
         headers = {"x-apikey": api_key, "Accept": "application/json", "Accept-Encoding": "identity", "User-Agent": "keryx"}
         try:

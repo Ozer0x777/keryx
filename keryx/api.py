@@ -265,10 +265,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                      x_csrf_token: str | None = Header(default=None)) -> User:
         s = _session_from_cookie(request, db)
         if s is None or s.stage != "full":
-            raise HTTPException(401, "Authentification requise (mot de passe + code TOTP).")
+            raise HTTPException(401, "Authentification requise (password + code TOTP).")
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             if not x_csrf_token or not security.hmac_equal(x_csrf_token, s.csrf_token):
-                raise HTTPException(403, "Jeton CSRF manquant ou invalide.")
+                raise HTTPException(403, "Token CSRF manquant ou invalide.")
         else:
             db.info["lecture_seule"] = True   # une lecture ne verrouille pas le ticket (voir load_ticket)
         user = db.get(User, s.user_id)

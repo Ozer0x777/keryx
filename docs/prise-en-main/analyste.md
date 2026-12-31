@@ -39,7 +39,7 @@ La fiche est en onglets ; la barre du haut garde la référence, les boutons d'�
 
 Nouveau → En évaluation → En réponse → Clôturé → Retour d'expérience, ou En évaluation → Faux positif.
 
-- « Faux positif » exige le verdict Faux positif et un **motif d'au moins 10 caractères**. Le motif reste interne :
+- « False positive » exige le verdict Faux positif et un **motif d'au moins 10 caractères**. Le motif reste interne :
   le client voit le changement de statut, jamais le motif.
 - « En réponse », « Clôturé » et « Retour d'expérience » demandent confirmation : le client voit ces changements.
 - Les échéances de qualification et de résolution sont dans l'en-tête de la fiche ; un ticket en retard est
@@ -47,7 +47,7 @@ Nouveau → En évaluation → En réponse → Clôturé → Retour d'expérienc
 
 ## Le parc d'agents
 
-« Parc Wazuh » montre les agents de chaque client : actifs, déconnectés (et depuis quand), jamais connectés, versions
+« Endpoints » montre les agents de chaque client : actifs, déconnectés (et depuis quand), jamais connectés, versions
 en retard sur le manager, agents silencieux (actifs mais sans événement depuis 24 h, quand l'indexeur est relié).
 Un agent hors ligne depuis plus de 24 h est en tête et signalé en rouge : ses alertes n'arrivent plus au SOC. Le
 détail d'un agent montre sa disponibilité sur 7 et 30 jours et l'historique de ses changements d'état ; pour un agent

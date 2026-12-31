@@ -9,7 +9,7 @@ export default function OneTime({ title, items, onClose }) {
   }
   return (
     <div className="banner warn" role="alert">
-      <strong>{title}</strong>{tr(" — à noter maintenant : ces valeurs ne seront plus affichées.")}
+      <strong>{title}</strong>{tr(" - à noter maintenant : ces valeurs ne seront plus affichées.")}
       <dl className="onetime">
         {items.map(([label, value]) => (
           <div key={label}>

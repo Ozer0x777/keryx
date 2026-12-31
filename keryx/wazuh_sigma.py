@@ -56,15 +56,15 @@ _MARQUE = re.compile(r"^Keryx (?P<ref>[A-Z0-9]{1,16}-R[0-9]{1,9}) : (?:exception
                      r"niveau, origine (?P<niveau>informational|low|medium|high|critical))$")
 CHEMIN_REGLE = "/_plugins/_content_manager/rules/{id}"
 CONSIGNES = (
-    "Pour chaque règle : PUT /_plugins/_content_manager/rules/{id} sur l'indexeur, avec le corps « requete.corps » "
-    "(la règle est modifiée dans l'espace Draft, rien ne change en service).",
+    "Pour chaque rule : PUT /_plugins/_content_manager/rules/{id} sur l'indexer, avec le corps « requete.corps » "
+    "(la rule est modifiée dans l'espace Draft, rien ne change en service).",
     "GET /_plugins/_content_manager/promote?space=draft, puis POST /_plugins/_content_manager/promote avec "
-    "« space »: « draft » et, dans « changes », ces seules règles sous « rules » (les cinq autres listes vides) : "
+    "« space »: « draft » et, dans « changes », ces seules rules sous « rules » (les cinq autres listes vides) : "
     "espace Test.",
-    "Essai : POST /_plugins/_content_manager/logtest/detection (« space »: « test », l'intégration de la règle, un "
-    "événement normalisé) : la règle ne doit plus correspondre à un événement écarté.",
-    "La même promotion avec « space »: « test » met les règles en service (espace Custom). Déclarer ensuite chaque "
-    "réglage déployé dans Keryx avec la version indiquée sur la page du fichier.",
+    "Essai : POST /_plugins/_content_manager/logtest/detection (« space »: « test », l'intégration de la rule, un "
+    "événement normalisé) : la rule ne doit plus correspondre à un événement écarté.",
+    "La même promotion avec « space »: « test » met les rules en service (espace Custom). Déclarer ensuite chaque "
+    "tuning déployé dans Keryx avec la version indiquée sur la page du fichier.",
 )
 
 
@@ -124,23 +124,23 @@ def selection(d: Definition, *, partage: bool, groupe: str | None, agents_client
     if partage:
         inconnus = [a for a in agents if a not in agents_client]
         if inconnus:
-            raise NonGenerable("Indexeur partagé : agents inconnus de ce client ({agents}). Sur un indexeur partagé, ce "
+            raise NonGenerable("Indexer partagé : agents inconnus de ce client ({agents}). Sur un indexer partagé, ce "
                                "nom pourrait désigner l'agent d'un autre client.", agents=", ".join(inconnus[:10]))
         if groupe:
             if not _GROUPE.match(groupe):
-                raise NonGenerable("Groupe d'agents du client inutilisable dans une règle : le corriger dans le Parc Wazuh.")
+                raise NonGenerable("Groupe d'agents du client inutilisable dans une rule : le corriger dans la page Endpoints.")
             sel[CHAMP_GROUPE] = litteral(groupe)
-            avert.append(message("Indexeur partagé : l'exception est limitée au groupe d'agents « {groupe} » de ce client.",
+            avert.append(message("Indexer partagé : l'exception est limitée au groupe d'agents « {groupe} » de ce client.",
                                  groupe=groupe))
         elif not agents:
             if not agents_client:
-                raise NonGenerable("Indexeur partagé et aucun agent connu pour ce client : préciser les agents visés.")
+                raise NonGenerable("Indexer partagé et aucun agent connu pour ce client : préciser les agents visés.")
             if len(agents_client) > AGENTS_MAX:
-                raise NonGenerable("Indexeur partagé et plus de {n} agents connus pour ce client : préciser les "
+                raise NonGenerable("Indexer partagé et plus de {n} agents connus pour ce client : préciser les "
                                    "agents visés.", n=AGENTS_MAX)
             agents = sorted(agents_client)
-            avert.append(message("Indexeur partagé : l'exception est limitée aux agents connus de ce client ({n}, parc "
-                                 "Wazuh et tickets). Un agent ajouté ensuite n'est pas couvert : régénérer.", n=len(agents)))
+            avert.append(message("Indexer partagé : l'exception est limitée aux agents connus de ce client ({n}, "
+                                 "endpoints et tickets). Un agent ajouté ensuite n'est pas couvert : régénérer.", n=len(agents)))
     if agents:
         sel[CHAMP_AGENT] = [litteral(a) for a in sorted(agents)]
     if d.ips:
@@ -211,12 +211,12 @@ def origine(document: dict, cle: str) -> tuple[dict, bool]:
     doc = copy.deepcopy(document)
     det = doc.get("detection")
     if not isinstance(det, dict) or not isinstance(det.get("condition"), str) or not isinstance(doc.get("metadata"), dict):
-        raise Illisible("La règle lue dans l'indexeur n'a pas la forme attendue (detection, condition, metadata).")
+        raise Illisible("La rule lue dans l'indexer n'a pas la forme attendue (detection, condition, metadata).")
     mien = re.compile(rf"^keryx_{re.escape(cle)}_R[0-9]{{1,9}}$")
     orig, noms = _decomposer(det["condition"])
     siens = [n for n in noms if mien.match(n)]
     if sorted(k for k in det if mien.match(k)) != sorted(siens) or any(n not in det for n in noms):
-        raise Illisible("La règle porte des sélections « keryx_ » que sa condition n'emploie pas comme Keryx les écrit : "
+        raise Illisible("La rule porte des sélections « keryx_ » que sa condition n'emploie pas comme Keryx les écrit : "
                         "elle a été modifiée à la main. La corriger dans Wazuh avant de régénérer.")
     for n in siens:
         del det[n]
@@ -258,24 +258,24 @@ def regle(rule_id: str, lue: dict | None, items: list, *, cle: str, partage: boo
         return res
 
     if not UUID.match(rule_id or ""):
-        return tout_exclure("Règle « {regle} » : ce n'est pas un identifiant de règle Wazuh 5 (UUID). Les réglages d'une "
-                            "règle Wazuh 4.x sont à refaire sur la règle Wazuh 5 qui la remplace.", regle=(rule_id or "")[:64])
+        return tout_exclure("Rule « {regle} » : ce n'est pas un identifiant de rule Wazuh 5 (UUID). Les tunings d'une "
+                            "rule Wazuh 4.x sont à refaire sur la rule Wazuh 5 qui la remplace.", regle=(rule_id or "")[:64])
     espaces = (lue or {}).get("espaces") or {}
     if not espaces:
-        return tout_exclure("Règle « {regle} » introuvable dans l'indexeur du client.", regle=rule_id)
+        return tout_exclure("Rule « {regle} » introuvable dans l'indexer du client.", regle=rule_id)
     res.id = lue.get("id")
     if ESPACE_EN_SERVICE not in espaces:
         if "standard" in espaces:
-            return tout_exclure("Règle fournie par Wazuh (espace Standard) : Wazuh 5.0 ne permet ni de la modifier ni de "
+            return tout_exclure("Rule fournie par Wazuh (espace Standard) : Wazuh 5.0 ne permet ni de la modifier ni de "
                                 "la désactiver seule. Pour une exception, choisir « Par Keryx, à l'ingestion ».")
-        return tout_exclure("Règle encore en préparation dans Wazuh (espace {espace}) : elle n'est pas en service.",
+        return tout_exclure("Rule encore en préparation dans Wazuh (espace {espace}) : elle n'est pas en service.",
                             espace=", ".join(sorted(espaces)))
     # [PDIS IV.3.8.g] La règle d'un indexeur partagé peut porter les exceptions d'un autre client (ses agents, ses
     # adresses) : elle n'est montrée qu'à une équipe qui a aussi ce client dans son périmètre.
     autres = {m for m in re.findall(r"keryx_([A-Z0-9]{1,16})_R[0-9]{1,9}", json.dumps(espaces[ESPACE_EN_SERVICE]))} - {cle}
     if cles_visibles is not None and autres - cles_visibles:
-        return tout_exclure("Cette règle porte déjà des réglages posés par Keryx pour un autre client de l'indexeur, hors "
-                            "de votre périmètre : la règle est à générer par une équipe qui suit les deux clients.")
+        return tout_exclure("Cette rule porte déjà des tunings posés par Keryx pour un autre client de l'indexer, hors "
+                            "de votre scope : la rule est à générer par une équipe qui suit les deux clients.")
     try:
         base, marque = origine(espaces[ESPACE_EN_SERVICE], cle)
     except Illisible as exc:
@@ -299,41 +299,41 @@ def regle(rule_id: str, lue: dict | None, items: list, *, cle: str, partage: boo
             if r.type == "exception":
                 nom = nom_selection(r.ref)
                 if _capture(orig, nom):
-                    raise NonGenerable("La condition de la règle (« {condition} ») engloberait la sélection ajoutée par "
-                                       "Keryx : l'exception est à écrire à la main dans la règle.", condition=orig[:200])
+                    raise NonGenerable("La condition de la rule (« {condition} ») engloberait la sélection ajoutée par "
+                                       "Keryx : l'exception est à écrire à la main dans la rule.", condition=orig[:200])
                 sel, avert = selection(d, partage=partage, groupe=groupe, agents_client=agents_client)
                 det[nom] = sel
                 noms.append(nom)
                 marques.append(f"Keryx {r.ref} : exception")
-                avert.append(message("Les événements écartés ne produisent plus d'alerte de cette règle ; ils restent "
-                                     "dans les événements de l'indexeur."))
+                avert.append(message("Les événements écartés ne produisent plus d'alerte de cette rule ; ils restent "
+                                     "dans les événements de l'indexer."))
             else:
                 if d.agents or d.ips or d.champs:
-                    raise NonGenerable("Une règle Wazuh 5 n'a qu'un niveau et qu'un état : un changement de niveau ou une "
+                    raise NonGenerable("Une rule Wazuh 5 n'a qu'un niveau et qu'un état : un changement de niveau ou une "
                                        "désactivation limités à des agents, des adresses ou des champs demandent une "
-                                       "seconde règle, que Keryx ne génère pas.")
+                                       "seconde rule, que Keryx ne génère pas.")
                 if partage:
-                    raise NonGenerable("Indexeur partagé entre plusieurs clients : le niveau ou l'état de la règle "
-                                       "changerait pour tous. Déclarer l'indexeur dédié à ce client dans la Politique.")
+                    raise NonGenerable("Indexer partagé entre plusieurs clients : le niveau ou l'état de la rule "
+                                       "changerait pour tous. Déclarer l'indexer dédié à ce client dans la Politique.")
                 if r.type == "niveau":
                     if base.get("level") not in NIVEAUX:
-                        raise NonGenerable("Le niveau actuel de la règle dans Wazuh (« {niveau} ») n'est pas un niveau "
+                        raise NonGenerable("Le niveau actuel de la rule dans Wazuh (« {niveau} ») n'est pas un niveau "
                                            "connu : Keryx ne saurait pas le remettre.", niveau=str(base.get("level"))[:40])
                     if niveau_par:
-                        raise NonGenerable("Le réglage {ref} change déjà le niveau de cette règle.", ref=niveau_par)
+                        raise NonGenerable("Le tuning {ref} change déjà le niveau de cette rule.", ref=niveau_par)
                     if base.get("level") == d.niveau_cible:
-                        raise NonGenerable("La règle est déjà au niveau {niveau} dans Wazuh.", niveau=d.niveau_cible)
+                        raise NonGenerable("La rule est déjà au niveau {niveau} dans Wazuh.", niveau=d.niveau_cible)
                     doc["level"], niveau_par = d.niveau_cible, r.ref
                     marques.append(f"Keryx {r.ref} : niveau, origine {base.get('level')}")
-                    avert = [message("Toutes les alertes de cette règle passent du niveau {avant} au niveau {apres}.",
+                    avert = [message("Toutes les alertes de cette rule passent du niveau {avant} au niveau {apres}.",
                                      avant=str(base.get("level")), apres=d.niveau_cible)]
                 else:
                     if base.get("enabled") is False:
-                        raise NonGenerable("La règle est déjà désactivée dans Wazuh.")
+                        raise NonGenerable("La rule est déjà désactivée dans Wazuh.")
                     doc["enabled"] = False
                     marques.append(f"Keryx {r.ref} : desactivation")
-                    avert = [message("La règle ne produit plus aucune alerte. Wazuh refuse la mise en service si elle "
-                                     "laisse un détecteur sans règle active.")]
+                    avert = [message("La rule ne produit plus aucune alerte. Wazuh refuse la mise en service si elle "
+                                     "laisse un détecteur sans rule active.")]
             res.inclus.append((r.ref, avert))
         except NonGenerable as exc:
             res.exclus.append((r.ref, exc.message))
@@ -358,7 +358,7 @@ def _controle(resource: dict, cle: str) -> None:
             valeurs = v if isinstance(v, list) else [v]
             if not re.match(r"^[A-Za-z_][A-Za-z0-9_.]*(\|cidr)?$", k) or not valeurs or any(
                     not isinstance(x, str) or not x or _CONTROLE.search(x) for x in valeurs):
-                raise RuntimeError("valeur interdite dans une règle générée")   # pragma: no cover - garde
+                raise RuntimeError("valeur interdite dans une rule générée")   # pragma: no cover - garde
     json.dumps(resource)
 
 
@@ -370,7 +370,7 @@ def fichier(cle: str, regles: list[Resultat]) -> tuple[str, str]:
     if not ecrites:
         return "", hashlib.sha256(b"").hexdigest()
     doc = {"format": FORMAT_FICHIER, "client": cle, "fichier": nom_fichier(cle),
-           "origine": "Généré par Keryx à partir des réglages validés : ne pas modifier à la main, régénérer depuis Keryx.",
+           "origine": "Généré par Keryx à partir des tunings validés : ne pas modifier à la main, régénérer depuis Keryx.",
            "consignes": list(CONSIGNES),
            "reglages": [ref for r in ecrites for ref, _ in r.inclus],
            "regles": [{"id": r.id, "identifiant_alertes": r.rule_id, "titre": r.titre,

@@ -27,7 +27,7 @@ RECOVERY_CODE_COUNT = 10
 # ---------------------------------------------------------------- mots de passe
 def hash_password(password: str) -> str:
     if len(password) < 12:
-        raise ValueError("Le mot de passe doit contenir au moins 12 caractères.")
+        raise ValueError("Le password doit contenir au moins 12 caractères.")
     return _ph.hash(password)
 
 

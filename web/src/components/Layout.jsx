@@ -9,12 +9,12 @@ import RafaleBanner from './RafaleBanner.jsx'
 import Logo from './Logo.jsx'
 import Palette from './Palette.jsx'
 
-// Titre de page propre à chaque écran (RGAA 8.5) : « Écran — Keryx ».
+// Titre de page propre à chaque écran (RGAA 8.5) : « Écran - Keryx ».
 const TITLES = [
-  [/^\/tickets\/[^/]+\/rapport-analyse/, "Rapport d'analyse"], [/^\/tickets\/[^/]+\/point-situation/, 'Point de situation'], [/^\/tickets\/[^/]+\/rapport/, "Rapport d'incident"], [/^\/tickets\/[^/]+/, 'Ticket'], [/^\/tickets/, 'Tickets'], [/^\/kanban/, 'Kanban'], [/^\/regles\/reglages\/nouveau/, 'Proposer un réglage'], [/^\/regles\/reglages\/[^/]+/, 'Réglage'], [/^\/regles\/reglages/, 'Réglages des règles'], [/^\/regles\/fichier/, 'Fichier de règles Wazuh'], [/^\/regles\/bulletin/, 'Bulletin d’état des règles'], [/^\/regles/, 'Règles de détection'],
-  [/^\/accueil/, 'Accueil'], [/^\/pilotage/, 'Pilotage'], [/^\/rapports/, 'Rapports'], [/^\/politique/, 'Politique des clients'], [/^\/contexte/, 'Contexte client'], [/^\/mitre/, 'Table MITRE'], [/^\/audit/, "Journal d'audit"], [/^\/profil/, 'Mon profil'],
-  [/^\/admin\/comptes/, 'Comptes'], [/^\/admin\/clients/, 'Clients'], [/^\/admin\/cles/, "Clés d'API"], [/^\/admin\/astreinte/, "Canaux d'astreinte"], [/^\/admin\/mitre/, 'MITRE'],
-  [/^\/admin\/revue/, 'Revue des comptes'], [/^\/admin\/audit/, "Journal d'audit"], [/^\/admin\/systeme/, 'État du système'], [/^\/admin/, 'Administration'],
+  [/^\/tickets\/[^/]+\/rapport-analyse/, "Rapport d'analyse"], [/^\/tickets\/[^/]+\/point-situation/, 'Point de situation'], [/^\/tickets\/[^/]+\/rapport/, "Rapport d'incident"], [/^\/tickets\/[^/]+/, 'Ticket'], [/^\/tickets/, 'Tickets'], [/^\/notifications/, 'Notifications'], [/^\/kanban/, 'Kanban'], [/^\/endpoints/, 'Endpoints'], [/^\/regles\/reglages\/nouveau/, 'Proposer un tuning'], [/^\/regles\/reglages\/[^/]+/, 'Tuning'], [/^\/regles\/reglages/, 'Tunings des rules'], [/^\/regles\/fichier/, 'Fichier de rules Wazuh'], [/^\/regles\/bulletin/, 'Bulletin d’état des rules'], [/^\/regles/, 'Rules de détection'],
+  [/^\/accueil/, 'Accueil'], [/^\/pilotage/, 'Pilotage'], [/^\/rapports/, 'Rapports'], [/^\/politique/, 'Politique des clients'], [/^\/contexte/, 'Contexte client'], [/^\/mitre/, 'Table MITRE'], [/^\/audit/, "Audit log"], [/^\/profil/, 'Mon profil'],
+  [/^\/admin\/comptes/, 'Comptes'], [/^\/admin\/clients/, 'Clients'], [/^\/admin\/cles/, "Clés d'API"], [/^\/admin\/astreinte/, "Canaux on-call"], [/^\/admin\/mitre/, 'MITRE'],
+  [/^\/admin\/revue/, 'Revue des comptes'], [/^\/admin\/audit/, "Audit log"], [/^\/admin\/systeme/, 'État du système'], [/^\/admin/, 'Administration'],
 ]
 
 export default function Layout() {
@@ -24,16 +24,16 @@ export default function Layout() {
   useEffect(() => { setMenuOpen(false) }, [pathname])
   useEffect(() => {
     const hit = TITLES.find(([re]) => re.test(pathname))
-    document.title = hit ? `${t(hit[1])} — Keryx` : 'Keryx'
+    document.title = hit ? `${t(hit[1])} - Keryx` : 'Keryx'
   }, [pathname])
   const { me, logout } = useAuth()
   const initials = me.display_name.split(/\s+/).map((p) => p[0]).join('').slice(0, 2).toUpperCase()
   const links = me.role === 'admin'
     ? [['/admin', t('Administration')]]
     : me.role === 'client'
-      ? [['/accueil', t('Accueil')], ['/tickets', t('Mes incidents')], ['/parc', t('Mon parc')], ['/rapports', t('Rapports')]]
+      ? [['/accueil', t('Accueil')], ['/tickets', t('Mes incidents')], ['/endpoints', t('Mes endpoints')], ['/rapports', t('Rapports')]]
       // Le manager pilote : le Pilotage est en tête de son menu ; l'analyste garde sa file de tickets en premier.
-      : [...(me.role === 'manager' ? [['/pilotage', t('Pilotage')]] : []), ['/tickets', t('Tickets')], ['/kanban', t('Kanban')], ['/parc', t('Parc Wazuh')], ['/regles', t('Règles')], ...(me.role === 'manager' ? [] : [['/pilotage', t('Pilotage')]]), ['/rapports', t('Rapports')], ...(me.role === 'manager' ? [['/politique', t('Politique des clients')], ['/mitre', t('Table MITRE')], ['/audit', t("Journal d'audit")]] : [])]
+      : [...(me.role === 'manager' ? [['/pilotage', t('Pilotage')]] : []), ['/tickets', t('Tickets')], ['/endpoints', t('Endpoints')], ['/regles', t('Rules')], ...(me.role === 'manager' ? [] : [['/pilotage', t('Pilotage')]]), ['/rapports', t('Rapports')], ...(me.role === 'manager' ? [['/politique', t('Politique des clients')], ['/mitre', t('Table MITRE')], ['/audit', t("Audit log")]] : [])]
   return (
     <div className="shell">
       <a className="skip" href="#contenu">{t('Aller au contenu')}</a>
@@ -46,7 +46,7 @@ export default function Layout() {
         <div className="nav-body" id="nav-body">
           <div className="nav-section">{{ client: t('Portail client'), admin: t('Administration') }[me.role] || t('Détection')}</div>
           {links.map(([to, label]) => (
-            <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>{label}</NavLink>
+            <NavLink key={to} to={to} className={({ isActive }) => `nav-link${isActive || (to === '/tickets' && pathname === '/kanban') ? ' active' : ''}`}>{label}</NavLink>
           ))}
           <NavLink to="/profil" className={({ isActive }) => `nav-link nav-profile${isActive ? ' active' : ''}`}>{t('Mon profil')}</NavLink>
           <div className="sidebar-user">

@@ -14,7 +14,7 @@ import Menu from './Menu.jsx'
 const DEFAULT_TLP = 'TLP:AMBER'          // marquage d'un client sans plancher
 const PERIODES = [['', 'Tout'], ['1h', '1 h'], ['24h', '24 h'], ['7j', '7 j'], ['30j', '30 j']]
 
-const ago = (iso) => (iso ? tr('il y a {d}', { d: dureeLisible((Date.now() - new Date(iso).getTime()) / 1000) }) : '—')
+const ago = (iso) => (iso ? tr('il y a {d}', { d: dureeLisible((Date.now() - new Date(iso).getTime()) / 1000) }) : '-')
 
 // Échéance la plus proche (qualification ou résolution) : temps restant ; l'infobulle dit laquelle et donne la date.
 function Echeance({ t }) {
@@ -69,9 +69,9 @@ export function BarreFiltres({ filters, set, reset, clients, statuts, children }
       )}
       {filters.q && <Puce nom={tr('Recherche')} valeur={filters.q} retirer={() => set({ q: '' })} />}
       {filters.client && <Puce nom={tr('Client')} valeur={nomsClients} retirer={() => set({ client: '' })} />}
-      {filters.criticite && <Puce nom={tr('Criticité')} valeur={crit.min ? `≥ ${tr(crit.min)}` : crit.valeurs.map((s) => tr(s)).join(', ')} retirer={() => set({ criticite: '' })} />}
-      {filters.severity && <Puce nom={tr('Gravité')} valeur={tr(filters.severity)} retirer={() => set({ severity: '' })} />}
-      {filters.regle && <Puce nom={tr('Règle')} valeur={filters.regle} retirer={() => set({ regle: '' })} />}
+      {filters.criticite && <Puce nom={tr('Criticality')} valeur={crit.min ? `≥ ${tr(crit.min)}` : crit.valeurs.map((s) => tr(s)).join(', ')} retirer={() => set({ criticite: '' })} />}
+      {filters.severity && <Puce nom={tr('Severity')} valeur={tr(filters.severity)} retirer={() => set({ severity: '' })} />}
+      {filters.regle && <Puce nom={tr('Rule')} valeur={filters.regle} retirer={() => set({ regle: '' })} />}
       {filters.agent && <Puce nom={tr('Machine')} valeur={filters.agent} retirer={() => set({ agent: '' })} />}
       {filters.status && <Puce nom={tr('Statut')} valeur={statuts.find(([k]) => k === filters.status)?.[1] || filters.status} retirer={() => set({ status: '' })} />}
       <Menu label={tr('+ Filtre')} nom={tr('Ajouter un filtre')} className="puce-ajout">
@@ -88,13 +88,13 @@ export function BarreFiltres({ filters, set, reset, clients, statuts, children }
                 {!statuts.some(([k]) => k === filters.status) && <option value={filters.status}>{filters.status}</option>}
               </select>
             </label>
-            <fieldset><legend>{tr('Criticité')}</legend>
+            <fieldset><legend>{tr('Criticality')}</legend>
               {SEVERITIES.map((s) => <label className="check" key={s}><input type="checkbox" checked={filters.criticite.split(',').includes(s)} onChange={() => set({ criticite: basculer(filters.criticite, s) })} /> {tr(s)}</label>)}
             </fieldset>
             {multi && <fieldset><legend>{tr('Client')}</legend>
               {clients.map((c) => <label className="check" key={c.key}><input type="checkbox" checked={filters.client.split(',').includes(c.key)} onChange={() => set({ client: basculer(filters.client, c.key) })} /> {c.name}</label>)}
             </fieldset>}
-            <label>{tr('Règle')} <input name="regle" defaultValue={filters.regle} maxLength={64} placeholder="5712" /></label>
+            <label>{tr('Rule')} <input name="regle" defaultValue={filters.regle} maxLength={64} placeholder="5712" /></label>
             <label>{tr('Machine')} <input name="agent" defaultValue={filters.agent} maxLength={200} placeholder="srv-web-01" /></label>
             <button type="submit" className="primary">{tr('Appliquer')}</button>
           </form>
@@ -156,7 +156,7 @@ function Poignee({ prefs, setPrefs, col }) {
 
 // Valeur d'une cellule qui sert de filtre : un clic ne garde que les tickets qui la partagent, un second la retire.
 function Filtre({ nom, valeur, cle, filters, set, children, className = '', titre }) {
-  if (!valeur) return <span className="muted">—</span>
+  if (!valeur) return <span className="muted">-</span>
   const on = filters[cle] === valeur
   return <button type="button" className={`cellule-filtre ${className}`} aria-pressed={on} title={titre || valeur}
     aria-label={tr('Filtrer : {nom} {valeur}', { nom, valeur: titre || (cle === 'criticite' ? tr(valeur) : valeur) })}
@@ -170,13 +170,13 @@ const CELLULES = {
     const titre = titreSansMachine(t)
     return <div className="incident"><span className="incident-titre" title={titre}>{titre}</span>
       {t.occurrences > 1 && <span className="muted small nowrap" title={tr('{n} occurrences', { n: t.occurrences })}>×{t.occurrences}</span>}
-      {t.crisis && <span className="pill danger">{tr('CRISE')}</span>}{t.rex_en_attente && <span className="pill warn">{tr('REX')}</span>}
+      {t.crisis && <span className="pill danger">{tr('CRISE')}</span>}{t.rex_en_attente && <span className="pill warn">{tr('Post-mortem')}</span>}
       {t.tlp !== (t.tlp_plancher || DEFAULT_TLP) && <Tlp value={t.tlp} />}</div>
   },
   machine: ({ t, ...p }) => <Filtre {...p} nom={tr('Machine')} cle="agent" valeur={t.agent_name} titre={[t.agent_name, t.agent_ip].filter(Boolean).join(' · ')} />,
-  regle: ({ t, ...p }) => <Filtre {...p} nom={tr('Règle')} cle="regle" valeur={t.rule_id} className="mono" />,
+  regle: ({ t, ...p }) => <Filtre {...p} nom={tr('Rule')} cle="regle" valeur={t.rule_id} className="mono" />,
   client: ({ t, ...p }) => <Filtre {...p} nom={tr('Client')} cle="client" valeur={t.client_key} titre={t.client} />,
-  criticite: ({ t, ...p }) => <Filtre {...p} nom={tr('Criticité')} cle="criticite" valeur={t.criticite_initiale}><Severity value={t.criticite_initiale} /></Filtre>,
+  criticite: ({ t, ...p }) => <Filtre {...p} nom={tr('Criticality')} cle="criticite" valeur={t.criticite_initiale}><Severity value={t.criticite_initiale} /></Filtre>,
   statut: ({ t }) => <span className={`status statut-${t.status}`}>{STATUS[t.status]?.label || t.status}</span>,
   echeance: ({ t }) => <Echeance t={t} />,
   assigne: ({ t }) => <Avatar name={t.assignee} />,

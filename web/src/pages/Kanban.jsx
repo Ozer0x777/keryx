@@ -5,6 +5,7 @@ import { api } from '../api.js'
 import { Severity, Tlp } from '../components/Badges.jsx'
 import Board from '../components/Board.jsx'
 import { useConfirm } from '../components/Confirm.jsx'
+import VueTickets from '../components/VueTickets.jsx'
 import { t as tr } from '../i18n.js'
 import { KANBAN_COLUMNS, STATUS, TRANSITIONS } from '../labels.js'
 import { confirmTransition, needsConfirm } from '../transitions.jsx'
@@ -68,21 +69,16 @@ export default function Kanban() {
 
   return (
     <>
-      <header className="page-head">
-        <div>
-          <h1>{tr('Kanban des incidents')}</h1>
-          <p className="muted">{tr('Colonnes = phases ISO/IEC 27035 · glisser une carte change son statut (journalisé). Les faux positifs sont rangés avec les tickets clos.')}</p>
-        </div>
-        <div className="segmented" role="group" aria-label={tr('Type de vue')}>
-          <Link to="/tickets">{tr('Liste')}</Link>
-          <Link to="/kanban" className="on" aria-current="page">{tr("Kanban")}</Link>
-        </div>
+      <header className="file-tete">
+        <h1>{tr('Tickets')}</h1>
+        <VueTickets kanban filtres={filtre} />
+        <p className="muted small">{tr('Glisser une carte change le statut du ticket.')}</p>
       </header>
       <form className="filters kanban-filters" aria-label={tr('Filtres du Kanban')} onSubmit={(e) => { e.preventDefault(); setFilter('q', qDraft.trim()) }}>
         <label className="filter">{tr('Recherche')}<input type="search" value={qDraft} onChange={(e) => setQDraft(e.target.value)} placeholder={tr('ex. srv-web, ip:10.0.0.5')} /></label>
         {me.clients.length > 1 && <label className="filter">{tr('Client')}<select value={client} onChange={(e) => setFilter('client', e.target.value)}>
           <option value="">{tr('Tous')}</option>{me.clients.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}</select></label>}
-        <label className="filter">{tr('Gravité')}<select value={severity} onChange={(e) => setFilter('severity', e.target.value)} title={tr('Gravité qualifiée ou, à défaut, criticité initiale')}>
+        <label className="filter">{tr('Severity')}<select value={severity} onChange={(e) => setFilter('severity', e.target.value)} title={tr('Severity qualifiée ou, à défaut, criticality initiale')}>
           <option value="">{tr('Toutes')}</option>{['Critique', 'Élevée', 'Moyenne', 'Faible'].map((s) => <option key={s} value={s}>{tr(s)}</option>)}</select></label>
         <label className="check"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> {tr('Mes tickets seulement')}</label>
         {(q || client || severity || mine) && <button type="button" className="link" onClick={() => { setQDraft(''); setParams(new URLSearchParams(), { replace: true }) }}>{tr('Réinitialiser')}</button>}
@@ -106,8 +102,8 @@ export default function Kanban() {
             <div className="kcard-tags">
               <Tlp value={t.tlp} />
               {t.mitre[0] && <span className="mono chip">{t.mitre[0]}</span>}
-              {t.status === 'faux_positif' && <span className="pill">{tr("Faux positif")}</span>}
-              {t.rex_en_attente && <span className="pill warn">{tr("REX")}</span>}
+              {t.status === 'faux_positif' && <span className="pill">{tr("False positive")}</span>}
+              {t.rex_en_attente && <span className="pill warn">{tr("Post-mortem")}</span>}
               {t.overdue && <span className="pill danger">{tr("En retard")}</span>}
             </div>
           </>

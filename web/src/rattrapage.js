@@ -6,7 +6,7 @@
 // lues par la lecture des findings) ou indexeur non réglé.
 export function rattrapageEtat(r) {
   if (!r) return null
-  if (!r.concerne) return r.wazuh5 ? 'sans objet : client en Wazuh 5' : "sans objet : l'indexeur n'est pas réglé"
+  if (!r.concerne) return r.wazuh5 ? 'sans objet : client en Wazuh 5' : "sans objet : l'indexer n'est pas réglé"
   if (!r.active) return 'coupé'
   if (r.erreur) return 'en échec'
   return r.lu_le ? 'actif' : 'en attente du premier passage'

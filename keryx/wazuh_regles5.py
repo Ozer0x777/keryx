@@ -82,21 +82,21 @@ class Session:
             raise wa.ApiError(exc.message, exc.reason) from exc
         except wa.ApiError as exc:
             self.close()
-            raise wa.ApiError(exc.message.replace("L'API du manager Wazuh", "L'indexeur Wazuh"), exc.reason) from exc
+            raise wa.ApiError(exc.message.replace("L'API du manager Wazuh", "L'indexer Wazuh"), exc.reason) from exc
         except TimeoutError as exc:
             self.close()
-            raise wa.ApiError("L'indexeur Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
+            raise wa.ApiError("L'indexer Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
         except (OSError, http.client.HTTPException) as exc:
             self.close()
-            raise wa.ApiError("La connexion à l'indexeur Wazuh a été interrompue.", "connexion") from exc
+            raise wa.ApiError("La connexion à l'indexer Wazuh a été interrompue.", "connexion") from exc
         if status == 401:
-            raise wa.ApiError(f"L'indexeur Wazuh refuse le compte {self.compte} (identifiants).", "authentification")
+            raise wa.ApiError(f"L'indexer Wazuh refuse le compte {self.compte} (identifiants).", "authentification")
         try:
             doc = json.loads(data) if data else {}
         except (ValueError, RecursionError):
             doc = None
         if not isinstance(doc, dict):
-            raise wa.ApiError("La réponse de l'indexeur Wazuh n'est pas du JSON attendu.", "reponse_invalide")
+            raise wa.ApiError("La réponse de l'indexer Wazuh n'est pas du JSON attendu.", "reponse_invalide")
         return status, doc
 
     def close(self) -> None:
@@ -119,14 +119,14 @@ def _texte(doc: dict) -> str:
 def _chercher(s: Session, index: str, corps: dict, quoi: str, absent_ok: bool = False) -> list[dict]:
     status, doc = s.call("POST", f"/{index}/_search?ignore_unavailable=true&allow_no_indices=true", corps)
     if status == 403:
-        raise wa.ApiError(f"Le compte {s.compte} de l'indexeur n'a pas le droit de lire {quoi} (index {index}).", "droits")
+        raise wa.ApiError(f"Le compte {s.compte} de l'indexer n'a pas le droit de lire {quoi} (index {index}).", "droits")
     if status == 404 and absent_ok:
         return []
     if status != 200:
-        raise wa.ApiError(f"L'indexeur Wazuh a répondu par une erreur à la lecture ({status}).", f"statut_{status}")
+        raise wa.ApiError(f"L'indexer Wazuh a répondu par une erreur à la lecture ({status}).", f"statut_{status}")
     hits = (doc.get("hits") or {}).get("hits") if isinstance(doc.get("hits"), dict) else None
     if not isinstance(hits, list):
-        raise wa.ApiError("La réponse de l'indexeur Wazuh n'est pas une recherche attendue.", "reponse_invalide")
+        raise wa.ApiError("La réponse de l'indexer Wazuh n'est pas une recherche attendue.", "reponse_invalide")
     return [h["_source"] for h in hits if isinstance(h, dict) and isinstance(h.get("_source"), dict)]
 
 
@@ -136,7 +136,7 @@ def _documents(s: Session, ids: list[str]) -> dict[str, dict]:
         return out
     corps = {"size": len(ESPACES) * len(ids), "query": {"terms": {"document.id": ids}},
              "_source": ["document", "space.name", "hash.sha256"]}
-    for src in _chercher(s, INDEX_REGLES, corps, "les règles"):
+    for src in _chercher(s, INDEX_REGLES, corps, "les rules"):
         espace = src["space"].get("name") if isinstance(src.get("space"), dict) else None
         d, empreinte = src.get("document"), src.get("hash")
         if not isinstance(d, dict) or not isinstance(espace, str) or d.get("id") not in ids or espace not in ESPACES:
@@ -153,7 +153,7 @@ def lire(s: Session, rule_ids: list[str]) -> dict[str, dict]:
     règle inconnue de l'indexeur est absente du résultat."""
     ids = sorted({x for x in rule_ids if UUID.match(x or "")})
     if len(ids) > REGLES_MAX:
-        raise Refus(f"Plus de {REGLES_MAX} règles réglées pour ce client : Keryx n'en lit pas autant à la fois.")
+        raise Refus(f"Plus de {REGLES_MAX} rules réglées pour ce client : Keryx n'en lit pas autant à la fois.")
     out = _documents(s, ids)
     reste = [x for x in ids if x not in out]
     if reste:
@@ -161,10 +161,10 @@ def lire(s: Session, rule_ids: list[str]) -> dict[str, dict]:
         corps = {"size": len(reste), "query": {"ids": {"values": reste}}, "_source": ["rule.document.id"]}
         status, doc = s.call("POST", f"/{INDEX_SAP}/_search?ignore_unavailable=true&allow_no_indices=true", corps)
         if status == 403:
-            raise wa.ApiError(f"Le compte {s.compte} de l'indexeur n'a pas le droit de lire les identifiants des règles "
+            raise wa.ApiError(f"Le compte {s.compte} de l'indexer n'a pas le droit de lire les identifiants des rules "
                               f"personnalisées (index {INDEX_SAP}).", "droits")
         if status not in (200, 404):
-            raise wa.ApiError(f"L'indexeur Wazuh a répondu par une erreur à la lecture ({status}).", f"statut_{status}")
+            raise wa.ApiError(f"L'indexer Wazuh a répondu par une erreur à la lecture ({status}).", f"statut_{status}")
         copies: dict[str, str] = {}
         hits = (doc.get("hits") or {}).get("hits") if isinstance(doc.get("hits"), dict) else None
         for h in hits if isinstance(hits, list) else []:
@@ -184,10 +184,10 @@ def lire(s: Session, rule_ids: list[str]) -> dict[str, dict]:
 def _ecrire(s: Session, ident: str, resource: dict) -> None:
     status, doc = s.call("PUT", f"{CM}/rules/{ident}", {"resource": resource})
     if status == 403:
-        raise wa.ApiError("Le compte d'écriture des règles n'a pas le droit de modifier une règle "
+        raise wa.ApiError("Le compte d'écriture des rules n'a pas le droit de modifier une rule "
                           "(plugin:content_manager/rule/update).", "droits")
     if status != 200:
-        raise wa.ApiError(f"Modification de la règle refusée par Wazuh : {_texte(doc)} ({status}).", "depot")
+        raise wa.ApiError(f"Modification de la rule refusée par Wazuh : {_texte(doc)} ({status}).", "depot")
 
 
 def _promouvoir(s: Session, espace: str, ids: list[str]) -> None:
@@ -195,7 +195,7 @@ def _promouvoir(s: Session, espace: str, ids: list[str]) -> None:
     changes["rules"] = [{"operation": "update", "id": i} for i in ids]
     status, doc = s.call("POST", f"{CM}/promote", {"space": espace, "changes": changes})
     if status == 403:
-        raise wa.ApiError("Le compte d'écriture des règles n'a pas le droit de promouvoir une règle "
+        raise wa.ApiError("Le compte d'écriture des rules n'a pas le droit de promouvoir une rule "
                           "(plugin:content_manager/promote).", "droits")
     if status != 200:
         # 400 : refus motivé de Wazuh (par exemple une désactivation qui laisserait un détecteur sans règle active).
@@ -221,7 +221,7 @@ def _attendre(s: Session, attendu: dict[str, dict], espace: str) -> None:
                for i, r in attendu.items()):
             return
         if time.monotonic() >= fin:
-            raise wa.ApiError(f"Relecture : l'espace {espace} de l'indexeur ne montre pas les règles telles que Keryx les "
+            raise wa.ApiError(f"Relecture : l'espace {espace} de l'indexer ne montre pas les rules telles que Keryx les "
                               "a écrites.", "relecture")
         time.sleep(0.5)
 
@@ -235,14 +235,14 @@ def precedent(s: Session, plan: dict[str, dict], actuelles: dict[str, dict]) -> 
     for ident in sorted(plan):
         r = lues.get(ident)
         if r is None or "custom" not in r["espaces"]:
-            raise Refus(f"La règle {ident} n'est plus en service dans l'indexeur : régénérer le fichier.")
+            raise Refus(f"La rule {ident} n'est plus en service dans l'indexer : régénérer le fichier.")
         en_service = _propre(r["espaces"]["custom"])
         if any(x not in r["espaces"] or _propre(r["espaces"][x]) != en_service for x in ("draft", "test")):
-            raise Refus(f"La règle {ident} a une modification en préparation dans Wazuh (espaces Draft ou Test différents "
+            raise Refus(f"La rule {ident} a une modification en préparation dans Wazuh (espaces Draft ou Test différents "
                         "de l'espace Custom) : la terminer ou l'annuler dans Wazuh avant l'envoi.")
         out[ident] = en_service
         if out[ident] != actuelles.get(ident):
-            raise Refus(f"La règle {ident} a changé dans Wazuh depuis la génération du fichier : recommencer l'envoi.")
+            raise Refus(f"La rule {ident} a changé dans Wazuh depuis la génération du fichier : recommencer l'envoi.")
     return out
 
 
@@ -264,7 +264,7 @@ def mettre_en_service(s: Session, plan: dict[str, dict]) -> None:
     lues = _documents(s, sorted(plan))
     for ident, r in plan.items():
         if ident not in lues or "test" not in lues[ident]["espaces"] or not _meme(_propre(lues[ident]["espaces"]["test"]), r):
-            raise Refus(f"La règle {ident} n'est plus, dans l'espace Test, celle que Keryx a essayée : refaire l'envoi.")
+            raise Refus(f"La rule {ident} n'est plus, dans l'espace Test, celle que Keryx a essayée : refaire l'envoi.")
     _promouvoir(s, "test", sorted(plan))
     _attendre(s, plan, "custom")
 
@@ -298,7 +298,7 @@ def tester(s: Session, espace: str, integration: str, evenement: dict, ident: st
     """L'événement normalisé est-il détecté par la règle dans cet espace ? Rien n'est écrit dans l'indexeur."""
     status, doc = s.call("POST", f"{CM}/logtest/detection", {"space": espace, "integration": integration, "input": evenement})
     if status == 403:
-        raise wa.ApiError("Le compte d'écriture des règles n'a pas le droit d'essayer une règle "
+        raise wa.ApiError("Le compte d'écriture des rules n'a pas le droit d'essayer une rule "
                           "(plugin:content_manager/logtest/detection).", "droits")
     m = doc.get("message")
     if status != 200 or not isinstance(m, dict) or not isinstance(m.get("matches"), list):

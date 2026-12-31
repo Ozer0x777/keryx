@@ -61,23 +61,23 @@ export function MachineEtRegle({ t, open }) {
   const r = t.reperes || {}
   const client = t.client_key
   return (
-    <Section id="machine" title={tr('Machine et règle')} fixe titreMasque>
+    <Section id="machine" title={tr('Machine et rule')} fixe titreMasque>
       <h2>{tr('Machine')}</h2>
       <dl className="kv serre">
-        <dt>{tr('Nom')}</dt><dd className="strong">{t.agent.name || '—'}</dd>
+        <dt>{tr('Nom')}</dt><dd className="strong">{t.agent.name || '-'}</dd>
         {t.agent.ip && <><dt>{tr('IP')}</dt><dd className="mono">{t.agent.ip}</dd></>}
         {t.agent.id && <><dt>{tr('Agent')}</dt><dd className="mono">{t.agent.id}</dd></>}
         <dt>{tr('Importance')}</dt><dd>{IMPORTANCES[t.importance] || t.importance}</dd>
         {r.machine_30j != null && <><dt>{tr('Tickets, 30 j')}</dt><dd><Link to={file({ agent: t.agent.name, client, periode: '30j' })}>{r.machine_30j}</Link></dd></>}
       </dl>
       <hr />
-      <h2>{tr('Règle {id}', { id: t.rule.id })}</h2>
+      <h2>{tr('Rule {id}', { id: t.rule.id })}</h2>
       <dl className="kv serre">
         <dt>{tr('Niveau')}</dt><dd>{t.rule.niveau ?? t.rule.level}{t.rule.version ? ` · ${tr('version {v}', { v: t.rule.version })}` : ''}</dd>
         <dt>{tr('MITRE')}</dt><dd>{t.mitre_detail.length === 0 ? <span className="muted">{tr('À compléter')}</span> : t.mitre_detail.map((m) => (
           <div key={m.id}><a className="mono" href={`https://attack.mitre.org/techniques/${m.id.replace('.', '/')}/`} target="_blank" rel="noopener noreferrer">{m.id}</a> {m.technique}</div>))}</dd>
         {r.regle_tickets != null && <><dt>{tr('Ses tickets')}</dt><dd><Link to={file({ regle: t.rule.id, client })}>{tr('{n}, dont {a} avéré(s)', { n: r.regle_tickets, a: r.regle_averes })}</Link></dd></>}
-        <dt>{tr('Réglage')}</dt><dd>{r.reglages?.map((x) => <div key={x}><Link className="mono" to={`/regles/reglages/${encodeURIComponent(x)}`}>{x}</Link></div>)}
+        <dt>{tr('Tuning')}</dt><dd>{r.reglages?.map((x) => <div key={x}><Link className="mono" to={`/regles/reglages/${encodeURIComponent(x)}`}>{x}</Link></div>)}
           {open || !r.reglages?.length ? <Link to={`/regles/reglages/nouveau?${new URLSearchParams({ client, regle: t.rule.id })}`}>{tr('en proposer un')}</Link> : null}</dd>
       </dl>
     </Section>
@@ -87,7 +87,7 @@ export function MachineEtRegle({ t, open }) {
 function Journal({ texte }) {
   const ref = useRef(null)
   useEffect(() => { if (ref.current) surligner(ref.current) }, [texte])
-  return <div ref={ref} className="journal"><pre key={texte} tabIndex={0} aria-label={tr('Journal brut')}><code>{texte}</code></pre></div>
+  return <div ref={ref} className="journal"><pre key={texte} tabIndex={0} aria-label={tr('Raw log')}><code>{texte}</code></pre></div>
 }
 
 // Faits du ticket, en tête de la description : ceux de l'alerte d'origine tant qu'elle est conservée.
@@ -131,14 +131,14 @@ export function AlerteJson({ t, enc }) {
   }, [ouvert, position, enc])
   const lignes = useMemo(() => { try { return d ? aplatir(lireJson(d.brut)) : [] } catch { return null } }, [d])
   const vues = useMemo(() => (lignes ? chercherLignes(lignes, q) : []), [lignes, q])
-  if (!t.raw_alerts) return <p className="muted small">{tr("Alerte brute purgée par la rétention.")}</p>
+  if (!t.raw_alerts) return <p className="muted small">{tr("Raw alert purgée par la rétention.")}</p>
   const copier = async (texte, quoi) => {
     try { await navigator.clipboard.writeText(texte); setCopie({ ok: tr('Copié : {x}', { x: quoi }) }) } catch { setCopie({ error: tr('Copie refusée par le navigateur.') }) }
   }
   const url = t.wazuh?.alert_url?.startsWith('https://')
   return (
     <details className="pli alerte-json" onToggle={(e) => { if (e.target === e.currentTarget) setOuvert(e.currentTarget.open) }}>
-      <summary><strong>{tr('Alerte complète (JSON)')}</strong> <span className="muted small">{tr('{n} alerte(s) brute(s) conservée(s) avec empreinte SHA-256', { n: t.raw_alerts })}</span></summary>
+      <summary><strong>{tr('Full JSON')}</strong> <span className="muted small">{tr('{n} raw alert(s) conservée(s) avec hash SHA-256', { n: t.raw_alerts })}</span></summary>
       {erreur && <p className="error" role="alert">{erreur}</p>}
       {!d && !erreur && <p className="muted small">{tr('Chargement…')}</p>}
       {d && (
@@ -172,7 +172,7 @@ export function AlerteJson({ t, enc }) {
             </ul>)}
           {lignes?.length === 0 || (lignes && vues.length === 0) ? <p className="muted small">{tr('Aucun champ trouvé.')}</p> : null}
           {lignes?.length >= LIGNES_MAX && <p className="muted small">{tr('Affichage limité aux {n} premiers champs ; « Copier le JSON » donne tout.', { n: LIGNES_MAX })}</p>}
-          {!url && t.wazuh_alerte && !t.wazuh_alerte.lien_regle && <p className="field-hint">{tr("Lien vers le tableau de bord Wazuh non réglé : l'Admin le règle dans Administration > Clients > Paramétrer > Contexte Wazuh.")}</p>}
+          {!url && t.wazuh_alerte && !t.wazuh_alerte.lien_regle && <p className="field-hint">{tr("Lien vers le dashboard Wazuh non réglé : l'Admin le règle dans Administration > Clients > Paramétrer > Contexte Wazuh.")}</p>}
         </>
       )}
     </details>

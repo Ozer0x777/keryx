@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Contrôles du dépôt, lancés par la CI (et à lancer avant un push) : aucun secret suivi par git, aucun tiret
-cadratin dans la documentation Markdown (règle de rédaction du projet).
+cadratin dans les fichiers (règle de rédaction du projet).
 
 Usage : python3 scripts/verif_depot.py   (code de sortie 1 au premier problème trouvé, liste complète affichée)
 """
@@ -20,7 +20,7 @@ SECRETS = [
 INTERDITS = re.compile(r"(^|/)(\.env(\.[^/]*)?|id_rsa|id_ed25519|[^/]*\.p12|[^/]*\.pfx)$")
 PERMIS = {".env.example"}
 # Certificats publics de test (pas de clé privée) : autorisés.
-TIRET = "—"
+TIRET = "\u2014"
 
 
 def exemple(label: str, text: str, m: re.Match) -> bool:
@@ -57,13 +57,13 @@ def main() -> int:
                     continue
                 line = text.count("\n", 0, m.start()) + 1
                 problems.append(f"{path}:{line} : {label} probable")
-        if path.endswith(".md") and TIRET in text:
+        if TIRET in text:
             for i, ligne in enumerate(text.splitlines(), 1):
                 if TIRET in ligne:
-                    problems.append(f"{path}:{i} : tiret cadratin dans la documentation")
+                    problems.append(f"{path}:{i} : tiret cadratin")
     for p in problems:
         print(p)
-    print(f"{len(problems)} problème(s)." if problems else "Dépôt propre : aucun secret, aucun tiret cadratin en Markdown.")
+    print(f"{len(problems)} problème(s)." if problems else "Dépôt propre : aucun secret, aucun tiret cadratin.")
     return 1 if problems else 0
 
 

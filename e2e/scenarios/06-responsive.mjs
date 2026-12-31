@@ -2,9 +2,9 @@
 import { unfoldAll } from '../harness.mjs'
 
 const PAGES = {
-  manager: ['/tickets', '/kanban', '/parc?client=ACME', '/regles', '/regles/reglages', '/pilotage', '/rapports', '/tickets/ACME-1', '/mitre', '/audit', '/profil'],
+  manager: ['/tickets', '/kanban', '/endpoints?client=ACME', '/regles', '/regles/reglages', '/pilotage', '/rapports', '/tickets/ACME-1', '/mitre', '/audit', '/profil'],
   admin: ['/admin/comptes', '/admin/clients', '/admin/cles', '/admin/mitre', '/admin/revue', '/admin/audit', '/admin/systeme'],
-  client: ['/tickets', '/parc', '/tickets/ACME-1'],
+  client: ['/tickets', '/endpoints', '/tickets/ACME-1'],
 }
 export default async ({ BASE, check, login }) => {
   for (const [role, paths] of Object.entries(PAGES)) {
@@ -26,7 +26,7 @@ export default async ({ BASE, check, login }) => {
         })
         if (over.x > 1 || over.wide.length) bad.push(`${path} (+${over.x}px ${over.wide.join(',')})`)
       }
-      check(bad.length === 0, `${role} à ${width}px : aucun débordement horizontal${bad.length ? ' — ' + bad.join(' ; ') : ''}`)
+      check(bad.length === 0, `${role} à ${width}px : aucun débordement horizontal${bad.length ? ' - ' + bad.join(' ; ') : ''}`)
     }
     await p.context().close()
   }

@@ -79,7 +79,7 @@ export default function Crisis({ t, enc, isManager, open, onChange }) {
                     onChange={(ev) => call(() => api(`/tickets/${enc}/crisis/entries/${e.id}`, { method: 'PATCH', json: { done: ev.target.checked } }))} />
                 )}
                 <div><span className="crisis-text">{e.body}</span>
-                  <span className="muted small"> — {e.created_by}, {formatUtc(e.created_at)}{e.owner ? tr(' · responsable : {x}', { x: e.owner }) : ''}{e.due_at ? tr(' · échéance {when}', { when: formatUtc(e.due_at) }) : ''}
+                  <span className="muted small"> - {e.created_by}, {formatUtc(e.created_at)}{e.owner ? tr(' · responsable : {x}', { x: e.owner }) : ''}{e.due_at ? tr(' · échéance {when}', { when: formatUtc(e.due_at) }) : ''}
                     {e.entite ? tr(' · arbitrage : {x}', { x: e.entite }) : ''}
                     {e.parent_id ? tr(' · objectif : {x}', { x: c.items.find((y) => y.id === e.parent_id)?.body || '?' }) : ''}
                     {e.decision_id ? tr(' · décision : {x}', { x: c.items.find((y) => y.id === e.decision_id)?.body || '?' }) : ''}

@@ -4,7 +4,7 @@ import AuditViewer from '../components/AuditViewer.jsx'
 export default function AuditPage() {
   return (
     <>
-      <header className="page-head"><div><h1>{tr("Journal d'audit")}</h1><p className="muted">{tr("Entrées relatives à vos clients.")}</p></div></header>
+      <header className="page-head"><div><h1>{tr("Audit log")}</h1><p className="muted">{tr("Entrées relatives à vos clients.")}</p></div></header>
       <AuditViewer />
     </>
   )

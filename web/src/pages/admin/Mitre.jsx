@@ -46,8 +46,8 @@ export default function Mitre() {
   const [ask, dialog] = useConfirm()
   const remove = async (m) => {
     const r = await ask({
-      title: tr('Supprimer la correspondance {t} ?', { t: `${m.rule_id ? tr('règle {id}', { id: m.rule_id }) : tr('groupe {id}', { id: m.rule_group })} → ${m.technique}` }),
-      body: <p>{tr("Les prochaines alertes de cette règle ou de ce groupe ne recevront plus cette technique automatiquement. Les tickets existants ne changent pas.")}</p>,
+      title: tr('Supprimer la correspondance {t} ?', { t: `${m.rule_id ? tr('rule {id}', { id: m.rule_id }) : tr('groupe {id}', { id: m.rule_group })} → ${m.technique}` }),
+      body: <p>{tr("Les prochaines alertes de cette rule ou de ce groupe ne recevront plus cette technique automatiquement. Les tickets existants ne changent pas.")}</p>,
       confirm: tr('Supprimer la correspondance'), danger: true,
       action: () => api(`/mitre/mappings/${m.id}`, { method: 'DELETE' }),
     })
@@ -56,16 +56,16 @@ export default function Mitre() {
   return (
     <section className="card section" aria-label={tr("Table MITRE")}>
       <header className="section-head"><h2>{tr("Table de correspondance MITRE ATT&CK")}</h2></header>
-      <p className="muted small">{tr("Utilisée quand Wazuh ne fournit pas la technique : d'abord l'identifiant de règle, puis le groupe de règles.")}</p>
+      <p className="muted small">{tr("Utilisée quand Wazuh ne fournit pas la technique : d'abord l'identifiant de rule, puis le groupe de rules.")}</p>
       {!ecriture && <p className="muted small" role="note">{tr("Lecture seule : la table MITRE sert à tous les clients, et seul un manager affecté à tous les clients (ou l'Admin) la modifie. Vous n'êtes pas affecté à tous les clients.")}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       <p className="live" role="status">{msg}</p>
       {sugg.length > 0 && (
         <div className="subform" role="region" aria-label={tr("Propositions")}>
           <h3 style={{ marginTop: 0 }}>{tr("Propositions")}</h3>
-          <p className="muted small">{tr("Ces techniques ont été ajoutées à la main sur plusieurs tickets de la même règle. Les ajouter à la table évite de les saisir à chaque fois.")}</p>
+          <p className="muted small">{tr("Ces techniques ont été ajoutées à la main sur plusieurs tickets de la même rule. Les ajouter à la table évite de les saisir à chaque fois.")}</p>
           <ul className="found">{sugg.map((s) => (
-            <li key={s.rule_id + s.technique}>{tr("règle")} <span className="mono">{s.rule_id}</span>{s.rule_description ? ` (${s.rule_description})` : ''} → <span className="mono">{s.technique}</span> {s.name} · {tr('{n} correction(s)', { n: s.count })}
+            <li key={s.rule_id + s.technique}>{tr("rule")} <span className="mono">{s.rule_id}</span>{s.rule_description ? ` (${s.rule_description})` : ''} → <span className="mono">{s.technique}</span> {s.name} · {tr('{n} correction(s)', { n: s.count })}
               {ecriture && <>{' '}<button type="button" className="small-btn" onClick={() => accept(s)}>{tr("Ajouter à la table")}</button></>}</li>))}</ul>
         </div>
       )}
@@ -75,7 +75,7 @@ export default function Mitre() {
         <p className="muted small">{tr("Fournit le nom et les tactiques des techniques corrigées à la main. Aucune connexion sortante : le fichier est déposé ici.")}</p>
       </div>}
       {ecriture && <form className="row gap wrap" onSubmit={add}>
-        <label>{tr("Type")}<select name="scope"><option value="group">{tr("Groupe de règles")}</option><option value="rule">{tr("Identifiant de règle")}</option></select></label>
+        <label>{tr("Type")}<select name="scope"><option value="group">{tr("Groupe de rules")}</option><option value="rule">{tr("Identifiant de rule")}</option></select></label>
         <label>{tr("Valeur")}<input name="target" required placeholder={tr("ex. authentication_failures")} /></label>
         <label>{tr("Technique")}<input name="technique" required placeholder={tr("ex. T1110")} /></label>
         <label>{tr("Nom")}<input name="name" placeholder={tr("ex. Brute Force")} /></label>
@@ -84,12 +84,12 @@ export default function Mitre() {
       </form>}
       {list.search}
       <div className="table-wrap"><table className="grid">
-        <thead><tr><th scope="col">{tr("Règle / groupe")}</th><th scope="col">{tr("Technique")}</th><th scope="col">{tr("Nom")}</th><th scope="col">{tr("Tactique")}</th><th scope="col">{tr("Ajoutée par")}</th><th scope="col"><span className="sr-only">{tr("Actions")}</span></th></tr></thead>
+        <thead><tr><th scope="col">{tr("Rule / groupe")}</th><th scope="col">{tr("Technique")}</th><th scope="col">{tr("Nom")}</th><th scope="col">{tr("Tactique")}</th><th scope="col">{tr("Ajoutée par")}</th><th scope="col"><span className="sr-only">{tr("Actions")}</span></th></tr></thead>
         <tbody>
           {items === null && <tr><td colSpan="6" className="muted">{tr("Chargement…")}</td></tr>}
           {items?.length === 0 && <tr><td colSpan="6" className="muted">{tr("Aucune correspondance.")}</td></tr>}
           {list.rows?.map((m) => (
-            <tr key={m.id}><td className="mono small">{m.rule_id ? tr('règle {id}', { id: m.rule_id }) : tr('groupe {id}', { id: m.rule_group })}</td>
+            <tr key={m.id}><td className="mono small">{m.rule_id ? tr('rule {id}', { id: m.rule_id }) : tr('groupe {id}', { id: m.rule_group })}</td>
               <td className="mono">{m.technique}</td><td>{m.name}</td><td>{m.tactic}</td><td className="small">{m.created_by}</td>
               <td>{ecriture && <button type="button" className="small-btn danger" onClick={() => remove(m)}>{tr("Supprimer")}</button>}</td></tr>
           ))}

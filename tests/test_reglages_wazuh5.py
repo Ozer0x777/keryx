@@ -145,7 +145,7 @@ def test_identifiant_des_alertes_et_indexeur_illisible(papp, db, world, alert, w
     t.wazuh_indexer_url = None
     db.commit()
     p = a.get("/api/v1/reglages/ACME-R2/wazuh").json()
-    assert not p["disponible"] and "indexeur Wazuh non configurée" in p["raison"]
+    assert not p["disponible"] and "indexer Wazuh non configurée" in p["raison"]
     assert a.get("/api/v1/fichier-regles/ACME").status_code == 409
 
 
@@ -229,7 +229,7 @@ def test_garde_fous_de_l_envoi(papp, db, world, alert, w5):
     _valider(a, m, "ACME-R1")
     etat = a.get("/api/v1/envoi-regles/ACME").json()
     assert not etat["disponible"] and len(etat["raisons"]) == 3                    # partagé, accord, compte
-    assert "indexeur dédié" in etat["raisons"][0]
+    assert "indexer dédié" in etat["raisons"][0]
     assert m.post("/api/v1/envoi-regles/ACME").status_code == 409
     t = db.get(Tenant, world["tenants"]["ACME"].id)
     t.wazuh_manager_dedie = True
@@ -240,7 +240,7 @@ def test_garde_fous_de_l_envoi(papp, db, world, alert, w5):
     # Un autre client lit le même indexeur : tenu pour partagé malgré la déclaration.
     _client_v5(papp, db, world, w5, client="DELTA", adm=adm)
     r = m.post("/api/v1/envoi-regles/ACME")
-    assert r.status_code == 409 and "même indexeur" in r.json()["detail"]
+    assert r.status_code == 409 and "même indexer" in r.json()["detail"]
     assert not any(x[2] == "ecriture" for x in w5.journal)                         # rien n'a été présenté à l'indexeur
     # Adresse de l'indexeur changée : le compte d'écriture, qui y est présenté, est effacé.
     assert adm.patch("/api/v1/admin/clients/DELTA", json={"wazuh_indexer_url": None}).status_code == 200
@@ -302,7 +302,7 @@ def test_essai_sur_les_evenements_conserves(papp, db, world, alert, w5):
     assert {(d["agent"], d["vise"], d["verdict"]) for d in e["essai"]["details"]} == {
         ("srv-001", False, "ok"), ("srv-002", True, "ok"), ("srv-003", False, "ok")}
     assert m.post(f"/api/v1/envoi-regles/ACME/{e['id']}/annuler").json()["statut"] == "annule"
-    # L'indexeur n'applique pas l'exception à l'événement visé : essai refusé, règles d'avant remises.
+    # L'indexer n'applique pas l'exception à l'événement visé : essai refusé, règles d'avant remises.
     w5.sourd = True
     e = m.post("/api/v1/envoi-regles/ACME").json()
     assert e["statut"] == "refuse" and e["essai"]["ko"] == 1 and "remises" in e["message"]

@@ -39,7 +39,7 @@ sans politique, avec la raison) et, si elle est à client ou fille, reçoit sa p
 | `ticket_links` | Liens parent / lié / doublon entre tickets d'un même client | ISO/IEC 27035 (regroupement d'incidents) ; ADR-0012 |
 | `contextes_client` | Contexte d'un client en Markdown, une ligne par version, jamais modifiée (migration 0050) | Interne au SOC, politique RLS par client ; PDIS IV.3.8.g (ADR-0053) |
 | `templates` | Modèles de commentaire et de synthèse (communs ou par client) ; un modèle commun n'est écrit que par un manager affecté à tous les clients | Confort d'analyste ; HTML assaini comme tout contenu ; PDIS IV.3.8.g, PRIS IV.3.d (ADR-0041) |
-| `inbox` | Notifications dans l'interface : référence et nature de l'événement, sans détail | PDIS IV.2.3.g (par analogie, pas de détail) ; ADR-0012 |
+| `inbox` | Notifications dans l'interface : référence et nature de l'événement, sans détail ; lecture et suppression par leur destinataire (`read_at`, `supprimee_at`, migration 0051, ADR-0054) | PDIS IV.2.3.g (par analogie, pas de détail) ; ADR-0012 |
 | `saved_filters` | Filtres de liste enregistrés par utilisateur | Confort d'analyste |
 | `crisis_entries` | Registre de crise : décisions, plan d'action, synthèse de crise | PRIS VI.5.5.1 ; ADR-0013 |
 | `mitre_techniques` | Référentiel ATT&CK importé (STIX 2.1) : nom et tactiques | MITRE ATT&CK ; ADR-0014 |

@@ -80,8 +80,9 @@ def test_compte_retire_du_client(app, db, world, alert, compte, collegue, reste)
     a = login(app, db, compte)
     assert a.get("/api/v1/tickets/ACME-1").status_code == 404
     assert "ACME-1" not in a.get("/api/v1/notifications").text
-    assert a.get("/api/v1/notifications/count").json()["unread"] == len([x for x in avant if x[1] != "ACME-1"]) + (
-        1 if compte == "manager" else 0)        # manager : la seule échéance de DELTA-1, qu'il suit toujours
+    assert a.get("/api/v1/notifications/count").json()["unread"] == len([x for x in avant if x[1] != "ACME-1"])
+    # manager : la seule échéance dépassée est celle de DELTA-1, qu'il suit toujours
+    assert a.get("/api/v1/notifications").json()["en_retard"] == (1 if compte == "manager" else 0)
     assert a.get("/api/v1/tickets", params={"assignee": "me"}).json()["total"] == (1 if compte == "manager" else 0)
     assert all(ref != "ACME-1" for _, ref in _cloche(db, compte))
     assert db.scalar(select(func.count()).select_from(Notification)) == courriels
@@ -100,7 +101,7 @@ def test_ticket_reste_affecte_a_un_compte_retire(app, db, world, alert):
     db.commit()
     _le_client_agit(db, client, mesure_id)
     a = login(app, db, "analyst_acme")
-    assert a.get("/api/v1/notifications").json() == {"unread": 0, "items": []}
+    assert a.get("/api/v1/notifications").json() == {"unread": 0, "total": 0, "en_retard": 0, "items": []}
     assert a.get("/api/v1/notifications/count").json()["unread"] == 0
     assert _cloche(db, "analyst_acme") == []
     assert [k for k, _ in _cloche(db, "manager")].count("reponse_client") == 3     # repli sur l'équipe du client

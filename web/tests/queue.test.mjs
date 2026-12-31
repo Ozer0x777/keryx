@@ -130,8 +130,8 @@ test('filtres à choix multiples, résumé de la criticité, présence d\'un fil
 })
 
 test('titre sans la machine : seul le suffixe exact est retiré', () => {
-  assert.equal(titreSansMachine({ title: 'sshd: échec — srv-web-01', agent_name: 'srv-web-01' }), 'sshd: échec')
-  assert.equal(titreSansMachine({ title: 'x — agent inconnu', agent_name: '' }), 'x')
+  assert.equal(titreSansMachine({ title: 'sshd: échec - srv-web-01', agent_name: 'srv-web-01' }), 'sshd: échec')
+  assert.equal(titreSansMachine({ title: 'x - agent inconnu', agent_name: '' }), 'x')
   assert.equal(titreSansMachine({ title: 'Titre corrigé à la main', agent_name: 'srv-web-01' }), 'Titre corrigé à la main')
 })
 

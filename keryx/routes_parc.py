@@ -87,7 +87,7 @@ def refresh_tenant(db: DbSession, settings, box, tenant: Tenant) -> dict:
     try:
         cfg = api_config(settings, box, tenant, db)
     except wz.ConfigError as exc:
-        tenant.wazuh_agents_error = f"Réglage refusé : {exc}"[:300]
+        tenant.wazuh_agents_error = f"Tuning refusé : {exc}"[:300]
         return {"erreur": tenant.wazuh_agents_error}
     except Exception:  # noqa: BLE001 - clé maîtresse changée : compte indéchiffrable
         tenant.wazuh_agents_error = "Le compte de lecture de l'API Wazuh n'est plus lisible : un Admin doit le ressaisir."
@@ -151,7 +151,7 @@ def register(app, ctx) -> None:
 
     def tenant_for(user: User, key: str | None) -> Tenant:
         if user.role == "admin":
-            raise HTTPException(403, "Le rôle Admin règle l'accès à l'API Wazuh mais ne lit pas le parc des clients.")
+            raise HTTPException(403, "Le rôle Admin règle l'accès à l'API Wazuh mais ne lit pas les endpoints des clients.")
         mine = sorted(user.tenants, key=lambda t: t.key)
         if not mine:
             raise HTTPException(404, "Aucun client.")
@@ -358,7 +358,7 @@ def register(app, ctx) -> None:
         audit.record(db, user.username, "parc.export", "tenant", tenant.key, tenant.id, {"agents": len(rows)})
         commit(db)
         return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
-                        headers={"Content-Disposition": f'attachment; filename="parc-{tenant.key}.csv"'})
+                        headers={"Content-Disposition": f'attachment; filename="endpoints-{tenant.key}.csv"'})
 
     @app.post("/api/v1/parc/{client}/agents/{agent_id}/ticket", status_code=201)
     def disconnected_ticket(client: str, agent_id: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):

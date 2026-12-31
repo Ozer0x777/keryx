@@ -4,7 +4,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from keryx.ids import utcnow
-from keryx.models import Tenant, Ticket
+from keryx.models import InboxItem, Tenant, Ticket, User
 
 from .conftest import ALERT_CRITICAL, ALERT_NO_MITRE, ALERT_SSH_BRUTEFORCE, ingest, login
 
@@ -107,7 +107,9 @@ def test_notifications_assignation_mention_reponse_client(app, db, world, alert)
     m.post("/api/v1/tickets/ACME-1/assign", json={"username": "analyst_acme"})
     notes = a.get("/api/v1/notifications").json()
     assert notes["unread"] == 1 and notes["items"][0]["kind"] == "assignation" and notes["items"][0]["ref"] == "ACME-1"
-    assert "title" not in notes["items"][0]  # jamais de détail de l'incident
+    # Titre lu sur le ticket à l'affichage, jamais enregistré avec la notification (ADR-0054)
+    assert notes["items"][0]["titre"] and notes["items"][0]["a_faire"] is True
+    assert "titre" not in InboxItem.__table__.columns
     m.post("/api/v1/tickets/ACME-1/comments", json={"body_html": "<p>cc @analyst_acme voir ceci</p>", "visible_client": False})
     assert a.get("/api/v1/notifications/count").json()["unread"] == 2
     # Mention d'un agent hors du client : rien
@@ -126,16 +128,53 @@ def test_notifications_assignation_mention_reponse_client(app, db, world, alert)
     assert a.put("/api/v1/me/preferences", json={"prefs": {"autre": True}}).status_code == 422
 
 
-def test_notification_echeance_une_seule_fois(app, db, world, alert):
+def test_echeances_depassees_comptees_a_part(app, db, world, alert):
     ingest(app, world["keys"]["ACME"], alert(ALERT_CRITICAL))
     a = login(app, db, "analyst_acme")
     a.post("/api/v1/tickets/ACME-1/assign", json={"username": "analyst_acme"})
     row = db.scalars(select(Ticket)).one()
     row.created_at = utcnow() - timedelta(hours=3)
+    moi = db.scalars(select(User).where(User.username == "analyst_acme")).one()
+    db.add(InboxItem(user_id=moi.id, kind="echeance", ticket_ref="ACME-1"))      # déposée par une version antérieure
     db.commit()
-    first = a.get("/api/v1/notifications").json()
-    assert [n["kind"] for n in first["items"]] == ["echeance"]
-    assert len(a.get("/api/v1/notifications").json()["items"]) == 1  # pas de doublon
+    d = a.get("/api/v1/notifications").json()
+    assert d["en_retard"] == 1 and d["items"] == [] and d["unread"] == d["total"] == 0
+    assert login(app, db, "analyst_delta").get("/api/v1/notifications").json()["en_retard"] == 0
+    a.put("/api/v1/me/preferences", json={"prefs": {"echeance": False}})
+    assert a.get("/api/v1/notifications").json()["en_retard"] == 0
+
+
+def test_notifications_supprimer_annuler_et_remettre_non_lue(app, db, world, alert):
+    two_tickets(app, world, alert)
+    m, a = login(app, db, "manager"), login(app, db, "analyst_acme")
+    for ref in ("ACME-1", "ACME-2"):
+        m.post(f"/api/v1/tickets/{ref}/assign", json={"username": "analyst_acme"})
+    un, deux = (n["id"] for n in a.get("/api/v1/notifications").json()["items"])
+
+    def ids():
+        return {n["id"] for n in a.get("/api/v1/notifications").json()["items"]}
+    # Celles d'un autre compte ne bougent pas
+    assert m.post("/api/v1/notifications/delete", json={"ids": [un]}).json() == {"ids": []} and ids() == {un, deux}
+    assert a.post("/api/v1/notifications/delete", json={"ids": [un]}).json() == {"ids": [un]} and ids() == {deux}
+    assert a.get("/api/v1/notifications/count").json()["unread"] == 1
+    m.post("/api/v1/notifications/restore", json={"ids": [un]})
+    assert ids() == {deux}
+    a.post("/api/v1/notifications/restore", json={"ids": [un]})
+    assert ids() == {un, deux}
+    # Lue, remise non lue, puis « supprimer les lues »
+    a.post("/api/v1/notifications/read", json={"ids": [un]})
+    a.post("/api/v1/notifications/read", json={"ids": [un], "lu": False})
+    assert a.get("/api/v1/notifications/count").json()["unread"] == 2
+    a.post("/api/v1/notifications/read", json={"ids": [deux]})
+    assert a.post("/api/v1/notifications/delete", json={"lues": True}).json() == {"ids": [deux]} and ids() == {un}
+    # Demandes ambiguës refusées : ni tout supprimer, ni tout remettre non lu par oubli
+    for route, corps in (("delete", {}), ("delete", {"ids": [un], "lues": True}), ("read", {"lu": False}), ("read", {"ids": [], "lu": False})):
+        assert a.post(f"/api/v1/notifications/{route}", json=corps).status_code == 422
+    # Ticket clos : la notification n'attend plus d'action
+    db.scalars(select(Ticket).where(Ticket.ref == "ACME-1")).one().status = "cloture"
+    db.scalars(select(Ticket).where(Ticket.ref == "ACME-2")).one().status = "cloture"
+    db.commit()
+    assert [n["a_faire"] for n in a.get("/api/v1/notifications").json()["items"]] == [False]
 
 
 def test_filtres_enregistres_et_affectation_en_masse(app, db, world, alert):

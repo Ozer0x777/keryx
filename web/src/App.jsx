@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api } from './api.js'
 import { t } from './i18n.js'
 import { setModeDates } from './labels.js'
@@ -14,6 +14,7 @@ import Contexte from './pages/Contexte.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import Kanban from './pages/Kanban.jsx'
 import Login from './pages/Login.jsx'
+import Notifications from './pages/Notifications.jsx'
 import MitrePage from './pages/MitrePage.jsx'
 import Politique from './pages/Politique.jsx'
 import Parc from './pages/Parc.jsx'
@@ -40,6 +41,12 @@ function TicketRoute() {
   return <Ticket key={ref} />
 }
 export const useAuth = () => useContext(AuthContext)
+
+// Ancienne adresse de la page Endpoints : les liens déjà envoyés ou enregistrés gardent leurs paramètres.
+function AncienParc() {
+  const { search } = useLocation()
+  return <Navigate to={`/endpoints${search}`} replace />
+}
 
 export default function App() {
   const [me, setMe] = useState(undefined) // undefined = chargement, null = non connecté
@@ -98,8 +105,10 @@ export default function App() {
         <Route element={me ? <Layout /> : <Navigate to="/connexion" replace />}>
           <Route path="/accueil" element={<Accueil />} />
           <Route path="/tickets" element={<Tickets />} />
+          <Route path="/notifications" element={<Notifications />} />
           <Route path="/kanban" element={<Kanban />} />
-          <Route path="/parc" element={<Parc />} />
+          <Route path="/endpoints" element={<Parc />} />
+          <Route path="/parc" element={<AncienParc />} />
           <Route path="/regles" element={<Regles />} />
           <Route path="/regles/reglages" element={<ReglagesKanban />} />
           <Route path="/regles/reglages/nouveau" element={<ReglageNouveau />} />

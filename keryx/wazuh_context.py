@@ -88,13 +88,13 @@ LINK_VARIABLES = {
     "alert_id": "identifiant Wazuh de l'alerte d'origine (champ « id » de l'alerte)",
     "agent_id": "identifiant de l'agent Wazuh du ticket",
     "agent_name": "nom de l'agent Wazuh du ticket (champ « agent.name »)",
-    "rule_id": "identifiant de la règle Wazuh du ticket",
+    "rule_id": "identifiant de la rule Wazuh du ticket",
     "timestamp": "date de l'alerte d'origine, UTC, RFC 3339",
     "from": "cinq minutes avant l'alerte, UTC, RFC 3339 (borne d'une recherche)",
     "to": "cinq minutes après l'alerte, UTC, RFC 3339 (borne d'une recherche)",
     "index_pattern": "motif d'index du client (wazuh-alerts-* par défaut)",
 }
-SEARCH_VARIABLES = {"valeur": "valeur cherchée (adresse IP, compte, machine, empreinte, domaine)"}
+SEARCH_VARIABLES = {"valeur": "valeur cherchée (adresse IP, compte, machine, hash, domaine)"}
 _PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 # Valeurs substituées dans un lien : l'identifiant vient de l'alerte (donnée non fiable). Hors de ce jeu de
 # caractères, aucun lien n'est produit plutôt qu'un lien dont le sens pourrait être détourné.
@@ -289,26 +289,26 @@ def parse_indexer_url(value: str, allow_loopback: bool = False) -> Endpoint:
     """Adresse de l'indexeur : https://hôte[:port][/préfixe]. Pas d'identifiants, de requête ni de fragment."""
     v = (value or "").strip()
     if not v:
-        raise ConfigError("Adresse de l'indexeur vide.")
+        raise ConfigError("Adresse de l'indexer vide.")
     if len(v) > 300:
-        raise ConfigError("Adresse de l'indexeur trop longue (300 caractères maximum).")
-    _no_blank_or_control(v, "Adresse de l'indexeur")
+        raise ConfigError("Adresse de l'indexer trop longue (300 caractères maximum).")
+    _no_blank_or_control(v, "Adresse de l'indexer")
     try:
         u = urlsplit(v)
         port = u.port
     except ValueError as exc:
-        raise ConfigError("Adresse de l'indexeur invalide.") from exc
+        raise ConfigError("Adresse de l'indexer invalide.") from exc
     if u.scheme != "https":
-        raise ConfigError("L'adresse de l'indexeur doit commencer par https://.")
+        raise ConfigError("L'adresse de l'indexer doit commencer par https://.")
     if "@" in u.netloc:
-        raise ConfigError("L'adresse de l'indexeur ne doit pas contenir d'identifiants : les saisir dans les champs prévus.")
+        raise ConfigError("L'adresse de l'indexer ne doit pas contenir d'identifiants : les saisir dans les champs prévus.")
     if u.query or u.fragment or "?" in v or "#" in v:
-        raise ConfigError("L'adresse de l'indexeur ne doit comporter ni paramètres ni fragment.")
+        raise ConfigError("L'adresse de l'indexer ne doit comporter ni paramètres ni fragment.")
     host = (u.hostname or "").rstrip(".").lower()
     if not host:
-        raise ConfigError("L'adresse de l'indexeur doit comporter un nom d'hôte.")
+        raise ConfigError("L'adresse de l'indexer doit comporter un nom d'hôte.")
     if port is not None and not 1 <= port <= 65535:
-        raise ConfigError("Port de l'indexeur invalide.")
+        raise ConfigError("Port de l'indexer invalide.")
     try:
         ipaddress.ip_address(host)
         literal = True
@@ -317,17 +317,17 @@ def parse_indexer_url(value: str, allow_loopback: bool = False) -> Endpoint:
     if literal:
         reason = address_refusal(host, allow_loopback)
         if reason:
-            raise ConfigError(f"Adresse de l'indexeur refusée : {reason}.")
+            raise ConfigError(f"Adresse de l'indexer refusée : {reason}.")
     else:
         if not _HOSTNAME.match(host):
-            raise ConfigError("Nom d'hôte de l'indexeur invalide (lettres, chiffres, tirets et points).")
+            raise ConfigError("Nom d'hôte de l'indexer invalide (lettres, chiffres, tirets et points).")
         if host in _METADATA_NAMES:
-            raise ConfigError("Adresse de l'indexeur refusée : service de métadonnées.")
+            raise ConfigError("Adresse de l'indexer refusée : service de métadonnées.")
         if (host == "localhost" or host.endswith(".localhost")) and not allow_loopback:
-            raise ConfigError("Adresse de l'indexeur refusée : boucle locale.")
+            raise ConfigError("Adresse de l'indexer refusée : boucle locale.")
     path = u.path.rstrip("/")
     if not _BASE_PATH.match(path) or ".." in path.split("/"):
-        raise ConfigError("Préfixe de chemin de l'indexeur invalide.")
+        raise ConfigError("Préfixe de chemin de l'indexer invalide.")
     return Endpoint(host, port or 443, path)
 
 
@@ -511,13 +511,13 @@ def normalize_ca_pem(value: str) -> str:
 
 def validate_username(value: str) -> str:
     if not value or len(value) > 128 or ":" in value or any(ord(c) < 32 or ord(c) == 127 for c in value):
-        raise ConfigError("Identifiant de l'indexeur invalide (128 caractères maximum, sans « : » ni caractère de contrôle).")
+        raise ConfigError("Identifiant de l'indexer invalide (128 caractères maximum, sans « : » ni caractère de contrôle).")
     return value
 
 
 def validate_password(value: str) -> str:
     if not value or len(value) > 256 or any(ord(c) < 32 or ord(c) == 127 for c in value):
-        raise ConfigError("Mot de passe de l'indexeur invalide (256 caractères maximum, sans caractère de contrôle).")
+        raise ConfigError("Password de l'indexer invalide (256 caractères maximum, sans caractère de contrôle).")
     return value
 
 
@@ -565,7 +565,7 @@ def _tls_context(cfg: IndexerConfig) -> ssl.SSLContext:
         else:
             ctx = ssl.create_default_context()
     except ssl.SSLError as exc:
-        raise IndexerError(502, "Le certificat d'autorité configuré pour l'indexeur Wazuh est illisible.", "ca_illisible") from exc
+        raise IndexerError(502, "Le certificat d'autorité configuré pour l'indexer Wazuh est illisible.", "ca_illisible") from exc
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     return ctx
 
@@ -575,14 +575,14 @@ def resolve(endpoint: Endpoint, allow_loopback: bool) -> list[str]:
     try:
         infos = socket.getaddrinfo(endpoint.host, endpoint.port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:
-        raise IndexerError(503, "L'indexeur Wazuh est injoignable (nom d'hôte introuvable).", "nom_introuvable") from exc
+        raise IndexerError(503, "L'indexer Wazuh est injoignable (nom d'hôte introuvable).", "nom_introuvable") from exc
     addresses = list(dict.fromkeys(i[4][0] for i in infos))
     if not addresses:
-        raise IndexerError(503, "L'indexeur Wazuh est injoignable (nom d'hôte introuvable).", "nom_introuvable")
+        raise IndexerError(503, "L'indexer Wazuh est injoignable (nom d'hôte introuvable).", "nom_introuvable")
     for a in addresses:
         reason = address_refusal(a, allow_loopback)
         if reason:
-            raise IndexerError(502, f"L'adresse de l'indexeur Wazuh est refusée par la règle de sortie de Keryx : {reason}.",
+            raise IndexerError(502, f"L'adresse de l'indexer Wazuh est refusée par la rule de sortie de Keryx : {reason}.",
                                "adresse_refusee")
     return addresses
 
@@ -596,18 +596,18 @@ def _connect(cfg: IndexerConfig, deadline: float) -> ssl.SSLSocket:
     try:
         return sortie_http.connecter(cfg.endpoint.host, cfg.endpoint.port, adresses, deadline, ctx, CONNECT_TIMEOUT_S)
     except ssl.SSLCertVerificationError as exc:
-        raise IndexerError(502, "Le certificat TLS de l'indexeur Wazuh n'est pas valide pour Keryx "
+        raise IndexerError(502, "Le certificat TLS de l'indexer Wazuh n'est pas valide pour Keryx "
                                 "(autorité inconnue, nom différent ou certificat expiré).", "certificat_refuse") from exc
     except ssl.SSLError as exc:
-        raise IndexerError(502, "La négociation TLS avec l'indexeur Wazuh a échoué.", "tls") from exc
+        raise IndexerError(502, "La négociation TLS avec l'indexer Wazuh a échoué.", "tls") from exc
     except TimeoutError as exc:
-        raise IndexerError(503, "L'indexeur Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
+        raise IndexerError(503, "L'indexer Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
     except OSError as exc:
-        raise IndexerError(503, "L'indexeur Wazuh est injoignable.", "injoignable") from exc
+        raise IndexerError(503, "L'indexer Wazuh est injoignable.", "injoignable") from exc
 
 
 def _trop_grande() -> IndexerError:
-    return IndexerError(502, "La réponse de l'indexeur Wazuh dépasse la taille admise.", "reponse_trop_grande")
+    return IndexerError(502, "La réponse de l'indexer Wazuh dépasse la taille admise.", "reponse_trop_grande")
 
 
 def _read_bounded(sock: socket.socket, resp: http.client.HTTPResponse, deadline: float) -> bytes:
@@ -648,22 +648,22 @@ def _search(sock: ssl.SSLSocket, cfg: IndexerConfig, body: dict, deadline: float
             {"Authorization": f"Basic {credentials}", "Content-Type": "application/json", "Accept": "application/json",
              "User-Agent": "keryx"}, payload, deadline, MAX_RESPONSE_BYTES, statuts_sans_lecture=(401, 403))
     except sortie_http.RedirectionRefusee:
-        raise IndexerError(502, "L'indexeur Wazuh a répondu par une redirection : Keryx ne la suit pas "
+        raise IndexerError(502, "L'indexer Wazuh a répondu par une redirection : Keryx ne la suit pas "
                                 "(vérifier l'adresse configurée).", "redirection") from None
     except sortie_http.ReponseTropGrande:
         raise _trop_grande() from None
     if status in (401, 403):
-        raise IndexerError(502, "L'indexeur Wazuh refuse le compte de lecture configuré (identifiants ou droits).",
+        raise IndexerError(502, "L'indexer Wazuh refuse le compte de lecture configuré (identifiants ou droits).",
                            "authentification")
     if status != 200:
-        raise IndexerError(502, f"L'indexeur Wazuh a répondu par une erreur ({status}).", f"statut_{status}")
+        raise IndexerError(502, f"L'indexer Wazuh a répondu par une erreur ({status}).", f"statut_{status}")
     try:
         doc = json.loads(data)
         hits = doc["hits"]["hits"]
         if not isinstance(hits, list):
             raise TypeError
     except (ValueError, KeyError, TypeError, RecursionError) as exc:
-        raise IndexerError(502, "La réponse de l'indexeur Wazuh n'est pas celle d'une recherche OpenSearch.", "reponse_invalide") from exc
+        raise IndexerError(502, "La réponse de l'indexer Wazuh n'est pas celle d'une recherche OpenSearch.", "reponse_invalide") from exc
     return [h for h in hits[: body["size"]] if isinstance(h, dict)], reusable
 
 
@@ -695,15 +695,15 @@ def fetch(cfg: IndexerConfig, agent_id: str, pivot: datetime, alert_id: str | No
     except IndexerError:
         raise
     except TimeoutError as exc:
-        raise IndexerError(503, "L'indexeur Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
+        raise IndexerError(503, "L'indexer Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
     except ssl.SSLError as exc:
-        raise IndexerError(502, "La liaison TLS avec l'indexeur Wazuh a été interrompue.", "tls") from exc
+        raise IndexerError(502, "La liaison TLS avec l'indexer Wazuh a été interrompue.", "tls") from exc
     except ConnectionError as exc:
-        raise IndexerError(503, "La liaison avec l'indexeur Wazuh a été interrompue.", "liaison_interrompue") from exc
+        raise IndexerError(503, "La liaison avec l'indexer Wazuh a été interrompue.", "liaison_interrompue") from exc
     except http.client.HTTPException as exc:
-        raise IndexerError(502, "La réponse de l'indexeur Wazuh n'est pas une réponse HTTP valide.", "reponse_invalide") from exc
+        raise IndexerError(502, "La réponse de l'indexer Wazuh n'est pas une réponse HTTP valide.", "reponse_invalide") from exc
     except OSError as exc:
-        raise IndexerError(503, "La liaison avec l'indexeur Wazuh a été interrompue.", "liaison_interrompue") from exc
+        raise IndexerError(503, "La liaison avec l'indexer Wazuh a été interrompue.", "liaison_interrompue") from exc
     finally:
         if sock is not None:
             sock.close()

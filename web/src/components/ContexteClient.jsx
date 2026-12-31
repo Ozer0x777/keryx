@@ -21,7 +21,7 @@ export default function ContexteClient({ client }) {
       {!c && !erreur && <p className="muted small">{tr('Chargement…')}</p>}
       {c && (c.markdown
         ? <div className="contexte-texte" tabIndex={0} role="region" aria-label={tr('Texte du contexte client')}><Markdown texte={c.markdown} /></div>
-        : <p className="muted small">{tr('Rien pour ce client. Consignes, périmètre, contacts : ce qui est écrit ici est montré sur tous ses tickets.')}</p>)}
+        : <p className="muted small">{tr('Rien pour ce client. Consignes, scope, contacts : ce qui est écrit ici est montré sur tous ses tickets.')}</p>)}
       <p className="muted small contexte-pied">{tr('Interne au SOC')}{c?.version > 0 && <> · <Link to={`${page}#historique`}>{tr('historique')}</Link></>}</p>
     </Section>
   )

@@ -40,6 +40,7 @@ from .config import Settings
 from .ids import as_utc, rfc3339, utcnow
 from .models import OnCallChannel, Notification, Tenant, Ticket, TicketEvent
 from .security import SecretBox
+from .severity import niveau
 from .wazuh_context import address_refusal
 
 log = logging.getLogger("keryx.astreinte")
@@ -115,7 +116,7 @@ def check_target(kind: str, target: str) -> str:
     if kind == "email":
         t = (target or "").strip()
         if not _EMAIL.match(t):
-            raise ChannelError("Adresse courriel de l'équipe invalide.")
+            raise ChannelError("Adresse mail de l'équipe invalide.")
         return t
     return parse_webhook(target).label
 
@@ -127,12 +128,12 @@ def message(settings: Settings, motif: str, ticket: Ticket, tenant: Tenant, chan
     link = f"{settings.public_url}/tickets/{ticket.ref}"
     crit = ticket.criticite_initiale
     if motif == "escalade":
-        subject = f"[Keryx] ESCALADE {ticket.ref} ({crit}, {tenant.key}) : sans prise en charge depuis {delai_min} min"
-        text = (f"[Keryx] ESCALADE : ticket {ticket.ref} ({crit}, client {tenant.key}) sans prise en charge depuis "
+        subject = f"[Keryx] ESCALATION {ticket.ref} ({niveau(crit)}, {tenant.key}) : sans prise en charge depuis {delai_min} min"
+        text = (f"[Keryx] ESCALATION : ticket {ticket.ref} ({niveau(crit)}, client {tenant.key}) sans prise en charge depuis "
                 f"{delai_min} min. {link}")
     else:
-        subject = f"[Keryx] Astreinte {ticket.ref} ({crit}, {tenant.key}) : nouveau ticket"
-        text = f"[Keryx] Astreinte : nouveau ticket {ticket.ref} ({crit}, client {tenant.key}). {link}"
+        subject = f"[Keryx] On-call {ticket.ref} ({niveau(crit)}, {tenant.key}) : nouveau ticket"
+        text = f"[Keryx] On-call : nouveau ticket {ticket.ref} ({niveau(crit)}, client {tenant.key}). {link}"
     data = {"type": f"keryx.{motif}", "ticket": ticket.ref, "client": tenant.key, "criticite": crit, "url": link}
     if motif == "escalade":
         data["delai_minutes"] = delai_min
@@ -311,13 +312,13 @@ def est_battement(rule: dict) -> bool:   # gardé pour les appelants externes ; 
 def message_battement(settings: Settings, tenant: Tenant, etat: str, minutes: int, source: str | None) -> dict:
     link = f"{settings.public_url}/"
     if etat == "manquant":
-        subject = f"[Keryx] CHAÎNE MUETTE {tenant.key} : aucun battement de cœur depuis {minutes} min"
-        text = (f"[Keryx] CHAÎNE MUETTE : aucun battement de cœur du client {tenant.key} depuis {minutes} min. La chaîne "
-                f"Wazuh vers Keryx est peut-être coupée (manager, règle, intégration, réseau) : des alertes peuvent ne "
+        subject = f"[Keryx] CHAÎNE MUETTE {tenant.key} : aucun heartbeat depuis {minutes} min"
+        text = (f"[Keryx] CHAÎNE MUETTE : aucun heartbeat du client {tenant.key} depuis {minutes} min. La chaîne "
+                f"Wazuh vers Keryx est peut-être coupée (manager, rule, intégration, réseau) : des alertes peuvent ne "
                 f"plus arriver. {link}")
     else:
-        subject = f"[Keryx] Chaîne rétablie {tenant.key} : battement de cœur reçu après {minutes} min"
-        text = f"[Keryx] Chaîne rétablie : battement de cœur du client {tenant.key} reçu de nouveau après {minutes} min. {link}"
+        subject = f"[Keryx] Chaîne rétablie {tenant.key} : heartbeat reçu après {minutes} min"
+        text = f"[Keryx] Chaîne rétablie : heartbeat du client {tenant.key} reçu de nouveau après {minutes} min. {link}"
     data = {"type": f"keryx.battement_{etat}", "client": tenant.key, "minutes": minutes, "url": link}
     if source:
         data["source"] = source
@@ -330,9 +331,9 @@ def message_rafale(settings: Settings, tenant: Tenant, ticket: Ticket, n: int, m
     # L'identifiant vient de l'alerte : hors des caractères d'un identifiant de règle, il pourrait porter une mention ou
     # un lien dans le canal de discussion.
     regle = re.sub(r"[^A-Za-z0-9_.-]", "?", str(ticket.rule_id))[:64]
-    subject = f"[Keryx] RAFALE {tenant.key} : {n} tickets de la règle {regle} en {minutes} min"
-    text = (f"[Keryx] RAFALE : {n} nouveaux tickets de la règle {regle} chez le client {tenant.key} en {minutes} min. "
-            f"L'astreinte n'est plus appelée ticket par ticket pour cette règle, sauf criticité Élevée ou Critique, "
+    subject = f"[Keryx] BURST {tenant.key} : {n} tickets de la rule {regle} en {minutes} min"
+    text = (f"[Keryx] BURST : {n} nouveaux tickets de la rule {regle} chez le client {tenant.key} en {minutes} min. "
+            f"L'on-call n'est plus appelé ticket par ticket pour cette rule, sauf criticality High ou Critical, "
             f"équipement sensible ou vital. {link}")
     return {"subject": subject, "text": text, "data": {"type": "keryx.rafale", "client": tenant.key, "regle": ticket.rule_id,
                                                        "tickets": n, "minutes": minutes, "url": link}}

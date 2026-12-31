@@ -40,25 +40,25 @@ def creer(ctx, o) -> SimpleNamespace:
         raison = reglages.manager_partage(db, t)
         if raison is None and t.wazuh_indexer_url and db.scalar(select(func.count()).select_from(Tenant).where(
                 Tenant.id != t.id, Tenant.wazuh_indexer_url == t.wazuh_indexer_url)):
-            raison = "Un autre client lit le même indexeur Wazuh."
+            raison = "Un autre client lit le même indexer Wazuh."
         return raison
 
     def _config(t: Tenant, compte: str) -> wa.ApiConfig:
         if not t.wazuh_indexer_url:
-            raise HTTPException(409, "Adresse de l'indexeur Wazuh non configurée (Administration).")
+            raise HTTPException(409, "Adresse de l'indexer Wazuh non configurée (Administration).")
         champs = ("wazuh_indexer_user", "wazuh_indexer_password") if compte == "lecture" else \
             ("wazuh_regles_user", "wazuh_regles_password")
         if not (getattr(t, champs[0]) and getattr(t, champs[1])):
-            raise HTTPException(409, "Compte de lecture de l'indexeur Wazuh non configuré (Administration)." if compte == "lecture"
-                                else "Compte d'écriture des règles non configuré (Administration).")
+            raise HTTPException(409, "Compte de lecture de l'indexer Wazuh non configuré (Administration)." if compte == "lecture"
+                                else "Compte d'écriture des rules non configuré (Administration).")
         try:
             endpoint = wz.parse_indexer_url(t.wazuh_indexer_url, settings.wazuh_allow_loopback)
         except wz.ConfigError as exc:
-            raise HTTPException(409, f"Le réglage de l'indexeur Wazuh de ce client est refusé : {exc}") from exc
+            raise HTTPException(409, f"Le réglage de l'indexer Wazuh de ce client est refusé : {exc}") from exc
         try:
             ident, secret = (box.decrypt(getattr(t, c), f"{c}:{t.id}") for c in champs)
         except Exception:  # noqa: BLE001 - clé maîtresse changée : le compte n'est plus déchiffrable
-            raise HTTPException(409, "Le compte de l'indexeur Wazuh n'est plus lisible : un Admin doit le ressaisir.") from None
+            raise HTTPException(409, "Le compte de l'indexer Wazuh n'est plus lisible : un Admin doit le ressaisir.") from None
         return wa.ApiConfig(endpoint=endpoint, username=ident, password=secret, tls_verify=t.wazuh_tls_verify,
                             ca_pem=t.wazuh_ca_pem, allow_loopback=settings.wazuh_allow_loopback)
 
@@ -148,7 +148,7 @@ def creer(ctx, o) -> SimpleNamespace:
                 "xml": None, "regle": None, "regle_id": None, "titre": None, "avertissements": [], "partage": None}
         if r.application != "wazuh_manuel":
             return {**base, "dans_fichier": False, "disponible": False, "generable": False,
-                    **o.raison(message("Exception appliquée par Keryx à l'ingestion : aucune règle Wazuh."))}
+                    **o.raison(message("Exception appliquée par Keryx à l'ingestion : aucune rule Wazuh."))}
         if not r.rule_id:
             return {**base, "disponible": True, "generable": False, **o.raison(message(wazuh_xml.A_LA_MAIN))}
         items = [x for x in _du_fichier(db, t)[0] if x.rule_id]
@@ -174,15 +174,15 @@ def creer(ctx, o) -> SimpleNamespace:
         out = []
         raison = partage(db, t)
         if raison:
-            out.append(message("Wazuh tenu pour partagé : {raison} Keryx n'écrit que dans un indexeur dédié au client (un "
-                               "compte qui écrit des règles agit sur les règles de tous les clients de l'indexeur).",
+            out.append(message("Wazuh tenu pour partagé : {raison} Keryx n'écrit que dans un indexer dédié au client (un "
+                               "compte qui écrit des rules agit sur les rules de tous les clients de l'indexer).",
                                raison=raison))
         if not t.wazuh_indexer_url:
-            out.append(message("Adresse de l'indexeur Wazuh non configurée (Administration)."))
+            out.append(message("Adresse de l'indexer Wazuh non configurée (Administration)."))
         if not t.wazuh_regles_accord:
             out.append(message("Accord écrit du client non enregistré (Administration)."))
         if not (t.wazuh_regles_user and t.wazuh_regles_password):
-            out.append(message("Compte d'écriture des règles non configuré (Administration)."))
+            out.append(message("Compte d'écriture des rules non configuré (Administration)."))
         return out
 
     def _echantillons(db: DbSession, t: Tenant, resultats: list) -> list[tuple]:
@@ -260,7 +260,7 @@ def creer(ctx, o) -> SimpleNamespace:
         db.add(e)
         o.prendre(db, e, t)
         lots = _echantillons(db, t, resultats)
-        s = w5.Session(cfg, w5.ENVOI_TIMEOUT_S, "d'écriture des règles")
+        s = w5.Session(cfg, w5.ENVOI_TIMEOUT_S, "d'écriture des rules")
         avant, remis = None, False
         try:
             e.version_wazuh = t.wazuh_manager_version
@@ -272,8 +272,8 @@ def creer(ctx, o) -> SimpleNamespace:
             if e.essai["ko"]:
                 w5.remettre(s, avant, False)
                 remis = True
-                e.statut, e.message = "refuse", ("Essai refusé : la règle modifiée détecte encore un événement visé, ou ne "
-                                                 "détecte plus un événement qu'elle ne vise pas. Les règles d'avant ont "
+                e.statut, e.message = "refuse", ("Essai refusé : la rule modifiée détecte encore un événement visé, ou ne "
+                                                 "détecte plus un événement qu'elle ne vise pas. Les rules d'avant ont "
                                                  "été remises.")
             else:
                 e.statut = "depose"
@@ -282,9 +282,9 @@ def creer(ctx, o) -> SimpleNamespace:
             if avant is not None and not remis:
                 try:
                     w5.remettre(s, avant, False)
-                    texte += " Les règles d'avant ont été remises."
+                    texte += " Les rules d'avant ont été remises."
                 except (wa.ApiError, w5.Refus) as exc2:
-                    texte += f" Les règles d'avant N'ONT PAS pu être remises ({exc2.message}) : vérifier l'indexeur."
+                    texte += f" Les rules d'avant N'ONT PAS pu être remises ({exc2.message}) : vérifier l'indexer."
             e.statut, e.message = "erreur", texte
         except Exception:
             if avant is not None and not remis:
@@ -294,7 +294,7 @@ def creer(ctx, o) -> SimpleNamespace:
                     pass
             db.rollback()
             e = db.get(EnvoiRegles, e.id)
-            e.statut, e.message, e.verrou = "erreur", "Erreur interne pendant l'envoi : vérifier les règles dans l'indexeur.", None
+            e.statut, e.message, e.verrou = "erreur", "Erreur interne pendant l'envoi : vérifier les rules dans l'indexer.", None
             db.commit()
             raise
         finally:
@@ -319,7 +319,7 @@ def creer(ctx, o) -> SimpleNamespace:
         e = o.dernier_envoi(db, t, ident, ("depose",))
         cfg = _config(t, "ecriture")
         o.prendre(db, e, t)
-        s = w5.Session(cfg, w5.ENVOI_TIMEOUT_S, "d'écriture des règles")
+        s = w5.Session(cfg, w5.ENVOI_TIMEOUT_S, "d'écriture des rules")
         try:
             w5.mettre_en_service(s, _plan(e))
         except (wa.ApiError, w5.Refus) as exc:
@@ -349,7 +349,7 @@ def creer(ctx, o) -> SimpleNamespace:
         o.prendre(db, e, t)
         en_service = e.statut == "recharge"
         avant = json.loads(e.precedent)["regles"] if e.precedent else {}
-        s = w5.Session(cfg, w5.ENVOI_TIMEOUT_S, "d'écriture des règles")
+        s = w5.Session(cfg, w5.ENVOI_TIMEOUT_S, "d'écriture des rules")
         try:
             w5.remettre(s, avant, en_service)
         except (wa.ApiError, w5.Refus) as exc:
@@ -361,7 +361,7 @@ def creer(ctx, o) -> SimpleNamespace:
         now = utcnow()
         t = db.get(Tenant, t.id)
         o.retour_reglages(db, t, e, user.username, now, en_service,
-                          "Retour arrière de l'envoi des règles : règles précédentes remises dans l'indexeur Wazuh.")
+                          "Retour arrière de l'envoi des rules : rules précédentes remises dans l'indexer Wazuh.")
         e.statut, e.annule_par, e.annule_at = "annule", user.username, now
         e.verrou, e.updated_at = None, now
         audit.record(db, user.username, "reglage.retour_wazuh", "tenant", t.key, t.id,

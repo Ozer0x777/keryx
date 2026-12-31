@@ -81,7 +81,7 @@ def test_indexeur_partage_limite_au_client():
     # Niveau et état de la règle : ils vaudraient pour tous les clients de l'indexeur.
     for r in (R(1, "niveau", niveau_cible="low"), R(2, "desactivation")):
         res = _gen([r], partage=True, groupe="acme")
-        assert res.resource is None and "Indexeur partagé" in res.exclus[0][1]["texte"]
+        assert res.resource is None and "Indexer partagé" in res.exclus[0][1]["texte"]
 
 
 def test_regle_standard_inconnue_ou_d_une_autre_version():
@@ -113,7 +113,7 @@ def test_niveau_desactivation_et_retour_a_l_origine():
                                            R(2, "niveau", niveau_cible="medium"), R(3, "niveau", niveau_cible="low"),
                                            R(4, "niveau", niveau_cible="high"), R(5, "nouvelle_regle", description="x"),
                                            R(6, "exception")]).exclus]
-    assert "seconde règle" in textes[0] and "déjà au niveau medium" in textes[1] and "ACME-R3 change déjà" in textes[2]
+    assert "seconde rule" in textes[0] and "déjà au niveau medium" in textes[1] and "ACME-R3 change déjà" in textes[2]
     assert "à la main" in textes[3] and "au moins un agent" in textes[4]
 
 

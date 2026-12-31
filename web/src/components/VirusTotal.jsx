@@ -16,12 +16,12 @@ import { useUnsaved } from './Unsaved.jsx'
 // Un fichier inconnu de VirusTotal, ou connu sans détection, n'est jamais présenté comme sain : pastille neutre et
 // phrase explicite.
 
-const ONLY_HASH = () => tr("Seule l'empreinte est envoyée, jamais le fichier.")
+const ONLY_HASH = () => tr("Seul le hash est envoyé, jamais le fichier.")
 
 // Phrase complète d'un résultat (zone live, détail). Une phrase par cas : pas de mot construit par concaténation.
 function sentence(l) {
   const v = verdict(l)
-  if (v.kind === 'inconnu') return tr("Inconnu de VirusTotal : cette empreinte n'y figure pas. Cela ne dit rien du fichier, ni qu'il est dangereux, ni qu'il est sans danger.")
+  if (v.kind === 'inconnu') return tr("Inconnu de VirusTotal : ce hash n'y figure pas. Cela ne dit rien du fichier, ni qu'il est dangereux, ni qu'il est sans danger.")
   if (v.kind === 'malveillant') return tr('{m} moteur(s) sur {n} signalent ce fichier comme malveillant.', { m: v.malicious, n: v.total })
   if (v.kind === 'suspect') return tr('{s} moteur(s) sur {n} jugent ce fichier suspect.', { s: v.suspicious, n: v.total })
   return tr("Aucune détection sur {n} moteur(s). Une absence de détection ne prouve pas que le fichier est sans danger.", { n: v.total })
@@ -91,7 +91,7 @@ export function VtPieceButton({ vt, a }) {
   const key = `piece:${a.id}`
   return (
     <button type="button" className="small-btn vt-row-btn" disabled={!!vt.busy} aria-busy={vt.busy === key || undefined}
-      aria-label={tr('Chercher l\'empreinte de « {name} » sur VirusTotal', { name: a.filename })}
+      aria-label={tr("Chercher le hash de « {name} » sur VirusTotal", { name: a.filename })}
       onClick={() => vt.lookup(key, { source: 'piece', attachment_id: a.id })}>{tr('VirusTotal')}</button>
   )
 }
@@ -105,7 +105,7 @@ export function VtPieceState({ vt, a, lookups }) {
       {vt.busy === key && <p className="muted small vt-row-state">{tr('Recherche sur VirusTotal en cours…')}</p>}
       {vt.busy !== key && l && (
         <p className="small vt-row-state"><VtVerdict l={l} /> <span className="muted">{formatUtc(l.created_at)}
-          {l.hash !== a.sha256 ? ` · ${tr('empreinte du fichier reçu, avant ré-encodage')}` : ''}</span></p>
+          {l.hash !== a.sha256 ? ` · ${tr('hash du fichier reçu, avant ré-encodage')}` : ''}</span></p>
       )}
       <Failure vt={vt} k={key} />
     </>
@@ -203,24 +203,24 @@ export function VirusTotalPanel({ t, enc, vt }) {
 
   return (
     <Section id="virustotal" filled={lookups.length > 0} title={tr('VirusTotal')} summary={lookups.length ? tr('{n} recherche(s)', { n: lookups.length }) : null} onToggle={(o) => { if (o) setOpened(true) }}>
-      <p className="muted small">{ONLY_HASH()} {tr("VirusTotal, service externe, apprend seulement que cette empreinte intéresse quelqu'un. Chaque recherche est inscrite ci-dessous et au journal d'audit ; elle n'est jamais montrée au client.")}</p>
+      <p className="muted small">{ONLY_HASH()} {tr("VirusTotal, service externe, apprend seulement que ce hash intéresse quelqu'un. Chaque recherche est inscrite ci-dessous et à l'audit log ; elle n'est jamais montrée au client.")}</p>
       {t.virustotal?.autorise === false
-        ? <p className="banner warn">{tr("Le client n'a pas donné son accord à la recherche de ses empreintes chez VirusTotal (PDIS IV.1.g) : aucune recherche n'est possible. Le manager l'enregistre dans « Politique des clients ».")}</p>
+        ? <p className="banner warn">{tr("Le client n'a pas donné son accord à la recherche de ses hashes chez VirusTotal (PDIS IV.1.g) : aucune recherche n'est possible. Le manager l'enregistre dans « Politique des clients ».")}</p>
         : vt.configured === false ? <NeedKey /> : (
         <>
           <form className="vt-controls" onSubmit={submit} noValidate>
-            <label className="grow">{tr('Empreinte SHA-256 ou SHA-1')}
+            <label className="grow">{tr('Hash SHA-256 ou SHA-1')}
               <input ref={input} className="mono" value={value} onChange={(e) => { setValue(e.target.value); setInvalid(false) }} spellCheck={false} autoComplete="off"
                 maxLength={90} aria-invalid={invalid || undefined} aria-describedby={invalid ? hintId : undefined} />
             </label>
             <button className="dark" disabled={!!vt.busy} aria-busy={vt.busy === 'saisie' || undefined}>{tr('Chercher sur VirusTotal')}</button>
           </form>
-          {invalid && <p className="field-error" id={hintId} role="alert">{tr("Empreinte attendue : 64 caractères hexadécimaux (SHA-256) ou 40 (SHA-1). MD5 n'est pas accepté.")}</p>}
+          {invalid && <p className="field-error" id={hintId} role="alert">{tr("Hash attendu : 64 caractères hexadécimaux (SHA-256) ou 40 (SHA-1). MD5 n'est pas accepté.")}</p>}
           <Failure vt={vt} k="saisie" />
-          <h3>{tr('Empreintes relevées dans les alertes du ticket')}</h3>
+          <h3>{tr('Hashes relevés dans les alertes du ticket')}</h3>
           {candError && <p className="error" role="alert">{candError}</p>}
           {!cands && !candError && <p className="muted small">{tr('Chargement…')}</p>}
-          {cands && cands.alerts.length === 0 && <p className="muted small">{tr("Aucune empreinte SHA-256 ou SHA-1 dans les alertes brutes conservées de ce ticket.")}</p>}
+          {cands && cands.alerts.length === 0 && <p className="muted small">{tr("Aucun hash SHA-256 ou SHA-1 dans les raw alerts conservées de ce ticket.")}</p>}
           {cands && cands.alerts.length > 0 && (
             <ul className="vt-cands">
               {cands.alerts.map((c) => {
@@ -282,7 +282,7 @@ export function VirusTotalKey() {
   return (
     <section className="card section vt-key" aria-label={tr('VirusTotal')}>
       <header className="section-head"><h2>{tr('VirusTotal')}</h2></header>
-      <p className="muted small">{tr("Votre clé d'API personnelle sert à chercher l'empreinte d'un fichier sur VirusTotal depuis la fiche d'un ticket.")} <strong>{ONLY_HASH()}</strong> {tr("VirusTotal est un service externe : il apprend que cette empreinte intéresse quelqu'un, pas ce que contient le fichier.")}</p>
+      <p className="muted small">{tr("Votre clé d'API personnelle sert à chercher le hash d'un fichier sur VirusTotal depuis la fiche d'un ticket.")} <strong>{ONLY_HASH()}</strong> {tr("VirusTotal est un service externe : il apprend que ce hash intéresse quelqu'un, pas ce que contient le fichier.")}</p>
       {error && <p className="error" role="alert">{error}</p>}
       {state && (
         <>

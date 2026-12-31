@@ -6,8 +6,8 @@ const axeSource = readFileSync(createRequire(import.meta.url).resolve('axe-core/
 
 const PAGES = {
   admin: ['/admin/comptes', '/admin/clients', '/admin/portails', '/admin/cles', '/admin/astreinte', '/admin/mitre', '/admin/revue', '/admin/audit', '/admin/systeme', '/profil'],
-  manager: ['/tickets', '/kanban', '/parc?client=ACME', '/regles', '/regles/reglages', '/pilotage', '/rapports', '/tickets/ACME-1', '/tickets/ACME-1/rapport', '/tickets/ACME-1/rapport-analyse', '/tickets/ACME-1/point-situation', '/mitre', '/politique', '/audit', '/profil'],
-  client: ['/tickets', '/parc', '/tickets/ACME-1'],
+  manager: ['/tickets', '/notifications', '/kanban', '/endpoints?client=ACME', '/regles', '/regles/reglages', '/pilotage', '/rapports', '/tickets/ACME-1', '/tickets/ACME-1/rapport', '/tickets/ACME-1/rapport-analyse', '/tickets/ACME-1/point-situation', '/mitre', '/politique', '/audit', '/profil'],
+  client: ['/tickets', '/notifications', '/endpoints', '/tickets/ACME-1'],
 }
 
 export default async ({ BASE, check, login }) => {

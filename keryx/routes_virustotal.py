@@ -34,7 +34,7 @@ MAX_LOOKUPS_SHOWN = 50
 # Pièce produite par Keryx lui-même (jeu de contexte Wazuh conservé, ADR-0021) : son empreinte ne désigne aucun fichier
 # qui existe hors de Keryx, la chercher n'apprendrait rien.
 KERYX_DOCUMENT = "application/json"
-ORIGINS = {"recue": "fichier reçu, avant ré-encodage de l'image", "piece": "pièce conservée", "declaree": "empreinte déclarée"}
+ORIGINS = {"recue": "fichier reçu, avant ré-encodage de l'image", "piece": "pièce conservée", "declaree": "hash déclaré"}
 
 
 class KeyIn(BaseModel):
@@ -112,7 +112,7 @@ def register(app, ctx) -> None:
         except vt.ConfigError as exc:
             raise RuntimeError(str(exc)) from None
         if base_url != vt.OFFICIAL_URL:
-            log.warning("KERYX_VIRUSTOTAL_URL est réglé : les empreintes et les clés d'API des utilisateurs partent vers %s, "
+            log.warning("KERYX_VIRUSTOTAL_URL est réglé : les hashes et les clés d'API des utilisateurs partent vers %s, "
                         "pas vers VirusTotal. Réglage d'essai, à retirer en production.", base_url)
     user_limiter = ctx.limiter("virustotal_user", settings.virustotal_user_limit, 60)
     client_limiter = ctx.limiter("virustotal_client", settings.virustotal_client_limit, 60)
@@ -193,7 +193,7 @@ def register(app, ctx) -> None:
         « saisie » : empreinte saisie par l'analyste."""
         t = ctx.load_ticket(db, user, ref)
         if not db.get(Tenant, t.tenant_id).virustotal_autorise:
-            raise HTTPException(403, "Le client n'a pas donné son accord à la recherche d'empreintes chez VirusTotal "
+            raise HTTPException(403, "Le client n'a pas donné son accord à la recherche de hashes chez VirusTotal "
                                      "(PDIS IV.1.g) : le manager l'enregistre dans « Politique des clients ».")
         from .pris import ticket_discret
         discret = ticket_discret(db, t)
@@ -204,26 +204,26 @@ def register(app, ctx) -> None:
         attachment, origin = None, None
         if body.source == "piece":
             if body.hash is not None or not body.attachment_id:
-                raise HTTPException(422, "Pour une pièce, indiquer seulement son identifiant : son empreinte est prise par le serveur.")
+                raise HTTPException(422, "Pour une pièce, indiquer seulement son identifiant : son hash est pris par le serveur.")
             attachment = db.get(Attachment, body.attachment_id)
             if attachment is None or attachment.ticket_id != t.id:
                 raise HTTPException(404, "Pièce introuvable.")
             if not searchable(attachment):
-                raise HTTPException(422, "Cette pièce est un document produit par Keryx : son empreinte ne désigne aucun fichier connu ailleurs.")
+                raise HTTPException(422, "Cette pièce est un document produit par Keryx : son hash ne désigne aucun fichier connu ailleurs.")
             digest, origin = piece_hash(db, attachment)
             source_type, source_id = ("preuve_externe" if attachment.kind == "preuve_externe" else "piece"), attachment.id
         else:
             if body.attachment_id is not None or not body.hash:
-                raise HTTPException(422, "Indiquer l'empreinte à chercher (SHA-256 ou SHA-1, en minuscules).")
+                raise HTTPException(422, "Indiquer le hash à chercher (SHA-256 ou SHA-1, en minuscules).")
             digest, source_type, source_id = body.hash, body.source, None
             if body.source == "alerte":
                 match = next((c for c in alert_candidates(db, t) if c["hash"] == digest), None)
                 if match is None:
-                    raise HTTPException(422, "Cette empreinte ne figure dans aucune alerte brute conservée de ce ticket.")
+                    raise HTTPException(422, "Ce hash ne figure dans aucune raw alert conservée de ce ticket.")
                 source_id = match["alert"]
         kind = vt.hash_kind(digest)
         if kind is None:   # empreinte de pièce qui n'en a pas la forme (ne devrait pas exister) : rien ne sort
-            raise HTTPException(422, "Empreinte invalide : SHA-256 ou SHA-1 attendu.")
+            raise HTTPException(422, "Hash invalide : SHA-256 ou SHA-1 attendu.")
         if not user.vt_api_key:
             raise HTTPException(409, "Aucune clé d'API VirusTotal n'est enregistrée pour votre compte : ajoutez-la dans votre profil.")
         try:

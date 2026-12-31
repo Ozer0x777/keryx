@@ -23,10 +23,10 @@ export default async ({ stack, BASE, check, login }) => {
 
   await unfold(m, 'Qualification')
   const prop = m.locator('[data-testid=severity-proposal]')
-  check((await prop.innerText()).includes('Gravité proposée') && (await m.locator('section[aria-label="Qualification"] .gravity').innerText()).includes('—'), 'gravité proposée affichée, rien d\'appliqué seul')
-  await prop.getByRole('button', { name: 'Retenir cette gravité' }).click()
+  check((await prop.innerText()).includes('Severity proposée') && (await m.locator('section[aria-label="Qualification"] .gravity').innerText()).includes('-'), 'gravité proposée affichée, rien d\'appliqué seul')
+  await prop.getByRole('button', { name: 'Retenir cette severity' }).click()
   await until(async () => (await m.locator('[data-testid=severity-proposal]').count()) === 0, 'proposition retirée')
-  check(!(await m.locator('section[aria-label="Qualification"] .gravity').innerText()).includes('—'), 'un clic : gravité retenue, proposition retirée')
+  check(!(await m.locator('section[aria-label="Qualification"] .gravity').innerText()).includes('-'), 'un clic : gravité retenue, proposition retirée')
   check(await m.locator('.head-status .unsaved-summary.pill').count() === 0, 'aucune saisie laissée en attente après le clic')
   await m.context().close()
 }

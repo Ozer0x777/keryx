@@ -11,7 +11,7 @@ const AXIS_TITLES = {
 }
 
 // Classification ETSI GS ISI 002 (clause 4.4 et Annexe B). Les intitulés des listes sont ceux, anglais, de la norme.
-// Forme comparable d'une classification : clés triées, valeurs vides retirées (un choix remis à « — » n'est pas une modification).
+// Forme comparable d'une classification : clés triées, valeurs vides retirées (un choix remis à « - » n'est pas une modification).
 function canon(o) {
   const clean = (x) => {
     if (Array.isArray(x)) return x.length ? [...x].sort() : undefined
@@ -50,8 +50,8 @@ export default function IsiPanel({ t, enc, run, open }) {
   const select = (axis, options) => (
     <label key={axis}>{tr(AXIS_TITLES[axis])}{dict.mandatory.includes(axis) ? ' *' : ''}
       <select value={v[axis] || ''} disabled={!open} onChange={(e) => set(axis, e.target.value || undefined)}>
-        <option value="">—</option>
-        {options.map((o) => <option key={o.code} value={o.code}>{o.ref} — {o.label}</option>)}
+        <option value="">-</option>
+        {options.map((o) => <option key={o.code} value={o.code}>{o.ref} - {o.label}</option>)}
       </select>
       {v[axis] && <input aria-label={`${tr(AXIS_TITLES[axis])} : ${tr('précision')}`} placeholder={tr('Précision (Annexe B, sous-liste)')} maxLength={200} disabled={!open}
         value={v.detail?.[axis] || ''} onChange={(e) => setDetail(axis, e.target.value)} />}
@@ -62,8 +62,8 @@ export default function IsiPanel({ t, enc, run, open }) {
       <p className="muted small">{tr("ETSI GS ISI 002 : les axes marqués * sont obligatoires pour exporter.")}</p>
       <label>{tr('Catégorie')}
         <select value={v.category || ''} disabled={!open} onChange={(e) => set('category', e.target.value || undefined)}>
-          <option value="">—</option>
-          {Object.entries(dict.categories).map(([k, l]) => <option key={k} value={k}>{k} — {tr(l)}</option>)}
+          <option value="">-</option>
+          {Object.entries(dict.categories).map(([k, l]) => <option key={k} value={k}>{k} - {tr(l)}</option>)}
         </select>
       </label>
       {select('who_why', dict.axes.who_why)}
@@ -72,7 +72,7 @@ export default function IsiPanel({ t, enc, run, open }) {
       {select('status', dict.axes.status)}
       <fieldset className="fieldset"><legend>{tr(AXIS_TITLES.vulnerability)} ({tr('3 au plus')})</legend>
         {dict.axes.vulnerability.map((o) => (
-          <label key={o.code} className="check"><input type="checkbox" disabled={!open} checked={(v.vulnerability || []).includes(o.code)} onChange={() => toggleVuln(o.code)} /> {o.ref} — {o.label}</label>
+          <label key={o.code} className="check"><input type="checkbox" disabled={!open} checked={(v.vulnerability || []).includes(o.code)} onChange={() => toggleVuln(o.code)} /> {o.ref} - {o.label}</label>
         ))}
       </fieldset>
       {select('asset', dict.axes.asset)}

@@ -50,7 +50,7 @@ def test_findings_reels_lus_de_bout_en_bout(settings, db, request):
     tid = world["tenants"]["ACME"].id
     bilan = wazuh_findings.relever_client(app.state.SessionLocal, settings, app.state.box, tid)
     assert "erreur" not in bilan and bilan["created"] + bilan["merged"] >= 1 and bilan["rejetes"] == 0, bilan
-    assert bilan["hors_source"] == 0                       # la requête est bornée : l'indexeur n'a rendu que ce groupe
+    assert bilan["hors_source"] == 0                       # la requête est bornée : l'indexer n'a rendu que ce groupe
     db.rollback()
     tickets = db.scalars(select(Ticket).order_by(Ticket.seq)).all()
     assert tickets and all(t.format_alerte == "5" and t.rule_niveau in ("medium", "high", "critical") for t in tickets)

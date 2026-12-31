@@ -109,7 +109,7 @@ def register(app, ctx) -> None:
             return None
         c = db.get(OnCallChannel, canal_id)
         if c is None or not c.active:
-            raise HTTPException(422, "Canal d'astreinte inconnu ou désactivé.")
+            raise HTTPException(422, "Canal on-call inconnu ou désactivé.")
         return c.id
 
     def regler_astreinte(db: DbSession, tenant: Tenant, body: PolitiqueIn) -> dict:
@@ -119,12 +119,12 @@ def register(app, ctx) -> None:
         if "astreinte_criticites" in sent:
             crits = body.astreinte_criticites or []
             if any(c not in CRITICITES for c in crits):
-                raise HTTPException(422, f"Criticités attendues parmi : {', '.join(CRITICITES)}.")
+                raise HTTPException(422, f"Criticality attendues parmi : {', '.join(CRITICITES)}.")
             tenant.astreinte_criticites = [c for c in CRITICITES if c in crits]
         if "astreinte_delais" in sent:
             delais = body.astreinte_delais or {}
             if any(k not in CRITICITES or not 1 <= int(v) <= 1440 for k, v in delais.items()):
-                raise HTTPException(422, "Délai d'escalade attendu entre 1 et 1440 minutes, par criticité.")
+                raise HTTPException(422, "Délai d'escalation attendu entre 1 et 1440 minutes, par criticality.")
             tenant.astreinte_delais = {**DELAIS_DEFAUT, **{k: int(v) for k, v in delais.items()}}
         if "astreinte_canal_id" in sent:
             tenant.astreinte_canal_id = canal(db, body.astreinte_canal_id)
@@ -134,7 +134,7 @@ def register(app, ctx) -> None:
             tenant.astreinte_active = body.astreinte_active
         if tenant.astreinte_active:
             if not tenant.astreinte_canal_id:
-                raise HTTPException(422, "Choisir le canal d'astreinte avant d'activer l'astreinte de ce client.")
+                raise HTTPException(422, "Choisir le canal on-call avant d'activer l'on-call de ce client.")
             if not tenant.astreinte_criticites:
                 tenant.astreinte_criticites = ["Critique"]
         apres = {"active": bool(tenant.astreinte_active), "criticites": tenant.astreinte_criticites,
@@ -149,7 +149,7 @@ def register(app, ctx) -> None:
         if body.battement_delai_min is not None:
             tenant.battement_delai_min = body.battement_delai_min
         if int(tenant.battement_delai_min or 15) < 2 * int(tenant.battement_periode_min or 5):
-            raise HTTPException(422, "Le délai d'alerte du battement doit valoir au moins deux périodes : un battement "
+            raise HTTPException(422, "Le délai d'alerte du heartbeat doit valoir au moins deux périodes : un heartbeat "
                                      "retardé ou perdu ne doit pas suffire à donner l'alerte.")
         if body.battement_active is not None and body.battement_active != bool(tenant.battement_active):
             tenant.battement_active = body.battement_active
@@ -166,7 +166,7 @@ def register(app, ctx) -> None:
         manager. Un client hors de son périmètre est refusé, sans rien appliquer."""
         require_role(user, "manager")
         if body.criticite is not None and body.criticite not in CRITICITES:
-            raise HTTPException(422, f"Criticité attendue parmi : {', '.join(CRITICITES)}.")
+            raise HTTPException(422, f"Criticality attendue parmi : {', '.join(CRITICITES)}.")
         siens = {t.key: t for t in user.tenants}
         cles = sorted(siens) if body.clients is None else sorted({c.upper() for c in body.clients})
         if not cles or any(c not in siens for c in cles):
@@ -270,9 +270,9 @@ def register(app, ctx) -> None:
             import re as _re
             regles = {str(k).strip(): v for k, v in (body.criticite_regles or {}).items() if str(k).strip()}
             if any(not _re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", k) for k in regles):
-                raise HTTPException(422, "Identifiant de règle Wazuh attendu (lettres, chiffres, « . », « _ », « - », 64 au plus).")
+                raise HTTPException(422, "Identifiant de rule Wazuh attendu (lettres, chiffres, « . », « _ », « - », 64 au plus).")
             if any(v not in CRITICITES for v in regles.values()):
-                raise HTTPException(422, f"Criticité attendue parmi : {', '.join(CRITICITES)}.")
+                raise HTTPException(422, f"Criticality attendue parmi : {', '.join(CRITICITES)}.")
             trace_astreinte["criticite_regles"] = tenant.criticite_regles = regles or None
         seuil_change = False
         if "seuil_reglage" in sent:

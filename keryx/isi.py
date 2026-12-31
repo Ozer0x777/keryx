@@ -140,9 +140,9 @@ def to_iodef(ticket, tenant_name: str, isi: dict, ref_time) -> dict:
             if axis == HOW_AXIS:
                 ref = ref.replace("B.1.2.", "B.1.3.")   # « comment » : mêmes catégories, Annexe B.1.3
             extra.append({"dtype": "string", "meaning": f"ETSI-ISI:{axis}", "formatid": ref,
-                          "value": f"{label}" + (f" — {isi['detail'][axis]}" if axis in isi.get("detail", {}) else "")})
+                          "value": f"{label}" + (f" - {isi['detail'][axis]}" if axis in isi.get("detail", {}) else "")})
     if "category" in isi:
-        extra.append({"dtype": "string", "meaning": "ETSI-ISI:category", "value": f"{isi['category']} — {CATEGORIES[isi['category']]}"})
+        extra.append({"dtype": "string", "meaning": "ETSI-ISI:category", "value": f"{isi['category']} - {CATEGORIES[isi['category']]}"})
     return {
         # « format-id » : nom de l'attribut formatid de l'IODEF dans la liaison JSON (RFC 8727).
         "version": "2.00", "lang": "fr", "format-id": "ETSI ISI",

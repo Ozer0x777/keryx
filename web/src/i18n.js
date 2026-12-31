@@ -17,8 +17,11 @@ export function initLang() { document.documentElement.lang = getLang() }
 
 import EN from './i18n.en.js'
 
+// Valeurs enregistrées en français dans la base et l'API, affichées en anglais dans les deux langues.
+const NIVEAUX = { Critique: 'Critical', 'Élevée': 'High', Moyenne: 'Medium', Faible: 'Low' }
+
 export function t(fr, vars) {
-  let s = getLang() === 'en' ? (EN[fr] ?? fr) : fr
+  let s = NIVEAUX[fr] ?? (getLang() === 'en' ? (EN[fr] ?? fr) : fr)
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v))
   return s
 }

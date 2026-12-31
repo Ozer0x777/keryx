@@ -10,7 +10,7 @@ import ParcSummary from '../components/ParcSummary.jsx'
 import { STATUS } from '../labels.js'
 
 const SEV_COLORS = { Critique: '#7A1020', 'Élevée': '#D9732A', Moyenne: '#C99A12', Faible: '#8D97A5' }
-const fmtH = (h) => (h == null ? '—' : h < 48 ? `${h} h` : `${Math.round(h / 24 * 10) / 10} j`)
+const fmtH = (h) => (h == null ? '-' : h < 48 ? `${h} h` : `${Math.round(h / 24 * 10) / 10} j`)
 const iso = (d) => d.toISOString().slice(0, 10)
 
 export default function Dashboard() {
@@ -44,7 +44,7 @@ export default function Dashboard() {
             <div className="card stat"><span className="muted">{tr("Clos")}</span><strong>{d.totals.closed}</strong><span className="muted small">{tr("sur la période")}</span></div>
             <div className="card stat"><span className="muted">{tr("Ouverts")}</span><strong>{d.totals.open}</strong><span className="muted small">{tr("à ce jour")}</span></div>
             <div className="card stat"><span className="muted">{tr("En retard")}</span><strong>{d.totals.overdue}</strong><span className="muted small">{tr("échéance dépassée")}</span></div>
-            <div className="card stat"><span className="muted">{tr("Échéances tenues")}</span><strong>{d.sla.rate_percent == null ? '—' : `${d.sla.rate_percent} %`}</strong><span className="muted small">{tr('{a} sur {b} clos', { a: d.sla.resolution_within_target, b: d.sla.closed })}</span></div>
+            <div className="card stat"><span className="muted">{tr("Échéances tenues")}</span><strong>{d.sla.rate_percent == null ? '-' : `${d.sla.rate_percent} %`}</strong><span className="muted small">{tr('{a} sur {b} clos', { a: d.sla.resolution_within_target, b: d.sla.closed })}</span></div>
           </section>
           <div className="grid2 dash">
             <section className="card section dash-wide" aria-label={tr("Évolution")}><h2>{tr("Créés et clos par jour")}</h2><TrendChart data={d.trend} /></section>
@@ -54,13 +54,13 @@ export default function Dashboard() {
                 <dt>{tr("Résolution")}</dt><dd>{fmtH(d.delays.resolution_hours_avg)} <span className="muted small">({d.delays.closed_count} ticket(s))</span></dd></dl>
               <p className="muted small">{tr('Mesurés depuis la création du ticket. Les cibles se règlent par client (Administration > Clients).')}</p>
             </section>
-            <section className="card section" aria-label={tr("Délai d'acquittement")}>
-              <h2>{tr("Délai d'acquittement")}</h2>
-              <AcquittementTable data={d.acquittement} caption={tr("Délai d'acquittement par criticité")} />
+            <section className="card section" aria-label={tr("Délai d'acknowledgement")}>
+              <h2>{tr("Délai d'acknowledgement")}</h2>
+              <AcquittementTable data={d.acquittement} caption={tr("Délai d'acknowledgement par criticality")} />
               <p className="muted small">{tr("De la détection Wazuh à la première action de l'équipe, pour les tickets créés sur la période. Une consultation ou un commentaire n'acquittent pas.")}</p>
             </section>
-            <section className="card section" aria-label={tr("Tickets ouverts par gravité")}><h2>{tr("Ouverts par gravité")}</h2>
-              <BarList label={tr("Tickets ouverts par gravité")} colors={SEV_COLORS} rows={Object.entries(d.open_by_severity).map(([label, value]) => ({ label, value, key: label }))} /></section>
+            <section className="card section" aria-label={tr("Tickets ouverts par severity")}><h2>{tr("Ouverts par severity")}</h2>
+              <BarList label={tr("Tickets ouverts par severity")} colors={SEV_COLORS} rows={Object.entries(d.open_by_severity).map(([label, value]) => ({ label, value, key: label }))} /></section>
             <section className="card section" aria-label={tr("Tickets par statut")}><h2>{tr("Tous les tickets par statut")}</h2>
               <BarList label={tr("Tickets par statut")} rows={Object.entries(STATUS).map(([k, v]) => ({ label: v.label, value: d.by_status[k] || 0 }))} /></section>
           </div>

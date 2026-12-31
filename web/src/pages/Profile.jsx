@@ -54,10 +54,10 @@ export default function Profile() {
     e.preventDefault()
     const fd = new FormData(e.target)
     setError(''); setMsg('')
-    if (fd.get('new') !== fd.get('confirm')) { setError(tr('Les deux mots de passe ne correspondent pas.')); return }
+    if (fd.get('new') !== fd.get('confirm')) { setError(tr('Les deux passwords ne correspondent pas.')); return }
     try {
       await api('/me/password', { method: 'POST', json: { current: fd.get('current'), new: fd.get('new') } })
-      e.target.reset(); setMsg(tr('Mot de passe modifié. Vos autres sessions ont été fermées.')); load()
+      e.target.reset(); setMsg(tr('Password modifié. Vos autres sessions ont été fermées.')); load()
     } catch (err) { setError(err.message) }
   }
   const regen = async (e) => {
@@ -96,12 +96,12 @@ export default function Profile() {
         </div>
         <p className="muted small">{tr('Choix propre à ce navigateur. Les impressions et les PDF restent en clair.')}</p>
       </section>
-      <section className="card section" aria-label={tr("Mot de passe")}>
-        <header className="section-head"><h2>{tr("Changer de mot de passe")}</h2></header>
+      <section className="card section" aria-label={tr("Password")}>
+        <header className="section-head"><h2>{tr("Changer de password")}</h2></header>
         <form onSubmit={changePassword} className="narrow">
-          <label>{tr("Mot de passe actuel")}<input name="current" type="password" required autoComplete="current-password" /></label>
-          <label>{tr("Nouveau mot de passe (12 caractères minimum)")}<input name="new" type="password" minLength={12} required autoComplete="new-password" /></label>
-          <label>{tr("Confirmer le nouveau mot de passe")}<input name="confirm" type="password" minLength={12} required autoComplete="new-password" /></label>
+          <label>{tr("Password actuel")}<input name="current" type="password" required autoComplete="current-password" /></label>
+          <label>{tr("Nouveau password (12 caractères minimum)")}<input name="new" type="password" minLength={12} required autoComplete="new-password" /></label>
+          <label>{tr("Confirmer le nouveau password")}<input name="confirm" type="password" minLength={12} required autoComplete="new-password" /></label>
           <button className="primary">{tr("Modifier")}</button>
         </form>
       </section>
@@ -112,7 +112,7 @@ export default function Profile() {
         {webauthnSupported() ? (
           <form onSubmit={addKey} className="row gap wrap">
             <label>{t('Nom de la clé')}<input name="name" required maxLength={80} placeholder={tr("ex. YubiKey bureau")} /></label>
-            <label>{t('Mot de passe')}<input name="password" type="password" required autoComplete="current-password" /></label>
+            <label>{t('Password')}<input name="password" type="password" required autoComplete="current-password" /></label>
             <button>{t('Ajouter une clé')}</button>
           </form>
         ) : <p className="muted small">{t("Ce navigateur ne prend pas en charge les clés de sécurité.")}</p>}
@@ -121,7 +121,7 @@ export default function Profile() {
         <header className="section-head"><h2>{tr("Codes de secours")}</h2></header>
         <p className="muted small">{tr('Génère 10 nouveaux codes à usage unique ; les précédents cessent de fonctionner.')}</p>
         <form onSubmit={regen} className="row gap wrap">
-          <label>{tr("Mot de passe")}<input name="password" type="password" required autoComplete="current-password" /></label>
+          <label>{tr("Password")}<input name="password" type="password" required autoComplete="current-password" /></label>
           <button>{tr("Régénérer")}</button>
         </form>
       </section>
@@ -139,7 +139,7 @@ export default function Profile() {
       <section className="card section" aria-label={tr("Sessions")}>
         <header className="section-head"><h2>{tr("Sessions actives")}</h2>
           {sessions?.length > 1 && <button type="button" className="small-btn danger" onClick={revokeOthers}>{tr('Fermer les autres sessions')}</button>}</header>
-        <p className="muted small">{tr("Une session que vous ne reconnaissez pas ? Fermez-la, puis changez votre mot de passe.")}</p>
+        <p className="muted small">{tr("Une session que vous ne reconnaissez pas ? Fermez-la, puis changez votre password.")}</p>
         <div className="table-wrap"><table className="grid">
           <thead><tr><th scope="col">{tr("Session")}</th><th scope="col">{tr("Ouverte le")}</th><th scope="col">{tr("Dernière activité")}</th><th scope="col">{tr("Expire le")}</th><th scope="col"><span className="sr-only">{tr("Action")}</span></th></tr></thead>
           <tbody>{sessions?.map((s) => (

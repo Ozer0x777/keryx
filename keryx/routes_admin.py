@@ -206,7 +206,7 @@ def register(app, ctx) -> None:
             audit.record(db, acteur.username, "user.compte_de_service_refuse", "user", u.id, None, {"operation": operation})
             commit(db)
             raise HTTPException(409, "Compte de service de l'analyse automatique : il ne peut être ni modifié, ni "
-                                     "désactivé, ni doté d'un mot de passe ou d'un second facteur. Pour arrêter "
+                                     "désactivé, ni doté d'un password ou d'un second facteur. Pour arrêter "
                                      "l'analyse automatique, régler KERYX_LLM_ACTIF=false.")
 
     def drop_webauthn(db: DbSession, u: User) -> None:
@@ -315,7 +315,7 @@ def register(app, ctx) -> None:
         # autre identité. Un courriel identique renvoyé tel quel (formulaire complet) est toléré ; rien n'est appliqué
         # d'une demande refusée.
         if "email" in sent and (body.email or None) != (u.email or None):
-            raise HTTPException(422, "Le courriel d'un compte n'est pas modifiable : il sert de clé de liaison SSO. "
+            raise HTTPException(422, "Le mail d'un compte n'est pas modifiable : il sert de clé de liaison SSO. "
                                      "Si l'adresse doit changer, créez un nouveau compte et désactivez celui-ci.")
         role = body.role if "role" in sent and body.role else u.role
         tenants = tenants_by_keys(db, body.clients) if "clients" in sent and body.clients is not None else list(u.tenants)
@@ -443,7 +443,7 @@ def register(app, ctx) -> None:
                 setattr(t, name, box.encrypt(validate(value), f"{name}:{t.id}") if value else None)
                 credentials = "definis" if value else "effaces"
         if bool(t.wazuh_api_user) != bool(t.wazuh_api_password):
-            raise wz.ConfigError("Indiquer ensemble l'identifiant et le mot de passe du compte de lecture de l'API Wazuh.")
+            raise wz.ConfigError("Indiquer ensemble l'identifiant et le password du compte de lecture de l'API Wazuh.")
         if t.wazuh_api_user and not t.wazuh_api_url:
             raise wz.ConfigError("Indiquer l'adresse de l'API Wazuh avant le compte de lecture.")
         if t.wazuh_api_url:
@@ -490,11 +490,11 @@ def register(app, ctx) -> None:
                 t.wazuh_regles_user = t.wazuh_regles_password = None      # accord retiré : le compte n'est plus utilisable
                 state = "effaces"
             else:
-                raise wz.ConfigError("Indiquer la référence de l'accord écrit du client avant le compte d'écriture des règles.")
+                raise wz.ConfigError("Indiquer la référence de l'accord écrit du client avant le compte d'écriture des rules.")
         if bool(t.wazuh_regles_user) != bool(t.wazuh_regles_password):
-            raise wz.ConfigError("Indiquer ensemble l'identifiant et le mot de passe du compte d'écriture des règles.")
+            raise wz.ConfigError("Indiquer ensemble l'identifiant et le password du compte d'écriture des rules.")
         if t.wazuh_regles_user and not t.wazuh_api_url:
-            raise wz.ConfigError("Indiquer l'adresse de l'API Wazuh avant le compte d'écriture des règles.")
+            raise wz.ConfigError("Indiquer l'adresse de l'API Wazuh avant le compte d'écriture des rules.")
         return state
 
     def apply_wazuh(db: DbSession, t: Tenant, body: ClientPatchIn, sent: set) -> dict:
@@ -550,16 +550,16 @@ def register(app, ctx) -> None:
                 setattr(t, name, box.encrypt(validate(value), f"{name}:{t.id}") if value else None)
                 credentials = "definis" if value else "effaces"
         if bool(t.wazuh_indexer_user) != bool(t.wazuh_indexer_password):
-            raise wz.ConfigError("Indiquer ensemble l'identifiant et le mot de passe du compte de lecture de l'indexeur.")
+            raise wz.ConfigError("Indiquer ensemble l'identifiant et le password du compte de lecture de l'indexer.")
         if t.wazuh_indexer_user and not t.wazuh_indexer_url:
-            raise wz.ConfigError("Indiquer l'adresse de l'indexeur avant le compte de lecture.")
+            raise wz.ConfigError("Indiquer l'adresse de l'indexer avant le compte de lecture.")
         if t.wazuh_indexer_url:
             # Indexeur partagé : les numéros d'agent ne sont uniques que par manager Wazuh. Deux clients sur le même
             # indexeur avec des motifs d'index qui peuvent se recouvrir liraient les événements l'un de l'autre : chacun
             # doit alors avoir sa source Wazuh (manager ou cluster), différente [PDIS IV.3.8.g ; ADR-0031].
             other = wz.source_conflict(db, t, strict=False)
             if other is not None:
-                raise wz.ConfigError(f"Le client {other.key} lit un indexeur Wazuh avec un motif d'index qui peut recouvrir "
+                raise wz.ConfigError(f"Le client {other.key} lit un indexer Wazuh avec un motif d'index qui peut recouvrir "
                                      "celui-ci : donner à chaque client sa source Wazuh, du même type (manager ou cluster) "
                                      "et de nom différent, ou des motifs d'index distincts.")
         dashboard = urlsplit(t.wazuh_dashboard_url).hostname if t.wazuh_dashboard_url else None
@@ -610,12 +610,12 @@ def register(app, ctx) -> None:
         if "contacts_criticite" in sent:
             seuils = {k.strip(): v for k, v in (body.contacts_criticite or {}).items()}
             if any(v not in ("Faible", "Moyenne", "Élevée", "Critique") for v in seuils.values()):
-                raise HTTPException(422, "Criticité minimale attendue parmi : Faible, Moyenne, Élevée, Critique.")
+                raise HTTPException(422, "Criticality minimale attendue parmi : Faible, Moyenne, Élevée, Critique.")
             t.contacts_criticite = {k: v for k, v in seuils.items() if k in (t.contact_emails or []) and v != "Faible"} or None
             changed.append("contacts_criticite")
         if "severity_grid" in sent:
             if body.severity_grid is not None and not _grid_ok(body.severity_grid):
-                raise HTTPException(422, "Grille invalide : 3 niveaux de dommages × 3 importances, gravités connues.")
+                raise HTTPException(422, "Grille invalide : 3 niveaux de dommages × 3 importances, severities connues.")
             t.severity_grid = body.severity_grid
             changed.append("severity_grid")
         if "retention_months" in sent:
@@ -629,7 +629,7 @@ def register(app, ctx) -> None:
             changed.append("max_attachment_mb")
         if "sla" in sent:
             if body.sla is not None and not _sla_ok(body.sla):
-                raise HTTPException(422, "Délais invalides : par gravité, qualification et resolution en heures.")
+                raise HTTPException(422, "Délais invalides : par severity, qualification et resolution en heures.")
             t.sla = body.sla
             changed.append("sla")
         details: dict = {"champs": changed}
@@ -746,7 +746,7 @@ def register(app, ctx) -> None:
         if not valid_technique(body.technique):
             raise HTTPException(422, "Identifiant MITRE invalide (ex. T1110 ou T1543.003).")
         if bool(body.rule_id) == bool(body.rule_group):
-            raise HTTPException(422, "Indiquer soit un identifiant de règle, soit un groupe de règles.")
+            raise HTTPException(422, "Indiquer soit un identifiant de rule, soit un groupe de rules.")
         m = MitreMapping(rule_id=body.rule_id, rule_group=body.rule_group, technique_id=body.technique,
                          technique_name=body.name, tactic=body.tactic, created_by=user.username)
         db.add(m)
@@ -787,7 +787,7 @@ def register(app, ctx) -> None:
 
     @app.post("/api/v1/me/password")
     def change_password(body: ChangePasswordIn, request: Request, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        mot_de_passe_actuel(db, user, body.current, "auth.password_change_failed", "Mot de passe actuel incorrect.")
+        mot_de_passe_actuel(db, user, body.current, "auth.password_change_failed", "Password actuel incorrect.")
         user.password_hash = security.hash_password(body.new)
         # Les autres sessions de ce compte sont fermées (la session courante est conservée).
         current = ctx.session_from_cookie(request, db)
@@ -799,7 +799,7 @@ def register(app, ctx) -> None:
 
     @app.post("/api/v1/me/recovery-codes")
     def regen_codes(body: RegenCodesIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        mot_de_passe_actuel(db, user, body.password, "auth.recovery_codes_failed", "Mot de passe incorrect.")
+        mot_de_passe_actuel(db, user, body.password, "auth.recovery_codes_failed", "Password incorrect.")
         plain, hashed = security.new_recovery_codes()
         user.recovery_codes = hashed
         audit.record(db, user.username, "auth.recovery_codes_regenerated", "user", user.id)

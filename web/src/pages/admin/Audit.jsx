@@ -12,7 +12,7 @@ export default function Audit() {
   const loadStamps = () => api('/audit/timestamps').then(setStamps).catch(() => {})
   useEffect(() => { loadStamps() }, [])
   const stampCheckpoint = async () => { setStampMsg(''); try { const r = await api('/audit/checkpoint/timestamp', { method: 'POST' }); setStampMsg(tr('Point de contrôle {seq} horodaté (série {serial}).', { seq: r.seq, serial: r.serial })); loadStamps() } catch (e) { setError(e.message) } }
-  const verifyStamp = async (id) => { try { const r = await api(`/timestamps/${id}/verify`, { method: 'POST' }); setStampMsg(r.valid ? tr('Jeton valide.') : tr('Jeton NON valide : {err}', { err: r.error })) } catch (e) { setError(e.message) } }
+  const verifyStamp = async (id) => { try { const r = await api(`/timestamps/${id}/verify`, { method: 'POST' }); setStampMsg(r.valid ? tr('Token valide.') : tr('Token NON valide : {err}', { err: r.error })) } catch (e) { setError(e.message) } }
   const verify = async () => {
     setChain(null)
     try { setChain(await api('/audit/verify')) } catch (e) { setError(e.message) }
@@ -21,8 +21,8 @@ export default function Audit() {
   return (
     <>
       {error && <p className="error" role="alert">{error}</p>}
-      <section className="card section" aria-label={tr("Journal d'audit")}>
-        <header className="section-head"><h2>{tr("Intégrité du journal d'audit")}</h2><button type="button" className="primary" onClick={verify}>{tr("Vérifier la chaîne")}</button></header>
+      <section className="card section" aria-label={tr("Audit log")}>
+        <header className="section-head"><h2>{tr("Intégrité de l'audit log")}</h2><button type="button" className="primary" onClick={verify}>{tr("Vérifier la chaîne")}</button></header>
         <div className="section-body">
           {chain && (chain.chain_ok
             ? <p className="banner ok">{tr('Chaîne intègre : {n} entrées vérifiées (scellement HMAC).', { n: chain.entries })}</p>
@@ -36,8 +36,8 @@ export default function Audit() {
         {cp && <p className="mono small" style={{ wordBreak: 'break-all' }}>{cp.value}</p>}
         {stamps.enabled && (
           <>
-            <h3>{tr("Horodatage de confiance (RFC 3161)")}</h3>
-            <p className="muted small">{tr("Fait attester par une autorité d'horodatage l'état du journal à cet instant : seule l'empreinte du point de contrôle quitte Keryx.")}</p>
+            <h3>{tr("Timestamp de confiance (RFC 3161)")}</h3>
+            <p className="muted small">{tr("Fait attester par une autorité de timestamp l'état du journal à cet instant : seul le hash du point de contrôle quitte Keryx.")}</p>
             <button type="button" onClick={stampCheckpoint}>{tr("Horodater le point de contrôle actuel")}</button>
             <p className="live" role="status">{stampMsg}</p>
             <ul className="found">{stamps.items.map((t) => <li key={t.id} className="small"><span className="mono">{tr('n° {seq}', { seq: t.seq })}</span> · {t.gen_time} · <button type="button" className="link" onClick={() => verifyStamp(t.id)}>{tr("Vérifier")}</button></li>)}</ul>
