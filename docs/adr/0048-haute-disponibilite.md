@@ -1201,3 +1201,20 @@ Constats A5, A6, A7, A10, A15 et A17 de la section 3.1.
   impossible (base injoignable, plus de connexion libre) n'est pas retentée pendant dix secondes. `apres-bascule` refait sa
   transaction si PostgreSQL l'annule pour un interblocage, cinq fois au plus.
 - **A15** : consignes périmées retirées de `keryx/config.py`.
+
+## 26. Lot 6 : fichier de déploiement (31/12/2026)
+
+Exigences : PDIS IV.3.8.f (description de l'architecture), IV.5.1.e. Mode d'emploi : `docs/deploiement-fichier.md`. Constats A11 et A13.
+
+- `keryx deploiement verifier` et `rendre` (`keryx/deploiement.py`), exemple dans `deploy/docker/deploiement.exemple.toml`. Le fichier
+  reste facultatif ; l'application ne le lit pas.
+- **Écarts avec la section 7.** Seules les clés qui ont un effet sont admises : `rpo_s`, `rto_s`, `archivage_wal`,
+  `tickets_crees_par_heure` et `findings_par_passage` ne sont pas reprises. `[stockage] type` s'ajoute. La règle « sauvegarde jamais sur
+  l'hôte de la base » devient « au moins une sauvegarde hors des hôtes de la base » : refus au niveau 2, avertissement au niveau 1, où
+  une machine unique ne peut pas la tenir. Le niveau 3, plusieurs API et plusieurs workers sont refusés jusqu'au lot 9.
+- **Processus et fils** : `WEB_CONCURRENCY` (lue aussi par uvicorn) et `KERYX_API_FILS`. Avec plusieurs processus, des limites de débit
+  en mémoire empêchent le démarrage (A11) ; le budget d'ingestion de l'instance est divisé entre eux.
+- **Reporté au lot 9** : l'empreinte du fichier et celle de la clé maîtresse (A12), qui demandent un registre des instances en marche.
+
+Essai : deux processus uvicorn sur un PostgreSQL local, 300 alertes identiques en 20 envois simultanés, un seul ticket et 300
+occurrences, chaîne d'audit intègre. Ce n'est pas une mesure de charge.

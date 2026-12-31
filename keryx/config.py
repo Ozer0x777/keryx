@@ -107,6 +107,10 @@ class Settings:
     cookie_secure: bool = field(default_factory=lambda: _bool("KERYX_COOKIE_SECURE", True))
     session_hours: int = field(default_factory=lambda: _int("KERYX_SESSION_HOURS", 8))
     max_failed_logins: int = 5
+    # Processus de l'API sur cette machine (variable lue aussi par uvicorn) et fils de traitement de chacun : une requête
+    # occupe un fil. À rapprocher de la taille du pool de connexions (ADR-0048, constat A13).
+    api_processus: int = field(default_factory=lambda: max(1, _int("WEB_CONCURRENCY", 1)))
+    api_fils: int = field(default_factory=lambda: _borne(_int("KERYX_API_FILS", 40), 4, 200))
     # Dépôts de pièces par utilisateur et par minute (réponse 429 au-delà). Large pour l'usage normal : borne le coût
     # de l'antivirus et du contrôle des archives qu'un seul compte peut imposer (ADR-0008, complément du 21/12/2026).
     depot_piece_user_limit: int = field(default_factory=lambda: _int("KERYX_DEPOT_PIECE_USER_LIMIT", 30))

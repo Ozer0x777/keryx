@@ -52,7 +52,8 @@ def register(app, ctx) -> None:
     ingest_fail_limiter = ctx.limiter("ingest_fail", 20, 60)
     client_limiter = ctx.limiter("ingest_client", settings.ingest_client_limit, 60)
     reserve_limiter = ctx.limiter("ingest_reserve", settings.ingest_reserve, 60)
-    budget = limites.Budget(settings.ingest_instance_limit)
+    # Compté par processus : avec plusieurs processus uvicorn, chacun a sa part.
+    budget = limites.Budget(-(-settings.ingest_instance_limit // settings.api_processus))
     # Refus déjà prononcés, comptés par processus : au-delà, le corps n'est plus lu. Sans cette borne, une clé volée
     # ferait lire et décoder à Keryx autant d'alertes qu'elle en envoie.
     refus = RateLimiter(2 * settings.ingest_client_limit_max, 60)

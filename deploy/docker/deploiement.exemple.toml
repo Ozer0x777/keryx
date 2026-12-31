@@ -1,0 +1,78 @@
+# deploiement.toml : topologie et dimensionnement d'un déploiement Keryx. AUCUN SECRET ICI.
+# Mode d'emploi : docs/deploiement-fichier.md. Les valeurs montrent la forme du fichier, pas des recommandations mesurées.
+version = 1
+niveau = 2                      # 1 : une machine ; 2 : base redondante
+
+# ---------------------------------------------------------------- machines
+[machines.an-1]
+adresse = "10.10.20.11"
+zone = "analyse"                # analyse, echange, administration, notification, mise-a-jour
+hote = "pve-a"                  # machine physique : deux bases sur le même hôte tombent ensemble
+memoire = "16g"
+processeurs = 8
+roles = ["proxy", "api", "worker", "antivirus", "sauvegarde"]
+
+[machines.bd-1]
+adresse = "10.10.20.21"
+zone = "analyse"
+hote = "pve-a"
+memoire = "8g"
+roles = ["postgres"]
+
+[machines.bd-2]
+adresse = "10.10.20.22"
+zone = "analyse"
+hote = "pve-b"
+memoire = "8g"
+roles = ["postgres"]
+
+[machines.sv-1]
+adresse = "10.10.90.5"
+zone = "administration"
+hote = "srv-sauvegarde"         # reçoit les copies : une sauvegarde hors des hôtes de la base
+roles = ["sauvegarde"]
+
+# ---------------------------------------------------------------- base
+[base]                          # à part (docs/base-externe.md) ; sans hotes : celle du kit, sur la machine de l'API
+hotes = ["bd-1", "bd-2"]
+port = 5432
+replication = "synchrone"       # aucune, asynchrone, synchrone
+connexions_max = 200            # max_connections du serveur
+
+[stockage]
+type = "disque"                 # disque, objet
+
+# ---------------------------------------------------------------- services
+[services.api]
+processus = 2                   # processus uvicorn
+fils = 20                       # requêtes traitées en même temps par processus
+pool = 10                       # connexions gardées par processus
+pool_debordement = 10           # connexions de plus en pointe
+memoire = "2g"
+processeurs = 4.0
+
+[services.worker]
+pool = 5
+pool_debordement = 5
+memoire = "1g"
+
+[services.postgres]
+memoire = "6g"
+
+[taches]
+bail_s = 120
+arret_s = 25
+
+# ---------------------------------------------------------------- limites
+[limites.instance]              # tous clients confondus
+ingestion_par_minute = 6000
+
+[limites.defaut]                # client sans réglage propre
+ingestion_par_minute = 600
+analyses_en_attente = 200
+pieces_mo = 20480
+exports_par_minute = 30         # par utilisateur
+lecture_indexeur_s = 120
+
+[limites.plafond]               # ce qu'un Admin peut accorder au plus
+ingestion_par_minute = 3000

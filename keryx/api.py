@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+from anyio import to_thread
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
@@ -120,6 +121,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.error("CLOISONNEMENT AFFAIBLI : %s.", roles_pg.message_contournement(attributs))
     oidc_providers = load_providers(settings.oidc_providers, settings.oidc_allow_http)
     shared = (settings.rate_limit_backend or ("db" if settings.database_url.startswith("postgresql") else "memory")) == "db"
+    if not shared and settings.api_processus > 1:
+        # Constat A11 : chaque processus compterait de son côté, la limite serait multipliée d'autant.
+        raise RuntimeError("Plusieurs processus (WEB_CONCURRENCY) : les limites de débit se comptent en base. Retirer "
+                           "KERYX_RATE_LIMIT_BACKEND=memory, et employer PostgreSQL.")
 
     def limiter(name: str, limit: int, window_s: int):
         return DbRateLimiter(SessionLocal, name, limit, window_s) if shared else RateLimiter(limit, window_s)
@@ -137,6 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Démarrage et arrêt propre des tâches de fond (ADR-0043). Mode « api » : ce processus les exécute. Mode
         # « worker » : aucune ici, `keryx worker` les porte. À l'arrêt (SIGTERM reçu par le serveur) : plus aucun
         # passage ne commence, les passages en cours se terminent dans un délai borné et rendent leur bail.
+        to_thread.current_default_thread_limiter().total_tokens = settings.api_fils
         executeur = application.state.taches
         if mode_des_taches == "api":
             executeur.demarrer()
