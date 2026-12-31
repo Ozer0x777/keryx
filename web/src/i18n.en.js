@@ -8,6 +8,12 @@ export default {
   // Rôles
   'Admin': 'Admin', "Manager d'équipe": 'Team manager', 'Analyste': 'Analyst', 'Client': 'Client',
   // Statuts et libellés
+  'À approfondir': 'Needs investigation', 'examen plus poussé demandé': 'deeper look requested', 'Verdict à donner (à approfondir)': 'Verdict still to give (needs investigation)',
+  'Ce qui a été vérifié, ce qui bloque': 'What was checked, what is blocking', 'Demandé par {qui} le {date}. ': 'Requested by {qui} on {date}. ',
+  "Note interne. Le ticket reste ouvert et l'échéance court ; le client voit « En évaluation ».": 'Internal note. The ticket stays open and the deadline keeps running; the client sees “Under assessment”.',
+  'La note doit compter au moins 10 caractères : ce qui a été vérifié, ce qui bloque.': 'The note must be at least 10 characters long: what was checked, what is blocking.',
+  "Une note d'au moins 10 caractères est obligatoire : ce qui a été vérifié, ce qui bloque.": 'A note of at least 10 characters is required: what was checked, what is blocking.',
+  'Ticket à approfondir : le verdict se donne sur sa fiche.': 'Ticket needs investigation: give the verdict on its page.',
   'Nouveau': 'New', 'En évaluation': 'Under assessment', 'En réponse': 'In response', 'Clôturé': 'Closed', 'False positive': 'False positive',
   "Post-mortem": 'Lessons learned', 'Détection et signalement': 'Detection and reporting', 'Évaluation et décision': 'Assessment and decision',
   'Containment, éradication, rétablissement': 'Containment, eradication, recovery', 'Incident traité': 'Incident handled',

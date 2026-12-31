@@ -367,7 +367,7 @@
    "/api/v1/tickets": {
     "get": {
      "summary": "List Tickets",
-     "description": "File des tickets. `status` accepte plusieurs statuts séparés par des virgules (« à qualifier » = nouveau et\nen évaluation) ; `severity` filtre sur la gravité qualifiée ou, à défaut, sur la criticité initiale ; les tris\n`criticite` et `gravite` suivent l'ordre métier Critique > Élevée > Moyenne > Faible, pas l'ordre alphabétique.\n`critical_unassigned`, `awaiting_client` et `incomplete` : vues de priorisation de l'équipe (ADR-0025), refusées\nau client. Tri `echeance` (équipe seulement) : échéance de qualification ou de résolution la plus proche d'abord,\ndépassées en tête, tickets sans échéance (clos) à la fin.\nFiltres de la console (ADR-0050) : `client` et `criticite` (criticité initiale) acceptent plusieurs valeurs séparées\npar des virgules, `regle` et `agent` (nom de la machine) une valeur exacte ; `vu_depuis` et `vu_avant` bornent la\ndernière occurrence (sans fuseau : UTC). Un client hors de la portée du compte ne rend rien.",
+     "description": "File des tickets. `status` accepte plusieurs statuts séparés par des virgules (« à qualifier » = nouveau et\nen évaluation) ; `severity` filtre sur la gravité qualifiée ou, à défaut, sur la criticité initiale ; les tris\n`criticite` et `gravite` suivent l'ordre métier Critique > Élevée > Moyenne > Faible, pas l'ordre alphabétique.\n`critical_unassigned`, `awaiting_client` et `incomplete` : vues de priorisation de l'équipe (ADR-0025), refusées\nau client. Tri `echeance` (équipe seulement) : échéance de qualification ou de résolution la plus proche d'abord,\ndépassées en tête, tickets sans échéance (clos) à la fin.\n`approfondir` (équipe seulement, ADR-0055) : « oui », les tickets à approfondir ; « non », tous les autres.\nFiltres de la console (ADR-0050) : `client` et `criticite` (criticité initiale) acceptent plusieurs valeurs séparées\npar des virgules, `regle` et `agent` (nom de la machine) une valeur exacte ; `vu_depuis` et `vu_avant` bornent la\ndernière occurrence (sans fuseau : UTC). Un client hors de la portée du compte ne rend rien.",
      "operationId": "list_tickets_api_v1_tickets_get",
      "parameters": [
       {
@@ -452,6 +452,26 @@
         "type": "boolean",
         "default": false,
         "title": "A Decider"
+       }
+      },
+      {
+       "name": "approfondir",
+       "in": "query",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "enum": [
+           "oui",
+           "non"
+          ],
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Approfondir"
        }
       },
       {
@@ -13251,6 +13271,18 @@
        ],
        "title": "Niveau Classification"
       },
+      "note": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 2000
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Note"
+      },
       "from_proposal": {
        "type": "boolean",
        "title": "From Proposal",
@@ -19245,7 +19277,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "c3c818ef0d1fb15e5ec282ac1136d7abc15c5bc195efae8b2f8d39a0580b9219",
+   "openapi_et_routes_sha256": "4a46323cf58ffd937b6de49cd26645035badc3b39ebc1470e00085e6faa0d1dd",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -19319,7 +19351,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "c3c818ef0d1fb15e5ec282ac1136d7abc15c5bc195efae8b2f8d39a0580b9219",
+   "openapi_et_routes_sha256": "4a46323cf58ffd937b6de49cd26645035badc3b39ebc1470e00085e6faa0d1dd",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

@@ -12,7 +12,7 @@ export default async ({ stack, BASE, check, login }) => {
   await m.waitForSelector('.stats-row .stat-filter')
   const cartes = await m.locator('.stats-row .stat-filter .stat-label').allInnerTexts()
   // Une seule rangée de tuiles : ce qui demande une action d'abord, les trois vues de priorisation comprises.
-  check(JSON.stringify(cartes) === JSON.stringify(['Critical non assignés', 'En retard', 'À qualifier', 'En réponse', 'Critical ouverts', 'Post-mortem en attente', 'En attente du client', 'Dossiers incomplets']), `tuiles sur une rangée, actions d'abord (${cartes.join(' | ')})`)
+  check(JSON.stringify(cartes) === JSON.stringify(['Critical non assignés', 'En retard', 'À qualifier', 'À approfondir', 'En réponse', 'Critical ouverts', 'Post-mortem en attente', 'En attente du client', 'Dossiers incomplets']), `tuiles sur une rangée, actions d'abord (${cartes.join(' | ')})`)
   const carte = m.locator('.stats-row .stat-filter', { hasText: 'Critical non assignés' })
   await until(async () => !(await carte.locator('strong').innerText()).includes('…'), 'compteur chargé')
   check(Number(await carte.locator('strong').innerText()) >= 1, 'critiques non assignés : le compteur compte le ticket critique')

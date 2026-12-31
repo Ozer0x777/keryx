@@ -31,7 +31,15 @@ test('cartes-filtres : une carte est enfoncée quand ses critères d’état son
   assert.equal(f.q, 'srv'); assert.equal(f.assignee, 'me')              // recherche et vue conservées
   assert.ok(!cardActive({ ...f, overdue: true }, critiques))              // un critère d'état en plus : ce n'est plus cette carte
   assert.ok(!cardActive(f, { overdue: true }))
-  assert.deepEqual(cardPatch({ overdue: true }), { status: '', severity: '', overdue: true, rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false })
+  assert.deepEqual(cardPatch({ overdue: true }), { status: '', severity: '', overdue: true, rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false, approfondir: '' })
+})
+
+test('à approfondir : filtre de l\'URL, valeur inconnue ignorée, tuile « À qualifier » sans ces tickets', () => {
+  assert.equal(filtersFromSearch('?approfondir=oui').approfondir, 'oui')
+  assert.equal(filtersFromSearch('?approfondir=x').approfondir, '')
+  const f = { ...DEFAULTS, ...cardPatch({ approfondir: 'oui' }) }
+  assert.ok(cardActive(f, { approfondir: 'oui' }) && !cardActive(f, { status: 'nouveau,en_evaluation', approfondir: 'non' }))
+  assert.deepEqual(filtersToSearch(f), { approfondir: 'oui' })
 })
 
 test('vues de priorisation : un critère propre à chacune, jamais d\'assigné caché, second clic sans reste', () => {

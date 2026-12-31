@@ -74,6 +74,7 @@ export function BarreFiltres({ filters, set, reset, clients, statuts, children }
       {filters.regle && <Puce nom={tr('Rule')} valeur={filters.regle} retirer={() => set({ regle: '' })} />}
       {filters.agent && <Puce nom={tr('Machine')} valeur={filters.agent} retirer={() => set({ agent: '' })} />}
       {filters.status && <Puce nom={tr('Statut')} valeur={statuts.find(([k]) => k === filters.status)?.[1] || filters.status} retirer={() => set({ status: '' })} />}
+      {filters.approfondir && <Puce nom={tr('À approfondir')} valeur={filters.approfondir === 'oui' ? tr('Oui') : tr('Non')} retirer={() => set({ approfondir: '' })} />}
       <Menu label={tr('+ Filtre')} nom={tr('Ajouter un filtre')} className="puce-ajout">
         {(fermer) => (
           <form className="filtre-form" onSubmit={(e) => {
@@ -170,7 +171,7 @@ const CELLULES = {
     const titre = titreSansMachine(t)
     return <div className="incident"><span className="incident-titre" title={titre}>{titre}</span>
       {t.occurrences > 1 && <span className="muted small nowrap" title={tr('{n} occurrences', { n: t.occurrences })}>×{t.occurrences}</span>}
-      {t.crisis && <span className="pill danger">{tr('CRISE')}</span>}{t.rex_en_attente && <span className="pill warn">{tr('Post-mortem')}</span>}
+      {t.crisis && <span className="pill danger">{tr('CRISE')}</span>}{t.a_approfondir && <span className="pill warn">{tr('À approfondir')}</span>}{t.rex_en_attente && <span className="pill warn">{tr('Post-mortem')}</span>}
       {t.tlp !== (t.tlp_plancher || DEFAULT_TLP) && <Tlp value={t.tlp} />}</div>
   },
   machine: ({ t, ...p }) => <Filtre {...p} nom={tr('Machine')} cle="agent" valeur={t.agent_name} titre={[t.agent_name, t.agent_ip].filter(Boolean).join(' · ')} />,

@@ -45,6 +45,9 @@ TERMINAL_STATUSES = ("faux_positif", "cloture", "retour_experience")
 
 SEVERITIES = ("Faible", "Moyenne", "Élevée", "Critique")
 VERDICTS = ("vrai_positif_avere", "vrai_positif_non_avere", "faux_positif")
+# Quatrième choix de la qualification (ADR-0055) : le ticket attend un examen plus poussé. Ce n'est pas un verdict : il
+# n'est jamais enregistré dans tickets.verdict, qui reste vide tant que personne n'a tranché.
+A_APPROFONDIR = "a_approfondir"
 TLP = ("TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:AMBER+STRICT", "TLP:RED")  # FIRST TLP 2.0, du moins au plus restrictif
 TLP_DEFAUT = "TLP:AMBER"
 # Niveau de classification d'un incident au sens d'[IGI_1300] et d'[II_901] (PDIS IV.2.1.e, IV.2.1.w), du moins au plus
@@ -360,6 +363,10 @@ class Ticket(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     qualified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # À approfondir (ADR-0055) : depuis quand, par qui, ce qui a été vérifié et ce qui bloque. Interne à l'équipe.
+    approfondir_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    approfondir_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    approfondir_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Acquittement (ADR-0032) : première action humaine de l'équipe (prise en charge, affectation, statut,
     # qualification). Le délai d'acquittement va de la détection Wazuh à cet instant. Une consultation n'acquitte pas.
     acquitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

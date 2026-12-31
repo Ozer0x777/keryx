@@ -93,7 +93,7 @@ function NextSteps({ t, goTo }) {
   const add = (ok, label, tab, section, action) => items.push({ ok, label, tab, section, action })
   if (['nouveau', 'en_evaluation', 'en_reponse'].includes(t.status)) add(Boolean(t.assignee), tr('Ticket assigné'), 'general', 'affectation', tr('Assigner'))
   if (t.status === 'en_evaluation' || t.status === 'nouveau') {
-    add(Boolean(t.verdict), tr('Verdict qualifié'), 'general', 'qualification', tr('Qualifier'))
+    add(Boolean(t.verdict), t.approfondir ? tr('Verdict à donner (à approfondir)') : tr('Verdict qualifié'), 'general', 'qualification', tr('Qualifier'))
     if (!t.verdict || VRAI_POSITIF.includes(t.verdict)) add(Boolean(t.gravite), tr('Severity retenue'), 'general', 'qualification', tr('Retenir'))
     add(t.mitre.length > 0, tr('Technique MITRE'), 'investigation', 'mitre', tr('Ajouter'))
   }
@@ -416,6 +416,7 @@ export default function Ticket() {
                   <Severity value={t.criticite_initiale} prefix={tr('Criticality : ')} />
                   {t.gravite ? <Severity value={t.gravite} prefix={tr("Severity : ")} /> : <span className="pill">{tr('Severity : à qualifier')}</span>}
                   <Tlp value={t.tlp} />
+                  {t.approfondir && <span className="pill warn">{tr('À approfondir')}</span>}
                   {t.crisis && <span className="pill danger strong">{tr('CRISE')}</span>}
                   <ClockNote delay={t.reception_delay_s} />
                 </div>
@@ -1008,15 +1009,18 @@ function Comments({ t, enc, isClient, me, run, onImage, templates, open }) {
   )
 }
 
+// « À approfondir » (ADR-0055) n'est pas un verdict enregistré : le ticket n'en a pas encore.
+const choixVerdict = (t) => t.verdict || (t.approfondir ? 'a_approfondir' : '')
+
 function Qualification({ t, enc, run, open, demande }) {
   const { me } = useAuth()
-  const [v, setV] = useState({ verdict: t.verdict || '', dommages: t.dommages || '', importance: t.importance, impact: t.impact || '', risque: t.risque || '', tlp: t.tlp, niveau: t.niveau_classification })
+  const [v, setV] = useState({ verdict: choixVerdict(t), noteApp: t.approfondir?.note || '', dommages: t.dommages || '', importance: t.importance, impact: t.impact || '', risque: t.risque || '', tlp: t.tlp, niveau: t.niveau_classification })
   // TLP plancher du client (ADR-0033) : l'analyste ne descend pas en dessous ; le manager le peut, avec un motif.
   const [motifTlp, setMotifTlp] = useState('')
   const sousPlancher = v.tlp !== t.tlp && tlpSous(v.tlp, t.tlp_plancher)
   const verdictLocked = !['nouveau', 'en_evaluation'].includes(t.status)
   // Réouverture : le verdict effacé par le serveur l'est aussi dans le formulaire, la requalification est à refaire.
-  useEffect(() => { if (!t.verdict) setV((x) => ({ ...x, verdict: '' })) }, [t.verdict])
+  useEffect(() => { if (!t.verdict) setV((x) => ({ ...x, verdict: choixVerdict(t), noteApp: t.approfondir?.note || '' })) }, [t.verdict, t.approfondir?.depuis, t.approfondir?.note]) // eslint-disable-line react-hooks/exhaustive-deps
   const [status, track, setStatus, busy] = useActionStatus()
   useEffect(() => {
     if (!demande) return
@@ -1025,15 +1029,17 @@ function Qualification({ t, enc, run, open, demande }) {
   }, [demande]) // eslint-disable-line react-hooks/exhaustive-deps
   const motifTlpCourt = sousPlancher && me.role === 'manager' && motifTlp.trim().length < 10
   // Modifié = différent de ce que la fiche affiche (rechargée après un enregistrement).
-  const dirty = open && (v.verdict !== (t.verdict || '') || v.dommages !== (t.dommages || '') || v.importance !== t.importance
+  const dirty = open && (v.verdict !== choixVerdict(t) || (v.verdict === 'a_approfondir' && v.noteApp !== (t.approfondir?.note || '')) || v.dommages !== (t.dommages || '') || v.importance !== t.importance
     || v.impact !== (t.impact || '') || v.risque !== (t.risque || '') || v.tlp !== t.tlp || v.niveau !== t.niveau_classification)
   useUnsaved('qualification', tr('qualification'), dirty)
   const save = () => {
     // Le motif est contrôlé ici : le champ n'est pas dans un formulaire, ses attributs seuls ne bloquent rien.
     if (motifTlpCourt) { setStatus({ error: tr('Le motif du passage sous le TLP plancher doit compter au moins 10 caractères.') }); return }
+    if (v.verdict === 'a_approfondir' && !verdictLocked && v.noteApp.trim().length < 10) { setStatus({ error: tr('La note doit compter au moins 10 caractères : ce qui a été vérifié, ce qui bloque.') }); return }
     const json = { importance: v.importance, impact: v.impact, risque: v.risque, tlp: v.tlp, niveau_classification: v.niveau }
     if (sousPlancher) json.motif_tlp = motifTlp
     if (v.verdict && !verdictLocked) json.verdict = v.verdict
+    if (json.verdict === 'a_approfondir') json.note = v.noteApp
     if (v.dommages) json.dommages = v.dommages
     track(() => run(() => api(`/tickets/${enc}/qualification`, { method: 'POST', json }), tr('Qualification enregistrée.')))
   }
@@ -1043,12 +1049,18 @@ function Qualification({ t, enc, run, open, demande }) {
           verdict enregistré ; seule une réouverture le remet à blanc. */}
       <fieldset className="verdicts" disabled={!open || verdictLocked}>
         <legend>{tr("Verdict")}</legend>
-        {['faux_positif', 'vrai_positif_non_avere', 'vrai_positif_avere'].map((k) => (
+        {['faux_positif', 'vrai_positif_non_avere', 'vrai_positif_avere', 'a_approfondir'].map((k) => (
           <label key={k} className={v.verdict === k ? 'on' : undefined}>
-            <input type="radio" name={`verdict-${t.ref}`} value={k} checked={v.verdict === k} onChange={() => setV({ ...v, verdict: k })} />{VERDICTS[k]}
+            <input type="radio" name={`verdict-${t.ref}`} value={k} checked={v.verdict === k} onChange={() => setV({ ...v, verdict: k })} />{k === 'a_approfondir' ? tr('À approfondir') : VERDICTS[k]}
           </label>
         ))}
       </fieldset>
+      {v.verdict === 'a_approfondir' && !verdictLocked && (<>
+        <label>{tr('Ce qui a été vérifié, ce qui bloque')}
+          <textarea rows="3" value={v.noteApp} disabled={!open} required minLength={10} maxLength={2000} onChange={(e) => setV({ ...v, noteApp: e.target.value })} />
+        </label>
+        <p className="field-hint">{t.approfondir ? tr('Demandé par {qui} le {date}. ', { qui: t.approfondir.par, date: formatUtc(t.approfondir.depuis) }) : ''}{tr("Note interne. Le ticket reste ouvert et l'échéance court ; le client voit « En évaluation ».")}</p>
+      </>)}
       {verdictLocked && open && <p className="muted small">{tr("Verdict figé hors de la phase d'évaluation.")}</p>}
       <div className="grid2">
         <label>{tr("Dommages")}

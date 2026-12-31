@@ -21,7 +21,7 @@ sans politique, avec la raison) et, si elle est à client ou fille, reçoit sa p
 | `user_tenants` | Affectation utilisateur ↔ client (besoin d'en connaître) | PDIS IV.3.9.g, PRIS IV.3.d |
 | `sessions` | Sessions en 2 étapes, jeton CSRF, expiration absolue et d'inactivité | RFC 6265, ASVS chap. 7 |
 | `api_keys` | Clés d'ingestion Wazuh hachées, une par manager et par client | PDIS IV.3.10.e |
-| `tickets` | Contenu minimal PDIS, criticité/gravité, verdict, TLP, MITRE + provenance, statut ISO 27035, synthèse (compromission initiale, chronologie, mode opératoire, périmètre, REX) | PDIS IV.2.1.w, q ; PRIS VI.5.3.e ; ISO/IEC 27035 |
+| `tickets` | Contenu minimal PDIS, criticité/gravité, verdict, TLP, MITRE + provenance, statut ISO 27035, synthèse (compromission initiale, chronologie, mode opératoire, périmètre, REX), « à approfondir » (depuis quand, par qui, note interne ; ADR-0055) | PDIS IV.2.1.w, q ; PRIS VI.5.3.e ; ISO/IEC 27035 |
 | `raw_alerts` | Alertes Wazuh brutes, empreinte SHA-256, identifiant Wazuh et manager d'origine (idempotence) | PDIS IV.2.1.aa, IV.2.2.s |
 | `comments` | Commentaires internes ou visibles client | PDIS IV.2.3.l |
 | `ticket_events` | Registre horodaté des actions du ticket (dont versions précédentes de la description) | PRIS VI.5.3.d |
