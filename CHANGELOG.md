@@ -38,6 +38,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ### Corrigé
 
+- **Connexion SSO refusée au hasard par le pare-feu applicatif** : environ une connexion sur 2 800 recevait une erreur 403, parce qu'une
+  valeur aléatoire de Keryx ressemblait à une injection SQL. Ces valeurs ne contiennent plus de tiret.
 - **Activation d'un compte refusée au hasard** (403) : environ un code d'activation sur 10 000 ressemblait à une injection SQL pour
   le pare-feu applicatif du kit. Le code est maintenant fait de 22 lettres. Un code déjà remis et bloqué se remplace en
   réinitialisant la 2FA du compte.

@@ -73,9 +73,13 @@ def load_providers(raw: str | None, allow_http: bool) -> dict[str, Provider]:
 
 
 def pkce_pair() -> tuple[str, str]:
-    verifier = secrets.token_urlsafe(64)[:96]
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    return verifier, challenge
+    """RFC 7636 : vérificateur de 96 caractères hexadécimaux (384 bits). Le défi est tiré à nouveau tant qu'il contient
+    « - » ou « _ » (un tirage sur quatre convient) : le pare-feu applicatif du kit prend « 6--… » pour une injection."""
+    while True:
+        verifier = secrets.token_hex(48)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        if challenge.isalnum():
+            return verifier, challenge
 
 
 class Discovery:

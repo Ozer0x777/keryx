@@ -15,7 +15,7 @@ from sqlalchemy import select
 import keryx.routes_oidc as routes_oidc
 from keryx.api import create_app
 from keryx.models import OidcFlow, User
-from keryx.oidc import Discovery, OidcError, load_providers, verify_id_token
+from keryx.oidc import Discovery, OidcError, load_providers, pkce_pair, verify_id_token
 
 from .conftest import PASSWORD
 
@@ -155,6 +155,19 @@ def test_flux_complet_liaison_puis_connexion_par_sub(sso, db, world):
     q2 = begin(c2)
     assert c2.get("/api/v1/auth/oidc/soc/callback", params={"code": "c2", "state": q2["state"][0]}, follow_redirects=False).headers["location"] == "/"
     assert c2.get("/api/v1/me").status_code == 200
+
+
+def test_valeurs_du_sso_sans_tiret(sso):
+    """« 3--KW21… » est bloqué par le pare-feu applicatif du kit (règle 942100) : ni tiret ni souligné dans ce qui passe par lui."""
+    c = TestClient(sso, base_url="https://testserver")
+    for _ in range(5):
+        r = c.get("/api/v1/auth/oidc/soc/start", follow_redirects=False)
+        q = parse_qs(urlparse(r.headers["location"]).query)
+        assert all(q[k][0].isalnum() for k in ("state", "nonce", "code_challenge"))
+        assert r.headers["set-cookie"].split("keryx_sso=")[1].split(";")[0].isalnum()
+    for _ in range(50):
+        verifier, defi = pkce_pair()
+        assert verifier.isalnum() and defi.isalnum() and 43 <= len(verifier) <= 128 and len(defi) == 43
 
 
 def test_etat_a_usage_unique_inconnu_ou_expire(sso, db):

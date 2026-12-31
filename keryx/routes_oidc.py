@@ -63,11 +63,13 @@ def register(app, ctx) -> None:
         ip = ctx.client_ip(request)
         if not ctx.login_ip_limiter.allow(ip, db):
             raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
-        state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        # En hexadécimal : une valeur base64url comme « 3--KW21… » est prise pour une injection SQL par le pare-feu
+        # applicatif du kit (règle 942100, 18 valeurs sur 200 000 mesurées), et la connexion échouait au hasard.
+        state, nonce = secrets.token_hex(32), secrets.token_hex(32)
         verifier, challenge = pkce_pair()
         now = utcnow()
         db.execute(delete(OidcFlow).where(OidcFlow.expires_at < now))  # ménage des flux expirés
-        binding = secrets.token_urlsafe(32)
+        binding = secrets.token_hex(32)
         db.add(OidcFlow(state_hash=security.sha256(f"{state}:{binding}"), provider=name, nonce=nonce, code_verifier=verifier,
                         expires_at=now + timedelta(minutes=FLOW_MINUTES)))
         db.commit()
