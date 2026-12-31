@@ -343,11 +343,17 @@ def message_limitation(settings: Settings, tenant: Tenant, minutes: int, limite:
     """Débit d'ingestion d'un client au-dessus de sa limite depuis plusieurs minutes (keryx/limites.py)."""
     link = f"{settings.public_url}/"
     subject = f"[Keryx] DÉBIT LIMITÉ {tenant.key} : alertes refusées depuis {minutes} min"
-    text = (f"[Keryx] DÉBIT LIMITÉ : le client {tenant.key} envoie plus de {limite} alertes par minute depuis {minutes} min. "
-            f"Une partie est refusée ; High, Critical et heartbeat gardent une part réservée. Chercher la rule bruyante ou "
-            f"relever la limite du client. {link}")
+    if tenant.limitation_instance:
+        cause = f"tous clients confondus, Keryx reçoit plus de {limite} alertes par minute, et {tenant.key} dépasse sa part"
+        suite = "Chercher le client bruyant ou relever KERYX_INGEST_INSTANCE_LIMIT."
+    else:
+        cause = f"le client {tenant.key} envoie plus de {limite} alertes par minute"
+        suite = "Chercher la rule bruyante ou relever la limite du client."
+    text = (f"[Keryx] DÉBIT LIMITÉ depuis {minutes} min : {cause}. Une partie est refusée ; High, Critical et heartbeat "
+            f"gardent une part réservée. {suite} {link}")
     return {"subject": subject, "text": text, "data": {"type": "keryx.limitation", "client": tenant.key, "minutes": minutes,
-                                                       "limite": limite, "url": link}}
+                                                       "limite": limite, "cause": "instance" if tenant.limitation_instance else "client",
+                                                       "url": link}}
 
 
 def message_a_attribuer(settings: Settings) -> dict:

@@ -1147,11 +1147,12 @@ section 8.2.
   section 20. Le compte est en mémoire, par processus : en base, toutes les alertes attendraient le même verrou. Avec deux
   instances de l'API, le budget réel est donc doublé.
 - **Pièces** : volume total par client, réglé par l'Admin (`tenants.pieces_max_mo`, migration 0055), sans quota par défaut pour ne
-  bloquer aucun dépôt à la mise à jour. Une pièce détruite rend sa place, une preuve externe n'en prend pas. Une pièce acceptée par
-  un portail séparé n'est jamais refusée à son rejeu. L'Admin voit le volume utilisé, sans aucun contenu.
+  bloquer aucun dépôt à la mise à jour. Une pièce détruite rend sa place, une preuve externe n'en prend pas. Un portail séparé reçoit
+  ce quota et l'applique au dépôt, sur les pièces qu'il connaît : celles que l'équipe garde internes n'y comptent pas. Une pièce
+  qu'il a acceptée n'est jamais refusée à son rejeu. L'Admin voit le volume utilisé, sans aucun contenu.
 - **Exports** : 30 PDF, CSV ou archives par utilisateur et par minute (`KERYX_EXPORT_USER_LIMIT`).
 - **Lecture des indexeurs** (Wazuh 5 et rattrapage de Wazuh 4) : 120 secondes par client et par passage (`KERYX_LECTURE_BUDGET_S`),
-  la suite au passage suivant depuis la position exacte ; le premier client lu change à chaque passage. Écarté : un plafond de
+  comptées après la première réponse, la suite au passage suivant depuis la position exacte ; le premier client lu change à chaque passage. Écarté : un plafond de
   findings réglable par client, que le budget de temps rend inutile.
 - **Déjà livré** : le délai maximal d'une requête SQL et la taille du pool (point 7), réglages du lot 1 ; le délai est coupé par défaut.
 
@@ -1194,4 +1195,9 @@ Constats A5, A6, A7, A10, A15 et A17 de la section 3.1.
 - **A10** : les baux des tâches se comparent à l'heure de PostgreSQL. Une machine en avance de dix minutes ne reprend plus un bail tenu.
 - **A17** : « État du système » affiche l'écart entre l'horloge de l'instance qui répond et celle de la base, en rouge au-delà de deux
   secondes. L'heure des machines reste à synchroniser (NTP) : sessions, codes TOTP et dates du journal suivent celle du processus.
+- **Limitation du débit** (section 23) : le refus garde sa cause (`tenants.limitation_instance`, migration 0056). Quand c'est le budget
+  de l'instance qui est épuisé, l'astreinte, le bandeau et le journal citent ce budget, pas la limite du client.
+- **Barrière de sortie** (section 24), après relecture : l'attente d'un envoi derrière un autre est bornée elle aussi ; une barrière
+  impossible (base injoignable, plus de connexion libre) n'est pas retentée pendant dix secondes. `apres-bascule` refait sa
+  transaction si PostgreSQL l'annule pour un interblocage, cinq fois au plus.
 - **A15** : consignes périmées retirées de `keryx/config.py`.

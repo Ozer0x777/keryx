@@ -124,12 +124,14 @@ def depassement_archive(data: bytes) -> str | None:
 
 
 def controler_quota(db, settings: Settings, tenant, ajout: int) -> None:
-    """Volume des pièces gardées par client (ADR-0048, section 23). Une pièce détruite ou une preuve externe ne compte pas."""
+    """Volume des pièces gardées par client (ADR-0048, section 23). Une pièce détruite ou une preuve externe ne compte pas.
+    Sur un portail, le contenu déposé repart vers la console : le poids des pièces se lit sur leurs lignes."""
     quota = tenant.pieces_max_mo or settings.pieces_client_max_mo
     if not quota:
         return
+    gardee = Attachment.kind != "preuve_externe" if settings.mode == "portail" else Attachment.storage_name.is_not(None)
     pris = db.scalar(select(func.sum(Attachment.size)).where(
-        Attachment.tenant_id == tenant.id, Attachment.storage_name.is_not(None), Attachment.lifecycle != "detruit")) or 0
+        Attachment.tenant_id == tenant.id, gardee, Attachment.lifecycle != "detruit")) or 0
     if pris + ajout > quota * 1024 * 1024:
         raise AttachmentRejected(f"Fichier refusé, quota de pièces de ce client atteint ({quota} Mo) : prévenir l'Admin, ou "
                                  "déclarer une preuve externe.")

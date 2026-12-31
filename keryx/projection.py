@@ -56,7 +56,7 @@ INUTILISABLE = "!"
 # Colonnes copiées, par type d'objet. Toute colonne absente reste vide (ou à sa valeur par défaut) dans le portail.
 COLONNES: dict[str, tuple[type, tuple[str, ...]]] = {
     "client": (Tenant, (
-        "id", "key", "name", "tlp_plancher", "max_attachment_mb", "acquittement_rapport", "wazuh_manager_version",
+        "id", "key", "name", "tlp_plancher", "max_attachment_mb", "pieces_max_mo", "acquittement_rapport", "wazuh_manager_version",
         "wazuh_agents_polled_at", "wazuh_agents_error", "wazuh_events_ok", "wazuh_api_url", "wazuh_api_user",
         "wazuh_api_password", "wazuh_indexer_url", "wazuh_indexer_user", "wazuh_indexer_password",
         "importance_equipements", "created_at")),

@@ -19,6 +19,7 @@ import argparse
 import getpass
 import os
 import sys
+import time
 
 from sqlalchemy import select, text
 
@@ -117,6 +118,9 @@ def _marge(valeur: str) -> int:
     return n
 
 
+INTERBLOCAGE = "40P01"      # SQLSTATE deadlock_detected : PostgreSQL a annulé la transaction, elle se refait telle quelle
+
+
 def _avancer(rdb, settings: Settings, actor: str, marge: int | None, sauvegarde: str | None = None,
              motif: str = "restauration") -> bool:
     """Avance la numérotation d'une base restaurée ou promue, et l'inscrit dans son journal. Faux : à refaire, rien n'est écrit."""
@@ -131,14 +135,23 @@ def _avancer(rdb, settings: Settings, actor: str, marge: int | None, sauvegarde:
     if marge == 0:
         print("Numérotation des tickets laissée telle quelle (--marge 0) : des numéros déjà notifiés peuvent resservir.")
         return True
-    try:
-        faits = reprise.avancer_numerotation(rdb, actor, marge, sauvegarde, motif)
-        rdb.commit()
-    except SQLAlchemyError as exc:
-        rdb.rollback()
-        print(f"Numérotation NON avancée ({type(exc).__name__}) : base d'une version plus ancienne ? La migrer, puis lancer "
-              f"« keryx apres-{motif} » avant de rouvrir le service.", file=sys.stderr)
-        return False
+    for essai in range(1, 6):
+        try:
+            faits = reprise.avancer_numerotation(rdb, actor, marge, sauvegarde, motif)
+            rdb.commit()
+            break
+        except SQLAlchemyError as exc:
+            rdb.rollback()
+            croise = getattr(getattr(exc, "orig", None), "sqlstate", None) == INTERBLOCAGE
+            if croise and essai < 5:
+                time.sleep(0.2 * essai)
+                continue
+            if croise:
+                print(f"Numérotation NON avancée : la base est trop occupée. Relancer « keryx apres-{motif} ».", file=sys.stderr)
+                return False
+            print(f"Numérotation NON avancée ({type(exc).__name__}) : base d'une version plus ancienne ? La migrer, puis lancer "
+                  f"« keryx apres-{motif} » avant de rouvrir le service.", file=sys.stderr)
+            return False
     print(f"Numérotation avancée de {marge} pour {len(faits)} client(s) : aucun numéro déjà notifié ne resservira."
           + "".join(f"\n  {cle} : prochain ticket {cle}-{apres}" for cle, (_, apres) in faits.items()))
     return True

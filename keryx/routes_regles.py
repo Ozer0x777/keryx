@@ -616,6 +616,8 @@ def register(app, ctx) -> None:
         """Registre des règles du client : règles vues et réglages, mis en service ou retirés, jamais effacés
         [PDIS IV.2.1.i]. Chaque export est inscrit au journal d'audit."""
         require_role(user, "analyst", "manager")
+        if format == "csv":
+            ctx.compter_export(user, db)
         t = le_client(db, user, client)
         lignes = bulletin_regles.registre(db, t, utcnow())
         audit.record(db, user.username, "reglage.export_registre", "tenant", t.key, t.id,

@@ -100,6 +100,22 @@ def test_limitation_qui_dure_annoncee_une_fois_par_heure(app, db, world, setting
     assert t.limitation_depuis == t.limitation_at
 
 
+def test_limitation_due_au_budget_de_l_instance(db, world, settings):
+    """Le client est sous sa limite : relever celle-ci ne changerait rien, le message ne le conseille donc pas."""
+    t = _astreinte(db)
+    t0 = utcnow() - timedelta(minutes=6)
+    for i in range(7):
+        limites.noter_refus(db, t.id, t0 + timedelta(minutes=i), instance=True)
+    [n] = limites.signaler(db, settings, utcnow())
+    assert "KERYX_INGEST_INSTANCE_LIMIT" in n.content and str(settings.ingest_instance_limit) in n.content
+    assert "limite du client" not in n.content
+    db.commit()
+    e = db.scalars(select(AuditEntry).where(AuditEntry.action == "ingestion.limitee")).one()
+    assert e.details["cause"] == "instance" and e.details["limite"] == settings.ingest_instance_limit
+    [vu] = limites.en_cours(settings, [_acme(db)])
+    assert vu["instance"] is True and vu["limite"] == settings.ingest_instance_limit
+
+
 def test_bandeau_reserve_a_l_equipe_du_client(app, db, world):
     t = _acme(db)
     t.limitation_depuis, t.limitation_at = utcnow() - timedelta(minutes=9), utcnow()

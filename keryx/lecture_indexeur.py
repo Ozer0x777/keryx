@@ -280,11 +280,14 @@ def relever_client(voie: Voie, session_factory, settings: Settings, box, tenant_
     filtres, plafond, jusqua = voie.filtres(cfg, settings), voie.max_par_passage(settings), voie.jusqua(settings, now)
     notifications: list[str] = []
     complet = False
-    fin = time.monotonic() + settings.lecture_budget_s
+    fin, pages = time.monotonic() + settings.lecture_budget_s, 0
     try:
         while not arret.is_set() and bilan["lus"] < plafond and time.monotonic() < fin:
             # Aucune transaction ouverte pendant l'appel sortant.
             hits, pleine = lire_page(cfg, depuis, filtres, apres, voie.champs_reduits, jusqua)
+            pages += 1
+            if pages == 1:         # un indexeur plus lent que le budget avance quand même : le temps compte après sa première réponse
+                fin = time.monotonic() + settings.lecture_budget_s
             # Seuls les documents de la source du client sont comparés à ce qu'il a déjà reçu : un document hors source
             # passe par le contrôle de _traiter, qui l'écarte et le compte.
             dans_la_source = [h for h in hits if isinstance(h.get("_source"), dict)

@@ -26,7 +26,7 @@ export default function RafaleBanner() {
     {limites.length > 0 && (
       <div className="banner warn" role="status" data-testid="limites">
         <strong>{tr('Débit d’alertes limité :')}</strong>{' '}
-        {limites.map((x) => tr('{c}, depuis le {d} (plus de {n} alertes par minute)', { c: x.name, d: formatUtc(x.depuis), n: x.limite })).join(' · ')}.{' '}
+        {limites.map((x) => tr(x.instance ? '{c}, depuis le {d} (plus de {n} alertes par minute, tous clients confondus)' : '{c}, depuis le {d} (plus de {n} alertes par minute)', { c: x.name, d: formatUtc(x.depuis), n: x.limite })).join(' · ')}.{' '}
         {tr('Une partie des alertes est refusée. Chercher la rule bruyante ou demander à l’Admin de relever la limite.')}
       </div>)}
     {items.length > 0 && (

@@ -541,9 +541,12 @@ case "$(env_lire COMPOSE_FILE)" in *archivage*)
         dire "   archivage continu : témoin déposé dans $ARCHIVE"
     fi ;;
 esac
-dc up -d postgres
+# Base externe (docker-compose.base-externe.yml) : nommer postgres ici le redémarrerait malgré son profil.
+BASE=postgres
+case "$(env_lire COMPOSE_FILE)" in *base-externe*) BASE="" ;; esac
+[ -z "$BASE" ] || dc up -d "$BASE"
 case "$(env_lire COMPOSE_FILE)" in *archivage*) revoir_partage postgres /depot/.keryx-depot ;; esac
-dc up -d postgres keryx caddy
+dc up -d $BASE keryx caddy
 attendre "Keryx (migrations, /healthz)" 180 sain keryx || { dc logs --tail 40 migrations keryx; erreur "Keryx ne démarre pas (journal ci-dessus)."; }
 
 # Autorité privée : Keryx doit reconnaître le certificat du reverse proxy pour joindre Keycloak par son adresse

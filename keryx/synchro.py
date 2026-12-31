@@ -553,7 +553,7 @@ def pousser(SessionLocal, settings, http, sni: dict, portail_id: str, accuses: l
         objets = sorted(envois, key=lambda o: ordre[o["type"]]) + sorted(retraits, key=lambda o: -ordre[o["type"]])
         recus, differes = set(), set()
         a_envoyer, premier = objets, True
-        if objets:
+        if objets or accuses:            # un accusé fait effacer la saisie sur le portail : elle doit être sur le réplica
             barriere.attendre(SessionLocal, settings, "portail")
         for _passe in range(1 + REPRISES_IGNORES):
             ignores = []

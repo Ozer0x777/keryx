@@ -118,6 +118,8 @@ class Tenant(Base):
     limitation_depuis: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     limitation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     limitation_annoncee_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Vrai : le client est sous sa propre limite, c'est le budget de l'instance qui est épuisé (section 25).
+    limitation_instance: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Contexte Wazuh [PDIS IV.2.1.aa ; ADR-0021]. Tout est vide par défaut : la fonction est alors masquée.
     # Modèle d'URL de l'alerte dans le tableau de bord Wazuh (variables entre accolades), montré à l'équipe seulement.
     wazuh_dashboard_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
