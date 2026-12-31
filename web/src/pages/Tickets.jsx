@@ -225,6 +225,27 @@ export default function Tickets() {
       setPicked(new Set()); reload()
     } catch (e) { setError(e.message) }
   }
+  // Clôture groupée en false positive (ADR-0048, lot 7) : un seul motif, par tranches de 200. Les tickets refusés
+  // (protégés, en réponse, déjà qualifiés autrement) restent sélectionnés et sont nommés.
+  const bulkFauxPositif = async () => {
+    const refs = [...picked]
+    const r = await ask({
+      title: tr('Clore {n} ticket(s) en false positive ?', { n: refs.length }),
+      body: <p>{tr('Chaque ticket est qualifié false positive et clos avec ce motif. Les tickets High ou Critical et les équipements sensibles ou vitaux sont refusés : ils se traitent un par un.')}</p>,
+      fields: [{ name: 'reason', type: 'textarea', label: tr('Motif (interne, jamais montré au client)'), minLength: 10, maxLength: 1000 }],
+      confirm: tr('Clore en false positive'),
+      action: async ({ reason }) => {
+        const out = []
+        for (let i = 0; i < refs.length; i += 200) out.push(...(await api('/tickets/bulk-false-positive', { method: 'POST', json: { refs: refs.slice(i, i + 200), reason } })).results)
+        return out
+      },
+    })
+    if (!r) return
+    const refuses = r.result.filter((x) => !x.ok)
+    setMsg(tr('{n} ticket(s) clos en false positive.', { n: r.result.length - refuses.length }))
+    setError(refuses.length ? tr('{n} ticket(s) refusé(s), encore sélectionné(s) : {l}', { n: refuses.length, l: refuses.slice(0, 5).map((x) => `${x.ref} (${tr(x.error)})`).join(', ') + (refuses.length > 5 ? '…' : '') }) : '')
+    setPicked(new Set(refuses.map((x) => x.ref))); reload()
+  }
   // Affectation groupée : seules les personnes qui peuvent recevoir les tickets de chaque client sélectionné sont
   // proposées (un ticket par client suffit, la liste dépend du client). Relue quand l'ensemble des clients change.
   const representants = useMemo(() => {
@@ -383,6 +404,7 @@ export default function Tickets() {
               {people.map((p) => <option key={p.username} value={p.username}>{p.display_name}</option>)}
             </ChoixListe>
           </label>
+          <button type="button" onClick={bulkFauxPositif}>{tr('Clore en false positive…')}</button>
           <button type="button" onClick={() => setPicked(new Set())}>{tr('Désélectionner')}</button>
         </div>
       )}

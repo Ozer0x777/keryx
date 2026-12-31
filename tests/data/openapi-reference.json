@@ -3642,6 +3642,61 @@
      }
     }
    },
+   "/api/v1/tickets/bulk-false-positive": {
+    "post": {
+     "summary": "Bulk False Positive",
+     "description": "Qualifie en faux positif et clôt jusqu'à 200 tickets, avec un seul motif (ADR-0048, lot 7). Un ticket protégé\n(criticité ou gravité Élevée ou Critique, équipement sensible ou vital), en crise, en réponse ou déjà qualifié\nautrement est refusé : il se traite sur sa fiche.",
+     "operationId": "bulk_false_positive_api_v1_tickets_bulk_false_positive_post",
+     "parameters": [
+      {
+       "name": "x-csrf-token",
+       "in": "header",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "X-Csrf-Token"
+       }
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ClotureLotIn"
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "Successful Response",
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       }
+      },
+      "422": {
+       "description": "Validation Error",
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
    "/api/v1/templates": {
     "get": {
      "summary": "Templates List",
@@ -11867,6 +11922,30 @@
      "type": "object",
      "title": "ClientPatchIn"
     },
+    "ClotureLotIn": {
+     "properties": {
+      "refs": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array",
+       "maxItems": 200,
+       "minItems": 1,
+       "title": "Refs"
+      },
+      "reason": {
+       "type": "string",
+       "maxLength": 1000,
+       "title": "Reason"
+      }
+     },
+     "type": "object",
+     "required": [
+      "refs",
+      "reason"
+     ],
+     "title": "ClotureLotIn"
+    },
     "CommentIn": {
      "properties": {
       "body_html": {
@@ -15735,6 +15814,31 @@
   },
   {
    "type": "APIRoute",
+   "chemin": "/api/v1/tickets/bulk-false-positive",
+   "nom": "bulk_false_positive",
+   "methodes": [
+    "POST"
+   ],
+   "fonction": "bulk_false_positive",
+   "code": null,
+   "dans_openapi": true,
+   "reponse": "JSONResponse",
+   "dependances": [
+    {
+     "appel": "current_user",
+     "dependances": [
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
+     "appel": "get_db"
+    }
+   ]
+  },
+  {
+   "type": "APIRoute",
    "chemin": "/api/v1/templates",
    "nom": "templates_list",
    "methodes": [
@@ -19141,7 +19245,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "6db54762c2680379c0288787b16bcb8fc10963dae12a2f0ade4cdf747c401131",
+   "openapi_et_routes_sha256": "c3c818ef0d1fb15e5ec282ac1136d7abc15c5bc195efae8b2f8d39a0580b9219",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -19215,7 +19319,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "6db54762c2680379c0288787b16bcb8fc10963dae12a2f0ade4cdf747c401131",
+   "openapi_et_routes_sha256": "c3c818ef0d1fb15e5ec282ac1136d7abc15c5bc195efae8b2f8d39a0580b9219",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

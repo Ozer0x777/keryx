@@ -127,6 +127,8 @@ collection("GET /api/v1/tickets/counts")
 collection("GET /api/v1/recherche", params=lambda d: {"q": d["ref"]})
 collection("POST /api/v1/tickets/bulk-assign", lambda d: {"refs": [d["ref"]], "username": None},
            corps_autre=lambda a, b: {"refs": [b["ref"]], "username": None})
+collection("POST /api/v1/tickets/bulk-false-positive", lambda d: {"refs": [d["ref"]], "reason": "Bruit connu, vérifié."},
+           corps_autre=lambda a, b: {"refs": [b["ref"]], "reason": "Bruit connu, vérifié."})
 collection("GET /api/v1/templates")
 collection("POST /api/v1/templates",
            lambda d: {"kind": "commentaire", "name": "essai", "body_html": "<p>essai</p>", "client": d["client"]},

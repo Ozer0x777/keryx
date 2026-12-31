@@ -64,7 +64,7 @@ def problem(status: int, title: str, detail: str | None = None) -> JSONResponse:
 
 
 # Actions de l'équipe qui acquittent un ticket (ADR-0032). Une consultation, un commentaire ou une pièce n'en sont pas.
-ACQUITTEMENT = frozenset({"prise_en_charge", "affectation", "statut", "qualification"})
+ACQUITTEMENT = frozenset({"prise_en_charge", "affectation", "statut", "qualification", "motif_faux_positif"})
 
 
 # ---------------------------------------------------------------- application
