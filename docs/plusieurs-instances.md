@@ -39,6 +39,7 @@ Les deux API peuvent servir en même temps, et les deux workers se partagent les
 2. Installer la première machine avec `install.sh`.
 3. Copier sur la seconde, par un canal sûr, le fichier `.env` et les dossiers `certs/`, `confiance/` et, pour une console,
    `synchro/`. **`KERYX_SECRET_KEY` doit être la même** : une instance qui a une autre clé refuse de démarrer.
+   Si la base ne répond pas à ce moment, le contrôle est fait à son retour, et l'instance s'arrête alors.
 4. Certificat HTTPS : mode `fourni` sur les deux. Avec ACME, seule la machine qui tient l'adresse virtuelle pourrait renouveler le sien.
 5. `KERYX_AUDIT_CONTROLE_DIR`, s'il est réglé : le même partage monté sur les deux, sinon chaque machine n'a qu'une partie des
    points de contrôle.

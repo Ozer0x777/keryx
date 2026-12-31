@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import logging
 import os
+import signal
 import socket
 import threading
 from datetime import timedelta
@@ -46,23 +47,47 @@ def empreinte_cle(secret_key: str) -> str:
     return hmac.new(secret_key.encode(), b"keryx/empreinte-instance/v1", hashlib.sha256).hexdigest()[:16]
 
 
-def _temoin(dossier: str) -> str | None:
-    """Identifiant du répertoire, écrit une fois dedans : deux machines qui lisent le même partage lisent le même."""
+_illisibles: set[str] = set()         # répertoires déjà signalés : un avertissement, pas un toutes les trente secondes
+
+
+def _temoin(dossier: str, creer: bool = True) -> str | None:
+    """Identifiant du répertoire, écrit une fois dedans : deux machines qui lisent le même partage lisent le même.
+    `creer` faux : le répertoire n'est jamais créé, son absence veut dire que le partage n'est pas monté."""
     chemin = os.path.join(dossier, TEMOIN)
     try:
-        os.makedirs(dossier, exist_ok=True)
-        try:
-            fd = os.open(chemin, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            with os.fdopen(fd, "w", encoding="ascii") as f:
-                f.write(uuid7())
+        if creer:
+            os.makedirs(dossier, exist_ok=True)
+        if not os.path.exists(chemin) or not os.path.getsize(chemin):
+            _poser(chemin)
         with open(chemin, encoding="ascii") as f:
+            _illisibles.discard(dossier)
             return f.read(64).strip() or None
     except (OSError, UnicodeDecodeError) as exc:
-        log.warning("Répertoire %s : témoin illisible (%s)", dossier, type(exc).__name__)
+        if dossier not in _illisibles:
+            _illisibles.add(dossier)
+            log.warning("Répertoire %s : témoin illisible (%s)", dossier, type(exc).__name__)
         return None
+
+
+def _poser(chemin: str) -> None:
+    """Le témoin apparaît complet ou pas du tout : deux processus qui démarrent ensemble lisent le même."""
+    temporaire = f"{chemin}.{uuid7()}"
+    with open(temporaire, "x", encoding="ascii") as f:
+        f.write(uuid7())
+    try:
+        if os.path.exists(chemin) and not os.path.getsize(chemin):
+            os.replace(temporaire, chemin)      # témoin vide : écriture interrompue
+            return
+        try:
+            os.link(temporaire, chemin)
+        except FileExistsError:
+            pass                                # posé entre-temps par un autre processus
+        except OSError:                         # partage sans liens physiques
+            if not os.path.exists(chemin):
+                os.replace(temporaire, chemin)
+    finally:
+        if os.path.exists(temporaire):
+            os.unlink(temporaire)
 
 
 def _fichiers(settings) -> str:
@@ -89,7 +114,7 @@ def empreintes(settings) -> dict[str, str | None]:
     controle = settings.audit_controle_dir
     return {"cle": empreinte_cle(settings.secret_key), "depot": depot, "version": __version__,
             "deploiement": settings.deploiement_empreinte, "fichiers": _fichiers(settings),
-            "controle": _temoin(controle) if controle else None}
+            "controle": _temoin(controle, creer=False) if controle else None}
 
 
 def controler_cle(db, settings) -> None:
@@ -110,7 +135,7 @@ def controler_cle(db, settings) -> None:
         raise CleDifferente(
             "KERYX_SECRET_KEY n'est pas la clé de cette base : le journal d'audit deviendrait invérifiable, les secrets et les "
             "pièces illisibles. Reprendre la clé des autres instances (ou celle de la sauvegarde). Changement voulu : "
-            "« keryx cle-acceptee ».")
+            "« docker compose run --rm keryx python -m keryx.cli cle-acceptee » (docs/exploitation.md).")
 
 
 def accepter_cle(db, settings, actor: str) -> bool:
@@ -139,6 +164,7 @@ class Presence:
         self._arret = threading.Event()
         self._fil: threading.Thread | None = None
         self._signalees: set[str] = set()
+        self._cle_controlee = False
 
     def _session(self):
         return portee.session_systeme(self.session_factory, "registre des instances")
@@ -146,8 +172,6 @@ class Presence:
     def demarrer(self) -> None:
         """Lève CleDifferente. Une base injoignable n'empêche pas de démarrer : l'inscription se fera plus tard."""
         try:
-            with self._session() as db:
-                controler_cle(db, self.settings)
             self.signe()
         except SQLAlchemyError as exc:
             log.warning("Instance non inscrite (%s) : nouvel essai dans %s s.", type(exc).__name__, INTERVALLE_S)
@@ -158,11 +182,19 @@ class Presence:
         while not self._arret.wait(INTERVALLE_S):
             try:
                 self.signe()
+            except CleDifferente as exc:
+                # Base injoignable au démarrage, revenue depuis : même refus, plus tard. SIGTERM : arrêt propre.
+                log.critical("%s", exc)
+                os.kill(os.getpid(), signal.SIGTERM)
+                return
             except Exception as exc:  # noqa: BLE001 - le registre ne doit jamais arrêter le service
                 log.warning("Signe de vie non inscrit (%s)", type(exc).__name__)
 
     def signe(self) -> None:
         with self._session() as db:
+            if not self._cle_controlee:
+                controler_cle(db, self.settings)
+                self._cle_controlee = True
             maintenant = horloge(db)
             valeurs = {"vue_at": maintenant, "empreintes": empreintes(self.settings)}
             if not db.execute(update(InstanceKeryx).where(InstanceKeryx.id == self.id).values(**valeurs)

@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import OperationalError
 
 from keryx import audit, backup, instances
 from keryx.api import create_app
@@ -87,6 +88,39 @@ def test_le_temoin_n_est_pas_sauvegarde(settings, tmp_path):
     assert (Path(settings.attachments_dir) / instances.TEMOIN).is_file()
     source = Path(backup.__file__).read_text(encoding="utf-8")
     assert f'"{instances.TEMOIN}"' in source
+
+
+def test_temoin_pose_par_plusieurs_processus_a_la_fois(tmp_path):
+    for essai in range(50):
+        dossier = str(tmp_path / str(essai))
+        with ThreadPoolExecutor(8) as fils:
+            lus = set(fils.map(instances._temoin, [dossier] * 8))
+        assert len(lus) == 1 and None not in lus
+        assert os.listdir(dossier) == [instances.TEMOIN]
+    (tmp_path / "0" / instances.TEMOIN).write_text("", encoding="ascii")
+    assert instances._temoin(str(tmp_path / "0"))                       # écriture interrompue : refait
+    assert instances._temoin(str(tmp_path / "absent"), creer=False) is None
+    assert not (tmp_path / "absent").exists()                          # partage non monté : jamais créé
+
+
+def test_cle_controlee_plus_tard_si_la_base_manquait_au_demarrage(app, db, world, settings, monkeypatch):
+    _presence(app, settings, "api", "an-1")
+    p = instances.Presence(app.state.SessionLocal, dataclasses.replace(settings, secret_key=new_secret_key()), "api")
+    reelle, recus = p._session, []
+
+    def absente():
+        raise OperationalError("SELECT 1", {}, Exception("base arrêtée"))
+    monkeypatch.setattr(p, "_session", absente)
+    monkeypatch.setattr(instances, "INTERVALLE_S", 0.05)
+    monkeypatch.setattr(instances.os, "kill", lambda pid, sig: recus.append((pid, sig)))
+    p.demarrer()                                                       # la base ne répond pas : démarre quand même
+    time.sleep(0.2)
+    assert recus == [] and p._fil.is_alive()
+    monkeypatch.setattr(p, "_session", reelle)
+    p._fil.join(10)
+    assert recus == [(os.getpid(), signal.SIGTERM)]
+    db.rollback()
+    assert len(db.scalars(select(InstanceKeryx)).all()) == 1
 
 
 # ------------------------------------------------------------------------------------------------ clé maîtresse
@@ -181,6 +215,7 @@ def test_deux_api_deux_workers_un_de_chaque_tue_pendant_la_charge(tmp_path):
     outils = _outils_serveur()
     if not outils:
         pytest.skip("initdb et pg_ctl requis (PATH ou KERYX_PG_BIN)")
+    audit.configure(SECRET_KEY)
     racine, port_pg = tempfile.mkdtemp(prefix="kx-"), _port()
     subprocess.run([outils[0], "-D", f"{racine}/d", "-U", "keryx", "--auth=trust", "-E", "UTF8"], check=True, capture_output=True)
     subprocess.run([outils[1], "-D", f"{racine}/d", "-w", "-l", f"{racine}/journal", "-o",

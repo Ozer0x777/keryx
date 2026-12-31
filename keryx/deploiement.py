@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import math
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ ROLES = ("proxy", "api", "worker", "postgres", "antivirus", "objets", "sauvegard
 REPLICATIONS = ("aucune", "asynchrone", "synchrone")
 ARRET_CONTENEUR_S = 40          # stop_grace_period du kit
 MARGE_CONNEXIONS = 15           # migrations, sauvegarde, administration, connexions réservées de PostgreSQL
+MARGE_FILS = 24               # par processus : tâches de fond, signes de vie, bibliothèques
 MARGE_SYSTEME = 1024            # Mio laissés au système de la machine
 MO = {"m": 1, "g": 1024}
 
@@ -132,8 +134,8 @@ def _table(source: dict, attendu: dict, chemin: str, erreurs: list[str]) -> dict
         if not isinstance(v, type_) or isinstance(v, bool):
             noms = {str: "un texte", int: "un nombre entier", float: "un nombre", list: "une liste"}
             erreurs.append(f"{chemin}.{k} : {noms[type_]} est attendu.")
-        elif type_ in (int, float) and v < 0:
-            erreurs.append(f"{chemin}.{k} : valeur négative.")
+        elif type_ in (int, float) and not (math.isfinite(v) and v >= 0):
+            erreurs.append(f"{chemin}.{k} : nombre positif attendu.")
         elif type_ is list and not all(isinstance(x, str) for x in v):
             erreurs.append(f"{chemin}.{k} : une liste de textes est attendue.")
         elif k == "memoire":
@@ -182,6 +184,8 @@ def lire(texte: str) -> Deploiement:
         if not all(k in m for k in ("adresse", "zone", "hote", "roles")):
             continue
         try:
+            if "%" in m["adresse"]:        # zone IPv6 : n'importe quel texte y serait admis
+                raise ValueError
             ipaddress.ip_address(m["adresse"])
         except ValueError:
             if not NOM_DNS.fullmatch(m["adresse"]):
@@ -290,8 +294,9 @@ def _coherence(d: Deploiement) -> list[str]:
     for m in d.avec("portail"):
         if m.roles != ["portail"] or m.zone != "echange":
             e.append(f"{m.nom} : un portail est seul sur sa machine, en zone echange.")
-    if d.avec("portail") and principale.zone != "analyse":
-        e.append(f"{principale.nom} : avec des portails, la console est en zone analyse.")
+    for m in {id(x): x for x in api + workers}.values() if d.avec("portail") else ():
+        if m.zone != "analyse":
+            e.append(f"{m.nom} : avec des portails, la console est en zone analyse.")
 
     # Dimensionnement
     processus, fils = d.reglage("api", "processus"), d.reglage("api", "fils")
@@ -299,6 +304,10 @@ def _coherence(d: Deploiement) -> list[str]:
         e.append("services.api.processus : de 1 à 16.")
     if not 4 <= fils <= 200:
         e.append("services.api.fils : de 4 à 200.")
+    besoin = processus * (fils + MARGE_FILS)
+    if besoin > d.reglage("api", "processus_max"):
+        e.append(f"services.api.processus_max : {besoin} au moins, pour {processus} processus de {fils} fils et leur marge "
+                 f"({d.reglage('api', 'processus_max')} admis).")
     par_role = {r: d.reglage(r, "pool") + d.reglage(r, "pool_debordement") for r in ("api", "worker")}
     for r in ("api", "worker"):
         if d.reglage(r, "pool") < 1:
@@ -379,8 +388,8 @@ def rendre(d: Deploiement, nom: str) -> str:
         ici = role in m.roles and not (role == "postgres" and externe)
         if role == "postgres" and externe:
             continue                       # docker-compose.base-externe.yml s'en charge
-        if role == "sauvegarde" and not ici:
-            continue                       # COMPOSE_PROFILES décide comme avant : ne pas couper une sauvegarde sans le dire
+        if role in ("antivirus", "objets", "sauvegarde") and not ici:
+            continue                       # COMPOSE_PROFILES décide comme avant : ne pas couper un service sans le dire
         lignes.append(f"  {service}:")
         if not ici:
             lignes.append("    profiles: !override [autre-machine]")
