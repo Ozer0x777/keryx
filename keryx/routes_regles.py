@@ -81,8 +81,13 @@ class ProlongerIn(BaseModel):
 
 
 class PreuvesIn(BaseModel):
+    """Des tickets désignés, ou tous les faux positifs de la règle qui ne sont pas encore cités."""
     model_config = ConfigDict(extra="forbid")
-    tickets: list[str] = Field(min_length=1, max_length=100)
+    tickets: list[str] = Field(default_factory=list, max_length=100)
+    faux_positifs: bool = False
+
+
+PREUVES_LOT_MAX = 500     # tickets ajoutés par demande : au-delà, l'écran propose d'ajouter le reste
 
 
 def register(app, ctx) -> None:
@@ -191,7 +196,14 @@ def register(app, ctx) -> None:
                                                     RegleClient.rule_id.in_({c[1] for c in cles})))
         return {(x.tenant_id, x.rule_id): x.description for x in rows}
 
+    def faux_positifs_non_cites(r: Reglage):
+        """Tickets du client classés faux positifs sur la règle, sans ceux qui sont déjà des preuves du réglage."""
+        return (Ticket.tenant_id == r.tenant_id, Ticket.rule_id == r.rule_id, Ticket.verdict == "faux_positif",
+                Ticket.id.not_in(select(ReglagePreuve.ticket_id).where(ReglagePreuve.reglage_id == r.id)))
+
     def vue_complete(db: DbSession, r: Reglage, tenant: Tenant) -> dict:
+        non_cites = 0 if not r.rule_id or r.statut in reglages.TERMINAUX else db.scalar(
+            select(func.count()).select_from(Ticket).where(*faux_positifs_non_cites(r)))
         preuves = db.execute(select(Ticket, ReglagePreuve).join(ReglagePreuve, ReglagePreuve.ticket_id == Ticket.id)
                              .where(ReglagePreuve.reglage_id == r.id).order_by(Ticket.created_at.desc())).all()
         events = db.scalars(select(ReglageEvent).where(ReglageEvent.reglage_id == r.id)
@@ -207,6 +219,7 @@ def register(app, ctx) -> None:
                 "liste_preuves": [{"ref": t.ref, "titre": t.title, "statut": t.status, "verdict": t.verdict,
                                    "agent": t.agent_name, "cree_le": rfc3339(t.created_at), "ajoute_par": p.ajoute_par}
                                   for t, p in preuves],
+                "faux_positifs_non_cites": non_cites,
                 "historique": [{"at": rfc3339(e.created_at), "par": e.actor, "action": e.action, "details": e.details}
                                for e in events]}
 
@@ -967,8 +980,14 @@ def register(app, ctx) -> None:
         r, tenant = charger(user, ref, db, verrou=True)
         if r.statut in reglages.TERMINAUX:
             raise HTTPException(409, "Tuning clos : les preuves ne changent plus.")
-        deja = set(db.scalars(select(ReglagePreuve.ticket_id).where(ReglagePreuve.reglage_id == r.id)))
-        nouveaux = [t for t in preuves_valides(db, tenant, r.rule_id, body.tickets) if t.id not in deja]
+        if body.faux_positifs == bool(body.tickets):
+            raise HTTPException(422, "Indiquer soit des tickets, soit tous les false positives de la rule.")
+        if body.faux_positifs:
+            nouveaux = db.scalars(select(Ticket).where(*faux_positifs_non_cites(r))
+                                  .order_by(Ticket.created_at.desc(), Ticket.id).limit(PREUVES_LOT_MAX)).all() if r.rule_id else []
+        else:
+            deja = set(db.scalars(select(ReglagePreuve.ticket_id).where(ReglagePreuve.reglage_id == r.id)))
+            nouveaux = [t for t in preuves_valides(db, tenant, r.rule_id, body.tickets) if t.id not in deja]
         for t in nouveaux:
             db.add(ReglagePreuve(reglage_id=r.id, ticket_id=t.id, ajoute_par=user.username))
         if nouveaux:

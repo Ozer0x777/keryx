@@ -174,6 +174,29 @@ def test_preuves_et_destruction(app, db, world, alert, settings):
     db.commit()
 
 
+
+def test_tous_les_faux_positifs_en_preuve(app, db, world, alert, monkeypatch):
+    refs = _tickets(app, world, alert, n=5)
+    a = login(app, db, "analyst_acme")
+    assert _creer(a, tickets=refs[:1]).json()["faux_positifs_non_cites"] == 0
+    for t in db.scalars(select(Ticket).where(Ticket.ref.in_(refs[:4]))):
+        t.verdict = "faux_positif"
+    # Même règle chez un autre client : ni comptée, ni ajoutée
+    ailleurs = db.scalars(select(Ticket).where(Ticket.ref == refs[4])).one()
+    ailleurs.verdict, ailleurs.tenant_id = "faux_positif", world["tenants"]["DELTA"].id
+    db.commit()
+    url = "/api/v1/reglages/ACME-R1"
+    assert a.get(url).json()["faux_positifs_non_cites"] == 3
+    for corps in ({}, {"tickets": refs[:1], "faux_positifs": True}):
+        assert a.post(f"{url}/preuves", json=corps).status_code == 422
+    monkeypatch.setattr("keryx.routes_regles.PREUVES_LOT_MAX", 2)
+    r = a.post(f"{url}/preuves", json={"faux_positifs": True}).json()
+    assert (r["preuves"], r["faux_positifs_non_cites"]) == (3, 1)
+    r = a.post(f"{url}/preuves", json={"faux_positifs": True}).json()
+    assert r["faux_positifs_non_cites"] == 0 and {p["ref"] for p in r["liste_preuves"]} == set(refs[:4])
+    assert login(app, db, "analyst_delta").post(f"{url}/preuves", json={"faux_positifs": True}).status_code == 404
+
+
 # ---------------------------------------------------------------- lot 4 : seuil de faux positifs
 def _qualifier(c, ref, verdict):
     r = c.post(f"/api/v1/tickets/{ref}/qualification", json={"verdict": verdict})
