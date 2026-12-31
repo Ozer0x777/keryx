@@ -35,7 +35,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, boite_envoi, pki, portee, projection, sortie_http
+from . import audit, barriere, boite_envoi, pki, portee, projection, sortie_http
 from .ids import as_utc, rfc3339, utcnow
 from .models import (
     Attachment,
@@ -553,6 +553,8 @@ def pousser(SessionLocal, settings, http, sni: dict, portail_id: str, accuses: l
         objets = sorted(envois, key=lambda o: ordre[o["type"]]) + sorted(retraits, key=lambda o: -ordre[o["type"]])
         recus, differes = set(), set()
         a_envoyer, premier = objets, True
+        if objets:
+            barriere.attendre(SessionLocal, settings, "portail")
         for _passe in range(1 + REPRISES_IGNORES):
             ignores = []
             for lot in _lots(a_envoyer, settings) or ([[]] if premier else []):

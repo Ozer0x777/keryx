@@ -56,13 +56,14 @@ jobs:
       - run: |
           sudo apt-get update && sudo apt-get install -y postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y postgresql-client-16
+          sudo apt-get install -y postgresql-client-16 postgresql-16      # serveur : essais de redémarrage et de bascule
       - run: pip install --require-hashes -r requirements-dev.lock
       - run: python -m pytest -q
         env:
           KERYX_TEST_PG_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
           KERYX_PG_DUMP: /usr/lib/postgresql/16/bin/pg_dump
           KERYX_PG_RESTORE: /usr/lib/postgresql/16/bin/pg_restore
+          KERYX_PG_BIN: /usr/lib/postgresql/16/bin
 
   web:
     runs-on: ubuntu-latest

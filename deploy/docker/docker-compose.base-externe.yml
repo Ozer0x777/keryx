@@ -1,0 +1,47 @@
+# Base PostgreSQL hors du kit (ADR-0048, lot 8), en option : un primaire et un ou deux réplicas sur leurs propres machines.
+# COMPOSE_FILE=docker-compose.yml:docker-compose.base-externe.yml dans .env (avec un portail ou une console, ajouter ce
+# fichier à la fin ; jamais avec docker-compose.archivage.yml, qui archive la base du kit). Mode d'emploi :
+# docs/base-externe.md.
+#
+# KERYX_BASE_HOTES : les serveurs, séparés par des virgules, un seul port à la fin (bd-1,bd-2:5432). Keryx se connecte à
+# celui qui accepte les écritures et suit une bascule sans être redémarré.
+# KERYX_BASE_PARAMETRES : TLS avec contrôle du nom du serveur ; l'autorité est attendue dans ./confiance/base-ca.pem.
+x-application: &application
+  KERYX_DATABASE_URL: postgresql+psycopg://keryx_app:${POSTGRES_APP_PASSWORD:?Lancer ./install.sh (POSTGRES_APP_PASSWORD absent de .env)}@${KERYX_BASE_HOTES:?Serveurs PostgreSQL attendus dans .env (KERYX_BASE_HOTES=bd-1,bd-2:5432)}/keryx?target_session_attrs=read-write&${KERYX_BASE_PARAMETRES:-sslmode=verify-full&sslrootcert=/etc/keryx/confiance/base-ca.pem}
+
+services:
+  postgres:
+    profiles: [base-du-kit]               # n'est plus démarré
+
+  migrations:
+    environment:
+      <<: *application
+      KERYX_DATABASE_URL_MIGRATIONS: postgresql+psycopg://keryx:${POSTGRES_PASSWORD:?Lancer ./install.sh (POSTGRES_PASSWORD absent de .env)}@${KERYX_BASE_HOTES}/keryx?target_session_attrs=read-write&${KERYX_BASE_PARAMETRES:-sslmode=verify-full&sslrootcert=/etc/keryx/confiance/base-ca.pem}
+    volumes:
+      - ./confiance:/etc/keryx/confiance:ro
+    depends_on: !reset {}
+
+  keryx:
+    environment: *application
+    depends_on: !override
+      migrations:
+        condition: service_completed_successfully
+
+  worker:
+    environment: *application
+
+  sauvegarde:
+    environment: *application
+    depends_on: !override
+      migrations:
+        condition: service_completed_successfully
+
+# Ces trois réseaux étaient fermés : ils doivent maintenant sortir de la machine. Le pare-feu de l'hôte limite cette
+# sortie aux serveurs PostgreSQL, sur leur port (docs/base-externe.md).
+networks:
+  keryx-postgres:
+    internal: false
+  migrations-postgres:
+    internal: false
+  sauvegarde-postgres:
+    internal: false

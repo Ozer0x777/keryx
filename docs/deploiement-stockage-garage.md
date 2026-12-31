@@ -1,6 +1,6 @@
 # Stockage des pièces : déploiement de Garage (auto-hébergé, UE)
 
-*Choix retenu pour la production. Garage est un stockage objet libre compatible S3, développé par l'association française Deuxfleurs. Testé avec Garage 1.0.1 (signatures AWS v4 vérifiées par le serveur) ; la haute disponibilité (plusieurs nœuds) n'a pas été essayée ici.*
+*Choix retenu pour la production. Garage est un stockage objet libre compatible S3, développé par l'association française Deuxfleurs. Testé avec Garage 1.0.1 (signatures AWS v4 vérifiées par le serveur) ; perte d'un nœud essayée le 31/12/2026 avec trois nœuds Garage 1.3.1 en conteneurs, sur une seule machine.*
 
 ## Principe
 Keryx chiffre chaque pièce (AES-256-GCM, clé dérivée de `KERYX_SECRET_KEY`) **avant** de l'envoyer : Garage ne voit jamais le contenu. Le chemin de l'objet est lié aux données authentifiées, donc un objet déplacé ou altéré ne se déchiffre pas. **Sans `KERYX_SECRET_KEY`, les pièces sont définitivement illisibles.**
@@ -17,6 +17,28 @@ Keryx chiffre chaque pièce (AES-256-GCM, clé dérivée de `KERYX_SECRET_KEY`) 
 - Ne jamais exposer le port d'administration (3903) ni le port RPC (3901) hors du réseau interne.
 - Sauvegardes : `keryx backup` ne contient plus les pièces dans ce mode ; sauvegarder les volumes de Garage (ou répliquer vers un second cluster). Une restauration doit être répétée régulièrement.
 - Rotation de la clé d'accès : `garage key create` puis `garage bucket allow` pour la nouvelle, changer `KERYX_S3_ACCESS_KEY` / `_SECRET_KEY`, redémarrer Keryx, supprimer l'ancienne.
+
+## Trois nœuds : suivre ceux qui vivent
+Donner à Keryx l'adresse de **chaque** nœud, séparées par des virgules. La première qui répond sert ; aucun répartiteur à ajouter :
+
+```
+KERYX_S3_ENDPOINT=https://g1.exemple.fr,https://g2.exemple.fr,https://g3.exemple.fr
+```
+
+Chaque adresse est en HTTPS, avec son certificat. Une seule grappe : même bucket, même clé d'accès.
+
+Raccorder les nœuds, avec le même `rpc_secret` et `replication_factor = 3` partout (le port RPC 3901 doit être ouvert entre eux, et
+fermé à tous les autres) :
+1. sur les nœuds 2 et 3 : `garage node id -q` ; sur le nœud 1 : `garage node connect <identifiant>` pour chacun ;
+2. `garage layout assign -z <site> -c <capacité> <nœud>` pour les trois, un site chacun, puis `garage layout apply --version 1` ;
+3. bucket et clé : `garage bucket create`, `garage key create`, `garage bucket allow`, une seule fois. `init.sh` ne sert que pour un
+   nœud seul.
+
+| Essai | Résultat |
+|---|---|
+| Un nœud tué, première lecture | Réussie en 20 s : un nœud encore vivant attendait le nœud mort, Keryx est passé au suivant |
+| Lectures et écritures suivantes | Immédiates |
+| Deux nœuds perdus sur trois | Refus : Garage demande deux nœuds sur trois. Rien n'est perdu, tout revient avec le deuxième nœud |
 
 ## Migrer des pièces déjà déposées sur disque
 1. Configurer `KERYX_STORAGE=s3` et `KERYX_S3_*` dans l'environnement.

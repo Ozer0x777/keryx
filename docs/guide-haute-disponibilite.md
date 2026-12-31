@@ -310,8 +310,8 @@ nouvelle alerte. Les commandes `docker compose` ci-dessous transposent cette sui
 
 ## 2. Niveau 2 en bref
 
-Le niveau 2 demande des lots de l'ADR (option « base externe » du kit, connexions robustes). Ce qui suit donne la
-forme, pas une procédure validée.
+La base se règle avec `docs/base-externe.md` (option du kit, barrière de sortie, bascule manuelle). Ce qui suit donne le
+raisonnement.
 
 - Deux serveurs PostgreSQL sur deux hôtes : un primaire, un réplica en flux. Bascule automatique avec Patroni et
   un magasin de consensus de trois nœuds, ou bascule manuelle.
@@ -335,23 +335,23 @@ forme, pas une procédure validée.
   `KERYX_DB_CONNECT_TIMEOUT_S` (5 s), ou dans l'URL. Les keepalives (`KERYX_DB_KEEPALIVES_*`,
   `KERYX_DB_TCP_USER_TIMEOUT_MS`) bornent le temps passé sur une connexion dont l'hôte a disparu [proposé, non
   essayé].
-- **Bascule manuelle, dans cet ordre** [proposé] : s'assurer que l'ancien primaire est arrêté et ne redémarrera
+- **Bascule manuelle, dans cet ordre** (détail et commandes : `docs/base-externe.md`) : s'assurer que l'ancien primaire est arrêté et ne redémarrera
   pas seul (machine éteinte, service désactivé) ; promouvoir le réplica (`pg_ctl promote`) ; contrôler
   (`keryx verify-audit`, une alerte d'essai) ; reconstruire l'ancien primaire comme réplica avant de le rallumer.
   Un ancien primaire qui revient en écriture est le pire cas : avec l'URL ci-dessus, Keryx retournerait vers lui.
 - **Réplication asynchrone avec deux PostgreSQL** (ADR-0048, section 14, décisions 2 et 3) : en synchrone, la
   perte de l'unique réplica bloquerait toutes les écritures. Une panne du primaire peut donc perdre les dernières
   transactions validées. Les alertes perdues sont relues par le rattrapage (Wazuh 4 avec indexeur, ADR-0049) ou
-  par le curseur (Wazuh 5) ; un numéro de ticket déjà notifié peut, lui, être réattribué. Avec le lot 8 : le
+  par le curseur (Wazuh 5) ; un numéro de ticket déjà notifié peut, lui, être réattribué. Le
   réplica est déclaré synchrone mais `synchronous_commit = local` partout, et seule une « barrière de sortie »
   attend le réplica, avec un délai borné, avant chaque envoi vers l'extérieur ; `keryx apres-bascule` avance la
-  numérotation après une bascule (ADR-0048, section 16.1, décision 6) [proposé].
+  numérotation après une bascule (ADR-0048, section 24) [essayé].
 - **Réplication synchrone seulement avec trois PostgreSQL sur un même site** : Patroni en quorum (un réplica sur
   deux), mode non strict ; en mode non strict, le primaire continue seul quand les réplicas manquent [doc]. Vers un
   autre site, toujours asynchrone.
-- Pièces sur Garage à trois nœuds, un par hôte (`docs/deploiement-stockage-garage.md`). Keryx ne connaît qu'une
-  adresse de stockage objet (`KERYX_S3_ENDPOINT`) : elle doit suivre les nœuds vivants (répartiteur, ou nœud Garage
-  passerelle sur la machine de Keryx), sinon la panne du nœud désigné coupe l'accès aux pièces [lu, non essayé].
+- Pièces sur Garage à trois nœuds, un par hôte (`docs/deploiement-stockage-garage.md`). Donner à
+  Keryx l'adresse des trois nœuds, séparées par des virgules (`KERYX_S3_ENDPOINT`) : il passe seul au suivant quand un
+  nœud tombe [essayé, trois nœuds sur une machine].
 
 ## 3. Répartir les rôles sur des serveurs ou sur Proxmox VE
 

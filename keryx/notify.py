@@ -13,7 +13,7 @@ from email.message import EmailMessage
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, boite_envoi, portee
+from . import audit, barriere, boite_envoi, portee
 from .config import Settings, mode_taches
 from .ids import as_utc, utcnow
 from .models import Notification, Tenant, Ticket
@@ -115,6 +115,7 @@ def _envoyer(session_factory, settings: Settings, notification_id: str, depuis: 
     if prise is None:
         return False
     subject, _, body = prise.content.partition("\n")
+    barriere.attendre(session_factory, settings, "notification")
     try:
         _send(settings, prise.recipient, subject, body)
         statut, erreur = "envoye", None

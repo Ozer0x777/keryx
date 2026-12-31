@@ -40,7 +40,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from . import audit, portee
+from . import audit, barriere, portee
 from .config import Settings
 from .ids import as_utc, rfc3339, utcnow
 from .models import AuditEntry, AuditExport, AuditPortail, Tenant
@@ -274,6 +274,7 @@ class Exportateur:
     def __init__(self, settings: Settings, SessionLocal) -> None:
         verifier_reglage(settings)
         self.SessionLocal = SessionLocal
+        self.settings = settings
         self.hostname = settings.hostname
         self.masquer = settings.syslog_details != "complets"
         self.details = settings.syslog_details
@@ -439,6 +440,7 @@ class Exportateur:
             if not lot:
                 self._reprise.pop(cible, None)
                 return
+            barriere.attendre(self.SessionLocal, self.settings, "export_syslog")
             dernier, erreur, envoyees, tronquees = curseur, None, 0, 0
             for seq, donnees, tronquee in lot:
                 try:

@@ -75,6 +75,7 @@ x-env-keryx: &env-keryx
   KERYX_DB_KEEPALIVES_COUNT:
   KERYX_DB_TCP_USER_TIMEOUT_MS:
   KERYX_DB_STATEMENT_TIMEOUT_MS:
+  KERYX_BARRIERE_S:
   KERYX_MIGRATIONS_ATTENTE_S:
 
 # Réglages de l'application, communs à l'API (service keryx) et au worker : les deux lisent la même configuration.

@@ -332,10 +332,11 @@ class ClientSortie:
         self.is_closed = False
 
     def requete(self, methode: str, url: str, *, en_tetes: Mapping[str, str] | None = None, corps: bytes | None = None,
-                max_octets: int | None = None) -> Reponse:
+                max_octets: int | None = None, delai_s: float | None = None) -> Reponse:
         if self.is_closed:
             raise ErreurSortie("client fermé")
-        return requete(methode, url, en_tetes={**self._en_tetes, **(en_tetes or {})}, corps=corps, delai_s=self._delai_s,
+        return requete(methode, url, en_tetes={**self._en_tetes, **(en_tetes or {})}, corps=corps,
+                       delai_s=self._delai_s if delai_s is None else delai_s,
                        max_octets=self._max_octets if max_octets is None else max_octets, contexte=self._contexte,
                        delai_connexion_s=self._delai_connexion_s)
 

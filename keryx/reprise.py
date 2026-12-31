@@ -1,4 +1,4 @@
-"""Remise en service d'une base restaurée (ADR-0048, section 16.2, défaut 3).
+"""Remise en service d'une base restaurée (ADR-0048, section 16.2, défaut 3) ou d'un réplica promu (section 24).
 
 Des tickets ont pu être créés, et leur numéro notifié au client, entre la sauvegarde et la panne. La base restaurée ne
 les connaît pas : sans rien faire, elle redonnerait ces numéros à d'autres tickets. La numérotation de chaque client
@@ -15,20 +15,26 @@ from .models import Reglage, SystemSetting, Tenant
 from .reglages import CLE_NUMEROTATION, PLAGE_WAZUH
 
 MARGE = 1000          # tickets par client : plus qu'un client n'en ouvre entre deux sauvegardes horaires, sauf rafale
+MARGE_BASCULE = 100   # réplica promu : quelques secondes perdues au plus, pas des heures
 MARGE_REGLAGES = 100  # réglages par client, et règles Wazuh numérotées (plage de 10 000 pour toute l'instance)
 
 
-def avancer_numerotation(db: DbSession, actor: str, marge: int = MARGE, sauvegarde: str | None = None) -> dict[str, tuple[int, int]]:
+def avancer_numerotation(db: DbSession, actor: str, marge: int = MARGE, sauvegarde: str | None = None,
+                         motif: str = "restauration") -> dict[str, tuple[int, int]]:
     """Avance `next_seq` de chaque client de `marge`, sans valider la transaction. Renvoie clé -> (avant, après)."""
     t = Tenant.__table__          # colonnes nommées : une base restaurée peut être d'un schéma plus ancien
-    out = {}
-    for ident, cle, avant in db.execute(select(t.c.id, t.c.key, t.c.next_seq).order_by(t.c.key)).all():
-        db.execute(update(t).where(t.c.id == ident).values(next_seq=t.c.next_seq + marge))
-        out[cle] = (avant, avant + marge)
-        audit.record(db, actor, "client.numerotation", "tenant", cle, ident,
-                     {"motif": "restauration", "avant": avant, "apres": avant + marge})
+    out, idents = {}, {}
+    for ident, cle in db.execute(select(t.c.id, t.c.key).order_by(t.c.key)).all():
+        apres = db.scalar(update(t).where(t.c.id == ident).values(next_seq=t.c.next_seq + marge).returning(t.c.next_seq))
+        out[cle] = (apres - marge, apres)
+        idents[cle] = ident
+    # Après une bascule, le service est ouvert : tous les clients d'abord, le journal ensuite. L'ingestion prend les
+    # verrous dans cet ordre (le client, puis le journal) ; les alterner ici ferait un interblocage.
+    for cle, (avant, apres) in out.items():
+        audit.record(db, actor, "client.numerotation", "tenant", cle, idents[cle],
+                     {"motif": motif, "avant": avant, "apres": apres})
     _avancer_reglages(db, actor, min(marge, MARGE_REGLAGES))
-    audit.record(db, actor, "base.restauration", None, None, None,
+    audit.record(db, actor, f"base.{motif}", None, None, None,
                  {"marge": marge, "clients": len(out), **({"sauvegarde_du": sauvegarde} if sauvegarde else {})})
     return out
 

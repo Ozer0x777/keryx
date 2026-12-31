@@ -24,6 +24,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
   client ; budget de 6000 alertes par minute pour toute l'instance, qui ne freine que les clients au-dessus de leur part ; quota de
   pièces par client, réglable par l'Admin, sans quota par défaut ; 30 exports par minute et par utilisateur ; 120 secondes de lecture
   par client et par passage dans les indexeurs. Migration 0055.
+- **Base PostgreSQL redondante** (ADR-0048, section 24 ; `docs/base-externe.md`) : option « base externe » du kit, barrière qui attend le
+  réplica avant chaque envoi vers l'extérieur (5 secondes au plus, l'envoi part toujours), et `keryx apres-bascule`. Le stockage
+  objet accepte plusieurs adresses (`KERYX_S3_ENDPOINT`) : la perte d'un nœud ne coupe plus l'accès aux pièces.
 
 ### Corrigé
 

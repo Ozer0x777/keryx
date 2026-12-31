@@ -57,6 +57,8 @@ class Settings:
     db_statement_timeout_ms: int = field(default_factory=lambda: _int("KERYX_DB_STATEMENT_TIMEOUT_MS", 0))
     # Migrations simultanées (ADR-0048, constat A4) : attente maximale, en secondes, du verrou tenu par une autre
     # migration de la même base (0 : aucune attente, échec immédiat).
+    # Attente du réplica synchrone avant un envoi vers l'extérieur, en secondes (keryx/barriere.py). 0 : pas d'attente.
+    barriere_s: int = field(default_factory=lambda: _borne(_int("KERYX_BARRIERE_S", 5), 0, 60))
     migrations_attente_s: int = field(default_factory=lambda: _int("KERYX_MIGRATIONS_ATTENTE_S", 600))
     # Création directe du schéma : réservée aux tests. En déploiement, `alembic upgrade head` (ADR-0005).
     auto_create_schema: bool = field(default_factory=lambda: _bool("KERYX_AUTO_CREATE_SCHEMA", False))
