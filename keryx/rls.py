@@ -55,6 +55,7 @@ SANS_RLS = {
     "webauthn_credentials": "clés de sécurité d'un compte : lues à la connexion",
     "oidc_flows": "connexions OIDC en cours : avant toute portée",
     "rate_hits": "limites de débit : avant toute portée, aucune donnée de client",
+    "instances": "processus en marche : machine, dates et empreintes de réglages, sans contenu ni client",
     "reperes_instance": "états partagés entre processus : identifiants et dates, sans contenu ; lus avant toute portée",
     "inbox": "cloche d'un compte : bornée par le compte (user_id), sans lien de clé étrangère avec un client",
     "saved_filters": "filtres enregistrés d'un compte : bornés par le compte",

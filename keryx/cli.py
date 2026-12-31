@@ -222,6 +222,8 @@ def _main(argv: list[str] | None = None) -> int:
                     help="après examen d'une rupture : repartir d'un nouveau socle ; répéter le numéro de l'entrée en défaut")
     sc = sub.add_parser("set-contacts"); sc.add_argument("client_key"); sc.add_argument("emails", nargs="*")
     sub.add_parser("gen-key")
+    sub.add_parser("cle-acceptee", help="Déclare la clé maîtresse actuelle comme celle de cette base, après un changement voulu "
+                                         "(ADR-0048, section 27) ; inscrit au journal d'audit")
     wk = sub.add_parser("worker", help="Exécute les tâches de fond hors du processus de l'API (ADR-0043 ; "
                                        "KERYX_TACHES=worker) : notifications, astreinte, synchronisation des "
                                        "portails, analyse par le modèle, export du journal")
@@ -367,6 +369,12 @@ def _main(argv: list[str] | None = None) -> int:
         db.close()
         code = _worker(settings, seulement=["analyse-llm"], une_fois=args.une_fois, forcer=True)
         return 0 if args.une_fois else code
+
+    if args.cmd == "cle-acceptee":
+        from . import instances
+        change = instances.accepter_cle(db, settings, actor)
+        print("Clé maîtresse déclarée pour cette base." if change else "Cette clé était déjà celle de la base.")
+        return 0
 
     if args.cmd == "worker":
         db.close()
@@ -1006,6 +1014,13 @@ def _worker(settings: Settings, seulement: list[str] | None = None, une_fois: bo
             for nom, etat in bilan.items():
                 print(f"{nom} : {etat}")
             return 1 if "erreur" in bilan.values() else 0
+        from . import instances
+        presence = instances.Presence(app.state.SessionLocal, settings, "worker")
+        try:
+            presence.demarrer()
+        except instances.CleDifferente as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
         executeur.demarrer()
         print(f"Worker prêt ({executeur.instance}) : " + (", ".join(t.nom for t in executeur.actives()) or "aucune tâche"),
               flush=True)
@@ -1014,6 +1029,7 @@ def _worker(settings: Settings, seulement: list[str] | None = None, une_fois: bo
         restantes = executeur.arreter()
         if app.state.export_audit is not None:
             app.state.export_audit.arreter()
+        presence.arreter()
         print("Worker arrêté" + (f" ; encore en cours, bail laissé à son échéance : {', '.join(restantes)}"
                                  if restantes else " : passages terminés, baux rendus") + ".", flush=True)
         return 0

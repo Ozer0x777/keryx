@@ -164,6 +164,8 @@ def create(database_url: str, attachments_dir: str, secret_key_b64: str, out_pat
         if attachments_dir and os.path.isdir(attachments_dir):
             for root, _dirs, names in os.walk(attachments_dir):
                 for n in names:
+                    if n == ".keryx-depot":        # témoin du répertoire (keryx/instances.py) : une copie n'est pas ce répertoire
+                        continue
                     full = os.path.join(root, n)
                     files["attachments/" + os.path.relpath(full, attachments_dir).replace(os.sep, "/")] = full
         manifest = {"format": 1, "created_at": datetime.now(timezone.utc).isoformat(),

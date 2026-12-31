@@ -213,38 +213,15 @@ seule, sans root. Image publiée et signée à chaque version (`docs/publication
 
 Profil `worker` : les tâches de fond dans un conteneur à part de l'API (imposé pour une console, ADR-0043).
 
-Limite : la haute disponibilité n'a pas été conçue ni testée. Les limites de débit sont partagées en base sous
-PostgreSQL (en mémoire sous SQLite, ADR-0010), et chaque tâche de fond tient un bail en base : plusieurs processus
-de l'API, ou un worker à côté d'elle, n'exécutent jamais deux fois la même tâche en même temps. La redondance de la
-base, du reverse proxy et de l'hôte reste à la charge de l'exploitant.
+**Haute disponibilité** (ADR-0048). En place, chacune facultative :
 
-Une étude (ADR-0048, statut proposé, 24/12/2026) a audité le code pour le cas « plusieurs instances » et l'a essayé
-sur un poste, hors du kit. Trois de ses lots sont livrés en 0.21.0 (connexions robustes, `/readyz`, migrations sous
-verrou : ADR-0048, section 15) ; ils ne lèvent pas la limite ci-dessus. Ce qu'elle constate :
+- base PostgreSQL à part avec un réplica, bascule manuelle, attente du réplica avant tout envoi vers l'extérieur
+  (`docs/base-externe.md`) ;
+- plusieurs API et plusieurs workers sur la même base (`docs/plusieurs-instances.md`) : chaque tâche tient un bail à l'heure de la
+  base, les limites de débit et les sessions sont en base, et les instances signalent ce qui diffère entre elles ;
+- stockage objet à plusieurs nœuds, avec plusieurs adresses (`docs/deploiement-stockage-garage.md`) ;
+- description des machines contrôlée avant installation (`docs/deploiement-fichier.md`).
 
-- **Déjà sûr à deux instances de l'API sur une même base PostgreSQL** (essayé) : le journal d'audit reste une chaîne
-  unique, l'ingestion ne crée ni doublon ni numéro en double, les limites de débit sont communes, l'arrêt brutal
-  d'une instance ne perd aucune alerte acquittée si l'émetteur renvoie. Sessions, connexion SSO, WebAuthn et TOTP
-  gardent leur état en base (lu dans le code).
-- **Ce qui empêche de répartir sur deux machines** : les pièces sur disque local (il faut le stockage objet), le
-  fichier des points de contrôle du journal, écrit sur la machine du worker, et les fichiers locaux à recopier à
-  l'identique (`.env`, autorités de confiance, certificat et clé de la console pour les portails). Keryx ne connaît
-  aussi qu'un point d'accès au stockage objet : s'il désigne un nœud qui tombe, les pièces sont inaccessibles.
-- **Coupure de la base : traité en 0.21.0** (lots 1 et 2). Le moteur contrôle chaque connexion avant de la prêter :
-  après un redémarrage de la base, la requête suivante passe (essayé). Base arrêtée, l'API répond 503 avec
-  `Retry-After` et non 500. `/readyz` interroge la base et le niveau du schéma (200 ou 503, un état sans détail) ;
-  `/healthz` reste le signe de vie et répond 200 même base arrêtée. Non essayé : une bascule vers un réplica sur le
-  réseau, un hôte qui disparaît sans fermer ses connexions.
-- **États gardés dans la mémoire d'un processus**, à faible effet : jetons de déconnexion SSO déjà vus, délai de
-  24 h du rejeu des saisies de portail, verrou du relevé du parc, état de confirmation de l'export syslog.
-- **À la charge de l'exploitant, sans outil du kit** : archivage continu de la base, base redondante et bascule,
-  mise à jour de plusieurs instances (depuis la 0.21.0, deux migrations lancées ensemble passent l'une après
-  l'autre sous un verrou, lot 4 ; la règle reste une seule version du schéma à la fois, avec un arrêt court,
-  `docs/exploitation.md`), synchronisation de l'heure entre machines (les baux, les limites de débit, les sessions et les dates du journal
-  se comparent à l'horloge du processus).
-
-L'étude a été relue le jour même (ADR-0048, section 13) : une base redondante ne garantit pas une perte nulle, et
-aucune durée de reprise n'a été mesurée.
-
-Le détail, les essais et leurs limites, les lots proposés : `docs/adr/0048-haute-disponibilite.md`. Ce qu'un
-exploitant peut faire dès aujourd'hui pour repartir vite : `docs/guide-haute-disponibilite.md`.
+Essayé sur une seule machine, avec de vrais processus arrêtés brutalement. **Non essayé** : plusieurs machines réelles, une coupure
+réseau entre elles, la tenue en charge. Restent à la charge de l'exploitant : l'adresse virtuelle, l'heure des machines, la bascule de
+la base. Une base redondante ne garantit pas une perte nulle, et ne remplace pas une sauvegarde.

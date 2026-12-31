@@ -1,7 +1,7 @@
 # deploiement.toml : topologie et dimensionnement d'un déploiement Keryx. AUCUN SECRET ICI.
 # Mode d'emploi : docs/deploiement-fichier.md. Les valeurs montrent la forme du fichier, pas des recommandations mesurées.
 version = 1
-niveau = 2                      # 1 : une machine ; 2 : base redondante
+niveau = 2                      # 1 : une machine ; 2 : base redondante ; 3 : plusieurs API (docs/plusieurs-instances.md)
 
 # ---------------------------------------------------------------- machines
 [machines.an-1]

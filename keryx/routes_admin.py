@@ -18,7 +18,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, limites, notify, portee, projection, security, serveurs
+from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, instances, limites, notify, portee, projection, security
+from . import serveurs
 from . import taches
 from . import wazuh_agents as wa
 from . import wazuh_findings, wazuh_rattrapage
@@ -963,6 +964,8 @@ def register(app, ctx) -> None:
             "database": "ok" if db.scalar(select(1)) == 1 else "erreur",
             # Avance ou retard de ce processus sur la base (ADR-0048, constat A17). SQLite : null.
             "horloge_ecart_ms": ecart_horloge_ms(db),
+            # Processus en marche, et ce qui diffère entre eux (ADR-0048, section 27).
+            "instances": instances.etat(db),
             "smtp": "configuré" if settings.smtp_host else "non configuré",
             "clamav": _clamav_state(),
             "syslog": export["etat"],

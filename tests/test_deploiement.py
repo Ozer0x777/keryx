@@ -41,7 +41,8 @@ def test_exemple_et_machine_unique_acceptes():
 
 @pytest.mark.parametrize("avant, apres, attendu", [
     ("version = 1", "version = 2", "version"),
-    ("niveau = 2 ", "niveau = 3 ", "pas encore"),
+    ("niveau = 2 ", "niveau = 4 ", "1, 2 ou 3"),
+    ("niveau = 2 ", "niveau = 3 ", "le rôle api sur deux machines"),
     ("fils = 20", "fil = 20", "services.api.fil : clé inconnue"),
     ("fils = 20", 'fils = "20"', "nombre entier"),
     ("fils = 20", "fils = true", "nombre entier"),
@@ -92,6 +93,28 @@ roles = ["worker"]
     assert "  keryx:\n    profiles: !override [autre-machine]\n" in worker
     assert "migrations:" in worker and 'KERYX_TACHES: "worker"' in worker and 'KERYX_TACHES: "worker"' in api
     assert "WEB_CONCURRENCY" not in worker
+
+
+def test_niveau_3():
+    trois = EXEMPLE.replace("niveau = 2 ", "niveau = 3 ").replace('type = "disque"', 'type = "objet"') + """
+[machines.an-2]
+adresse = "10.10.20.12"
+zone = "analyse"
+hote = "pve-b"
+memoire = "16g"
+roles = ["proxy", "api", "worker", "antivirus"]
+"""
+    d = deploiement.lire(trois)
+    un, deux = deploiement.rendre(d, "an-1"), deploiement.rendre(d, "an-2")
+    assert 'KERYX_MACHINE: "an-1"' in un and 'KERYX_MACHINE: "an-2"' in deux
+    ligne = f'KERYX_DEPLOIEMENT_EMPREINTE: "{d.empreinte}"'
+    assert ligne in un and ligne in deux and d.empreinte != deploiement.lire(EXEMPLE).empreinte
+    assert "stockage objet" in _refus(trois.replace('type = "objet"', 'type = "disque"'))
+    assert "deux hôtes" in _refus(trois.replace('hote = "pve-b"\nmemoire = "16g"', 'hote = "pve-a"\nmemoire = "16g"'))
+    assert "Connexions à la base : 115" in _refus(trois.replace("connexions_max = 200", "connexions_max = 110"))
+    assert "vont ensemble" in _refus(trois.replace('["proxy", "api", "worker", "antivirus"]', '["api", "worker"]')
+                                     .replace('roles = ["sauvegarde"]', 'roles = ["sauvegarde", "proxy"]'))
+    assert "niveau 3 seulement" in _refus(trois.replace("niveau = 3 ", "niveau = 2 "))
 
 
 def test_rendu():

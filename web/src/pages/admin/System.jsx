@@ -10,6 +10,9 @@ import { tacheTone, tachesVue } from '../../taches.js'
 import { controleDetail, controleTone } from '../../controleAudit.js'
 import { rattrapageVue } from '../../rattrapage.js'
 
+const ECARTS = { cle: 'clé maîtresse', depot: 'stockage des pièces', version: 'version de Keryx', deploiement: 'fichier de déploiement',
+  fichiers: 'certificats et autorités', controle: 'répertoire des points de contrôle' }
+
 export default function System() {
   const [s, setS] = useState(null)
   const [error, setError] = useState('')
@@ -52,6 +55,8 @@ export default function System() {
   const ct = s ? controleDetail(s.audit_controle) : null
   // Rattrapage des alertes de Wazuh 4.x (ADR-0049) : alertes que l'envoi du manager n'avait pas apportées.
   const rw = s ? rattrapageVue(s.rattrapage_w4) : null
+  // Processus de Keryx en marche ; ce qui doit être identique entre eux et ne l'est pas (ADR-0048, section 27).
+  const ins = s?.instances ? s.instances.liste.filter((i) => i.en_marche) : []
   return (
     <section className="card section" aria-label={tr("État du système")}>
       <header className="section-head"><h2>{tr("État du système")}</h2><button type="button" onClick={load}>{tr("Actualiser")}</button></header>
@@ -61,6 +66,7 @@ export default function System() {
         <dl className="status-list">
           {rows.map(([k, v]) => <div key={k}><dt>{tr(k)}</dt><dd><span className={`pill ${tone(v)}`}>{tr(v)}</span></dd></div>)}
           {s.horloge_ecart_ms != null && <div><dt>{tr("Horloge")}</dt><dd><span className={`pill ${Math.abs(s.horloge_ecart_ms) > 2000 ? 'danger' : 'ok'}`}>{Math.abs(s.horloge_ecart_ms) > 2000 ? tr("décalée") : tr("à l'heure")}</span>{` · ${tr('{n} ms d\'écart avec la base', { n: s.horloge_ecart_ms })}`}</dd></div>}
+          {ins.length > 0 && <div><dt>{tr("Instances")}</dt><dd><span className={`pill ${s.instances.ecarts.length ? 'danger' : 'ok'}`} data-testid="instances">{tr('{n} en marche', { n: ins.length })}</span>{` · ${[...new Set(ins.map((i) => i.machine))].join(', ')}`}</dd></div>}
           <div><dt>{tr("Export syslog")}</dt><dd><span className={`pill ${exportTone(s.syslog)}`}>{tr(s.syslog)}</span>{ex && ` · ${ex.fiable ? tr('{p}, rattrapage après panne', { p: ex.protocole }) : tr('{p}, livraison non garantie', { p: ex.protocole })}`}{ex && ex.retard > 0 && ` · ${tr('{n} entrée(s) en attente', { n: ex.retard })}`}</dd></div>
           {ct && <div><dt>{tr("Contrôle de l'audit log")}</dt><dd><span className={`pill ${controleTone(ct.etat)}`} data-testid="controle-journal">{tr(ct.etat)}</span>{ct.rompu && ct.seqDefaut != null && ` · ${tr('première entrée en défaut : {seq}', { seq: ct.seqDefaut })}`}{!ct.rompu && ct.point && ` · ${tr('dernier point de contrôle : entrée {seq}', { seq: ct.point.seq })}`}</dd></div>}
           <div><dt>{tr("Stockage des pièces")}</dt><dd><span className={`pill ${s.storage.includes('injoignable') ? 'danger' : 'ok'}`}>{tr(s.storage)}</span>{s.disk_free_mb != null && ` · ${tr('{free} Mo libres sur {total} Mo', { free: s.disk_free_mb, total: s.disk_total_mb })}`}</dd></div>
@@ -69,6 +75,7 @@ export default function System() {
           <div><dt>{tr("Sources Wazuh muettes")}</dt><dd><span className={`pill ${s.silent_sources ? 'warn' : 'ok'}`}>{s.silent_sources}</span></dd></div>
           {rw && <div><dt>{tr("Alertes Wazuh 4 rattrapées (24 h)")}</dt><dd><span className={`pill ${rw.total || rw.coupes.length ? 'warn' : rw.enEchec.length ? 'danger' : 'ok'}`} data-testid="rattrapage-w4">{rw.total}</span>{rw.enEchec.length > 0 && ` · ${tr('relecture en échec : {c}', { c: rw.enEchec.join(', ') })}`}{rw.coupes.length > 0 && ` · ${tr('coupé : {c}', { c: rw.coupes.join(', ') })}`}</dd></div>}
         </dl>
+        {s.instances?.ecarts.length > 0 && <p className="error" role="alert">{tr('Différent d\'une instance à l\'autre : {l}. À corriger : elles doivent partager les mêmes réglages.', { l: s.instances.ecarts.map((e) => `${tr(ECARTS[e.quoi])} (${e.machines.join(', ')})`).join(' ; ') })}</p>}
         {ex && (
           <p className="muted small">
             {tr("Export syslog de l'audit log vers {dest} en {p} : la tâche d'export relit le journal après la dernière entrée envoyée. Après une panne du récepteur, les entrées en attente partent à son retour.", { dest: ex.destination, p: ex.protocole })}{' '}

@@ -11,7 +11,7 @@ Partir de `deploy/docker/deploiement.exemple.toml`.
 
 | Table | Contenu |
 |---|---|
-| `niveau` | 1 : une machine. 2 : base redondante. 3 (plusieurs API) : refusé, pas encore pris en charge |
+| `niveau` | 1 : une machine. 2 : base redondante. 3 : plusieurs API et workers (`docs/plusieurs-instances.md`) |
 | `[machines.nom]` | `adresse`, `zone`, `hote` (machine physique), `roles`, et si vous voulez le contrôle, `memoire` |
 | `[base]` | `hotes` : serveurs PostgreSQL à part (`docs/base-externe.md`). Sans cette ligne : la base du kit |
 | `[stockage]` | `type` : `disque` ou `objet` |
@@ -34,8 +34,8 @@ docker compose run --rm --no-deps -T -v "$PWD:/kit:ro" keryx \
 `noms-env.txt` ne contient que des noms de variables. Un réglage écrit à la fois dans `.env` et dans le fichier est refusé : l'ôter
 de `.env`.
 
-Sont refusés aussi : une clé inconnue, une valeur qui ressemble à un secret, deux bases sur le même hôte au niveau 2, aucune
-sauvegarde hors des hôtes de la base au niveau 2, plus de connexions que la base n'en admet, plus de mémoire que la machine n'en a.
+Sont refusés aussi : une clé inconnue, une valeur qui ressemble à un secret, deux bases sur le même hôte à partir du niveau 2, aucune
+sauvegarde hors des hôtes de la base à partir du niveau 2, plus de connexions que la base n'en admet, plus de mémoire que la machine n'en a.
 
 ## 3. En tirer le fichier Compose
 
