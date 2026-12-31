@@ -28,8 +28,8 @@ def avancer_numerotation(db: DbSession, actor: str, marge: int = MARGE, sauvegar
         apres = db.scalar(update(t).where(t.c.id == ident).values(next_seq=t.c.next_seq + marge).returning(t.c.next_seq))
         out[cle] = (apres - marge, apres)
         idents[cle] = ident
-    # Après une bascule, le service est ouvert : tous les clients d'abord, le journal ensuite. L'ingestion prend les
-    # verrous dans cet ordre (le client, puis le journal) ; les alterner ici ferait un interblocage.
+    # Après une bascule, le service est ouvert : tous les clients d'abord, le journal ensuite, comme l'ingestion. D'autres
+    # chemins font l'inverse (réglage d'un client) : PostgreSQL peut annuler cette transaction, l'appelant la refait.
     for cle, (avant, apres) in out.items():
         audit.record(db, actor, "client.numerotation", "tenant", cle, idents[cle],
                      {"motif": motif, "avant": avant, "apres": apres})

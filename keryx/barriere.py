@@ -27,6 +27,7 @@ from . import audit, portee
 log = logging.getLogger("keryx.barriere")
 
 PAUSE_S = 60.0          # réplica absent : on ne l'attend de nouveau qu'une fois par minute, pas à chaque envoi
+PAUSE_ERREUR_S = 10.0    # barrière impossible (base injoignable, plus de connexion libre) : ne pas la retenter à chaque envoi
 AVIS_ATTENTE_ANNULEE = "01000"      # avertissement de PostgreSQL, « canceling wait for synchronous replication »
 
 
@@ -117,15 +118,21 @@ def attendre(session_factory, settings, usage: str) -> bool:
     if delai <= 0 or engine is None or engine.dialect.name != "postgresql":
         return True
     etat = _etat(engine)
-    with etat.verrou:
+    # Attente bornée ici aussi : derrière un envoi qui attend une connexion libre, les suivants ne font pas la queue.
+    if not etat.verrou.acquire(timeout=delai):
+        log.warning("Barrière de sortie occupée : envoi « %s » fait sans elle.", usage)
+        return False
+    try:
         now = time.monotonic()
-        if etat.absent_depuis is not None and now < etat.prochain_essai:
-            etat.sans_replica += 1
+        if now < etat.prochain_essai:
+            if etat.absent_depuis is not None:
+                etat.sans_replica += 1
             return False
         try:
             recu = _attendre_replica(engine, delai)
         except Exception as exc:  # noqa: BLE001 - base injoignable, pilote : l'envoi suivra son propre chemin d'erreur
             log.warning("Barrière de sortie non passée avant « %s » (%s)", usage, type(exc).__name__)
+            etat.prochain_essai = time.monotonic() + PAUSE_ERREUR_S
             return False
         if recu:
             if etat.absent_depuis is not None:
@@ -142,3 +149,5 @@ def attendre(session_factory, settings, usage: str) -> bool:
             etat.prochain_essai = time.monotonic() + PAUSE_S
         _inscrire(session_factory, etat)
         return recu
+    finally:
+        etat.verrou.release()

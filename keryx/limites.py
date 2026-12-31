@@ -79,14 +79,21 @@ def prioritaire(settings: Settings, tenant: Tenant, alerte) -> bool:
     return crit is not None and (tenant.criticite_regles or {}).get(a.rule_id, crit) in CRITICITES_PROTEGEES
 
 
-def noter_refus(db: DbSession, tenant_id: str, now: datetime | None = None) -> None:
+def noter_refus(db: DbSession, tenant_id: str, now: datetime | None = None, instance: bool = False) -> None:
+    """instance : le client est sous sa limite, le budget de l'instance est épuisé."""
     now = now or utcnow()
     reprise = or_(Tenant.limitation_at.is_(None), Tenant.limitation_at < now - COUPURE)
     db.execute(update(Tenant).where(Tenant.id == tenant_id,
                                     or_(Tenant.limitation_at.is_(None), Tenant.limitation_at < now - ECRITURE))
-               .values(limitation_depuis=case((reprise, now), else_=Tenant.limitation_depuis), limitation_at=now)
+               .values(limitation_depuis=case((reprise, now), else_=Tenant.limitation_depuis), limitation_at=now,
+                       limitation_instance=instance)
                .execution_options(synchronize_session=False))
     db.commit()
+
+
+def _plafond(settings: Settings, t: Tenant) -> int:
+    """Limite atteinte : celle de l'instance, ou celle du client."""
+    return settings.ingest_instance_limit if t.limitation_instance else limite(settings, t)
 
 
 def signaler(db: DbSession, settings: Settings, now: datetime) -> list[Notification]:
@@ -102,9 +109,10 @@ def signaler(db: DbSession, settings: Settings, now: datetime) -> list[Notificat
             continue                  # une autre instance l'a annoncée
         minutes = int((now - as_utc(t.limitation_depuis)).total_seconds() // 60)
         audit.record(db, "keryx", "ingestion.limitee", "tenant", t.key, t.id,
-                     {"depuis": rfc3339(t.limitation_depuis), "minutes": minutes, "limite": limite(settings, t)})
+                     {"depuis": rfc3339(t.limitation_depuis), "minutes": minutes, "limite": _plafond(settings, t),
+                      "cause": "instance" if t.limitation_instance else "client"})
         if t.astreinte_active:
-            n = astreinte.queue_client(db, t, astreinte.message_limitation(settings, t, minutes, limite(settings, t)), "limitation")
+            n = astreinte.queue_client(db, t, astreinte.message_limitation(settings, t, minutes, _plafond(settings, t)), "limitation")
             if n is not None:
                 out.append(n)
     return out
@@ -113,7 +121,8 @@ def signaler(db: DbSession, settings: Settings, now: datetime) -> list[Notificat
 def en_cours(settings: Settings, tenants: list[Tenant], now: datetime | None = None) -> list[dict]:
     """Limitations à montrer dans le bandeau de la console."""
     now = now or utcnow()
-    return [{"client": t.key, "name": t.name, "depuis": rfc3339(t.limitation_depuis), "limite": limite(settings, t)}
+    return [{"client": t.key, "name": t.name, "depuis": rfc3339(t.limitation_depuis), "limite": _plafond(settings, t),
+             "instance": t.limitation_instance}
             for t in sorted(tenants, key=lambda t: t.key)
             if t.limitation_at and as_utc(t.limitation_at) >= now - BANDEAU
             and as_utc(t.limitation_at) - as_utc(t.limitation_depuis) >= DUREE_ALERTE]

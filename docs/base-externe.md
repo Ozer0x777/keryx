@@ -61,6 +61,8 @@ Une notification, un message d'astreinte, une ligne remise au SIEM ou à un port
 que le réplica ait tout reçu, 5 secondes au plus (`KERYX_BARRIERE_S`, 0 pour ne pas attendre). Quelques millisecondes en temps
 normal.
 
+Si aucune connexion à la base n'est libre, le premier envoi attend en plus `KERYX_DB_POOL_TIMEOUT_S`.
+
 Sans réponse du réplica, **l'envoi part quand même**. Keryx l'inscrit au journal d'audit (`replication.absente`), n'attend plus
 qu'une fois par minute, et inscrit `replication.retablie` au retour, avec le nombre d'envois faits sans lui. Surveiller ces deux
 actions dans le SIEM.

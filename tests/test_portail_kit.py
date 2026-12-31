@@ -98,6 +98,6 @@ def test_le_kit_du_portail_sur_postgresql_et_la_console_seule_a_sortir(tmp_path)
     assert "KERYX_MODE: console" in console and "synchro-sortie" in console
     install = (RACINE / "deploy" / "docker" / "install.sh").read_text()
     assert "KERYX_DEPLOIEMENT" in install and "docker-compose.%s.yml" in install
-    assert "dc up -d postgres keryx caddy" in install and "for p in sso objets; do" in install
+    assert "dc up -d $BASE keryx caddy" in install and "BASE=postgres\n" in install and "for p in sso objets; do" in install
     assert "deploy/docker/synchro/" in (RACINE / ".gitignore").read_text()      # clés jamais versionnées
     assert 'KERYX_MODE\\" = portail' in (RACINE / "Dockerfile").read_text()

@@ -4,11 +4,12 @@ import copy
 import dataclasses
 import os
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import select, update
 
 from keryx import lecture_indexeur, limites, wazuh_findings
 from keryx.api import create_app
-from keryx.models import AnalyseLlm, AuditEntry, Tenant, Ticket
+from keryx.models import AnalyseLlm, Attachment, AuditEntry, Tenant, Ticket
 
 from .conftest import ALERT_CRITICAL, ALERT_NO_MITRE, ingest, login
 from .test_analyse_llm import faux_modele, traiter
@@ -93,6 +94,8 @@ def test_budget_de_l_instance_a_l_ingestion(settings, db, world, alert):
     assert r.status_code == 201                                                              # part réservée
     r = ingest(app, world["keys"]["ACME"], alert(_alerte(7)))
     assert r.status_code == 429 and r.headers["Retry-After"]
+    db.rollback()
+    assert db.scalar(select(Tenant.limitation_instance).where(Tenant.key == "ACME")) is True      # pas la limite du client
 
 
 # ------------------------------------------------------------------------------------------------ pièces
@@ -126,6 +129,26 @@ def test_quota_de_pieces_par_client(app, db, world, alert):
     assert _deposer(m, "ACME-1", os.urandom(700_000)).status_code == 201
 
 
+def test_quota_de_pieces_sur_un_portail(settings, db, world, alert, app):
+    """Le portail connaît le quota du client, et compte les pièces dont le contenu est reparti vers la console."""
+    from keryx import attachments as att
+    from keryx import projection
+    ingest(app, world["keys"]["ACME"], alert(_alerte(0)))
+    adm = login(app, db, "admin")
+    assert adm.patch("/api/v1/admin/clients/ACME", json={"pieces_max_mo": 1}).status_code == 200
+    assert _deposer(login(app, db, "manager"), "ACME-1", os.urandom(700_000)).status_code == 201
+    db.rollback()
+    acme = db.scalars(select(Tenant).where(Tenant.key == "ACME")).one()
+    assert next(d for k, _, d in projection.objets(db, acme) if k == "client")["pieces_max_mo"] == 1
+    db.execute(update(Attachment).values(storage_name=None))
+    portail = dataclasses.replace(settings, mode="portail", portail_client="ACME")
+    with pytest.raises(att.AttachmentRejected, match="quota"):
+        att.controler_quota(db, portail, acme, 700_000)
+    att.controler_quota(db, portail, acme, 100_000)
+    att.controler_quota(db, settings, acme, 700_000)                   # console : une pièce sans contenu ne pèse rien
+    db.rollback()
+
+
 # ------------------------------------------------------------------------------------------------ exports
 def test_exports_bornes_par_utilisateur(settings, db, world, alert):
     app = create_app(dataclasses.replace(settings, export_user_limit=2))
@@ -136,6 +159,7 @@ def test_exports_bornes_par_utilisateur(settings, db, world, alert):
     r = a.get("/api/v1/tickets/ACME-1/rapport.pdf")
     assert r.status_code == 429 and r.headers["Retry-After"] == "60"
     assert a.get("/api/v1/registre?client=ACME&format=csv").status_code == 429
+    assert a.get("/api/v1/registre-regles/ACME?format=csv").status_code == 429
     assert a.get("/api/v1/registre?client=ACME").status_code == 200                          # la page, elle, s'affiche
     assert m.get("/api/v1/tickets/ACME-1/rapport.pdf").status_code == 200                    # compté par utilisateur
 
@@ -170,3 +194,20 @@ def test_budget_de_temps_la_suite_au_passage_suivant(wapp, db, world, indexer, m
     assert lus == [2, 2, 2]
     db.rollback()
     assert sum(t.occurrences for t in db.scalars(select(Ticket))) == 6
+
+
+def test_indexeur_plus_lent_que_le_budget_avance_quand_meme(wapp, db, world, indexer, monkeypatch):  # noqa: F811
+    regler(wapp, db, indexer)
+    s = wapp.state.settings
+    relever = lambda: wazuh_findings.relever_client(wapp.state.SessionLocal, s, wapp.state.box, world["tenants"]["ACME"].id)  # noqa: E731
+    relever()
+    indexer.docs += [finding5(il_y_a(30 - i), f"lent-{i}", "high") for i in range(3)]
+    reel, avance, page = lecture_indexeur.time.monotonic, [0.0], lecture_indexeur.lire_page
+
+    def lente(*args, **kw):
+        avance[0] += s.lecture_budget_s + 30                           # une page prend plus que tout le budget
+        return page(*args, **kw)
+
+    monkeypatch.setattr(lecture_indexeur, "lire_page", lente)
+    monkeypatch.setattr(lecture_indexeur.time, "monotonic", lambda: reel() + avance[0])
+    assert relever()["lus"] == 3

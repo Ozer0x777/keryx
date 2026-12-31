@@ -147,10 +147,11 @@ def register(app, ctx) -> None:
     def _pour_client(db, tenant_id: str, source: Source, alert, valide: bool) -> tuple[int, dict, list[str]]:
         tenant = db.get(Tenant, tenant_id)
         # Un corps illisible compte aussi dans le débit du client.
-        if not (client_limiter.allow(tenant_id, db, limites.limite(settings, tenant)) and budget.admet(tenant_id)) and not (
+        sous_sa_limite = client_limiter.allow(tenant_id, db, limites.limite(settings, tenant))
+        if not (sous_sa_limite and budget.admet(tenant_id)) and not (
                 valide and limites.prioritaire(settings, tenant, alert) and reserve_limiter.allow(tenant_id, db)):
             refus.noter(tenant_id)
-            limites.noter_refus(db, tenant_id)
+            limites.noter_refus(db, tenant_id, instance=sous_sa_limite)
             raise trop()
         if not valide:
             raise HTTPException(400, "Le corps n'est pas un JSON valide.")

@@ -166,6 +166,31 @@ def test_barriere_sans_effet_quand_elle_n_a_pas_lieu(paire, tmp_path, settings):
     assert barriere.attendre(app.state.SessionLocal, s, "essai") is False
 
 
+def test_barriere_plus_de_connexion_libre_les_envois_ne_font_pas_la_queue(paire, tmp_path):
+    """Pool plein : un envoi attend une connexion, les autres partent après le délai, et les suivants n'attendent plus."""
+    app, _, _ = _application(paire, tmp_path)
+    s = app.state.settings
+    petit = make_session_factory(create_engine(paire.url("a"), pool_size=1, max_overflow=0, pool_timeout=2))
+    tenue = petit.kw["bind"].connect()
+    durees = []
+
+    def envoyer():
+        debut = time.monotonic()
+        assert barriere.attendre(petit, s, "essai") is False
+        durees.append(time.monotonic() - debut)
+
+    fils = [threading.Thread(target=envoyer) for _ in range(6)]
+    for f in fils:
+        f.start()
+    for f in fils:
+        f.join()
+    assert len(durees) == 6 and max(durees) < 3.5                      # un par un, il aurait fallu 12 secondes
+    debut = time.monotonic()
+    assert barriere.attendre(petit, s, "essai") is False and time.monotonic() - debut < 0.5
+    tenue.close()
+    petit.kw["bind"].dispose()
+
+
 def test_verrou_du_journal_tenu_l_inscription_est_refaite_plus_tard(paire, tmp_path):
     app, db, _ = _application(paire, tmp_path)
     audit.record(db, "essai", "essai.verrou")                          # l'appelant tient le verrou du journal
@@ -261,7 +286,41 @@ def test_apres_bascule_sans_objet_sous_sqlite(settings, app, world, monkeypatch,
     assert cli_main(["apres-bascule"]) == 2 and "PostgreSQL" in capsys.readouterr().err
 
 
+def test_apres_bascule_refait_la_transaction_annulee_par_un_interblocage(app, db, world, settings, monkeypatch, capsys):
+    from sqlalchemy.exc import OperationalError
+
+    from keryx import cli, reprise
+
+    class Croise(Exception):
+        sqlstate = "40P01"
+
+    reel, essais = reprise.avancer_numerotation, []
+
+    def croiser(*args):
+        essais.append(1)
+        if len(essais) < limite[0]:
+            raise OperationalError("UPDATE tenants", {}, Croise())
+        return reel(*args)
+
+    monkeypatch.setattr(reprise, "avancer_numerotation", croiser)
+    monkeypatch.setattr(cli.time, "sleep", lambda s: None)
+    avant = world["tenants"]["ACME"].next_seq
+    limite = [3]
+    assert cli._avancer(db, settings, "essai", None, motif="bascule") is True and len(essais) == 3
+    db.expire_all()
+    assert db.scalar(select(Tenant.next_seq).where(Tenant.key == "ACME")) == avant + reprise.MARGE_BASCULE
+    essais.clear()
+    limite = [99]
+    assert cli._avancer(db, settings, "essai", None, motif="bascule") is False and len(essais) == 5
+    assert "trop occupée" in capsys.readouterr().err
+
+
 # ------------------------------------------------------------------------------------------------ kit
+def test_installation_ne_redemarre_pas_la_base_du_kit():
+    s = (KIT / "install.sh").read_text(encoding="utf-8")
+    assert 'in *base-externe*) BASE=""' in s and "dc up -d postgres" not in s
+
+
 def test_option_base_externe_du_kit():
     s = (KIT / "docker-compose.base-externe.yml").read_text(encoding="utf-8")
     assert "profiles: [base-du-kit]" in s and s.count("target_session_attrs=read-write") == 2
