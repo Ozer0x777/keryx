@@ -11,6 +11,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
   429 portent `Retry-After`. Attention : les clés d'API d'un même client partagent maintenant une seule limite. Migration 0052.
 - **Alertes reçues par lots** (ADR-0048, section 21) : `POST /api/v1/ingest/wazuh/lot`, 100 alertes au plus. Le script du manager
   vide sa file d'attente par lots de 50 ; recopier `custom-keryx.py` sur les managers pour en profiter.
+- **Clôture groupée en false positive** (ADR-0048, section 22) : jusqu'à 200 tickets avec un seul motif, depuis la file. Les tickets
+  High ou Critical et les équipements sensibles ou vitaux sont refusés et se traitent un par un.
 
 ### Modifié
 

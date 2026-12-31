@@ -2321,4 +2321,15 @@ export default {
   "Débit d’alertes limité :": "Alert rate limited:",
   "{c}, depuis le {d} (plus de {n} alertes par minute)": "{c}, since {d} (more than {n} alerts per minute)",
   "Une partie des alertes est refusée. Chercher la rule bruyante ou demander à l’Admin de relever la limite.": "Some alerts are refused. Look for the noisy rule or ask the Admin to raise the limit.",
+  // Clôture groupée (ADR-0048, lot 7)
+  "Clore {n} ticket(s) en false positive ?": "Close {n} ticket(s) as false positive?",
+  "Chaque ticket est qualifié false positive et clos avec ce motif. Les tickets High ou Critical et les équipements sensibles ou vitaux sont refusés : ils se traitent un par un.": "Each ticket is marked false positive and closed with this reason. High or Critical tickets and sensitive or vital assets are refused: handle them one by one.",
+  "Motif (interne, jamais montré au client)": "Reason (internal, never shown to the client)",
+  "Clore en false positive": "Close as false positive",
+  "Clore en false positive…": "Close as false positive…",
+  "{n} ticket(s) clos en false positive.": "{n} ticket(s) closed as false positive.",
+  "{n} ticket(s) refusé(s), encore sélectionné(s) : {l}": "{n} ticket(s) refused, still selected: {l}",
+  "Ticket protégé (High, Critical, équipement sensible ou vital) : à clore sur sa fiche.": "Protected ticket (High, Critical, sensitive or vital asset): close it from its page.",
+  "Ticket en réponse ou en crise : à clore sur sa fiche.": "Ticket in response or in crisis: close it from its page.",
+  "Ticket déjà qualifié autrement : à requalifier sur sa fiche.": "Ticket already qualified otherwise: requalify it from its page.",
 }

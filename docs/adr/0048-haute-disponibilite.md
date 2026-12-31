@@ -1101,7 +1101,7 @@ déjà pris en sections 8.2, 8.3 et 14, point 4.
 - **Effet à la mise à jour** : un client qui a plusieurs managers, donc plusieurs clés, partage maintenant une seule limite. Au
   besoin, relever sa valeur avant la mise à niveau.
 
-Aucune mesure de charge n'a été refaite pour cette tranche. Reste du lot 7 : budget de toute l'instance, clôture et qualification en lot, partage de l'analyse entre clients, quotas de pièces et d'exports, findings de Wazuh 5.
+Aucune mesure de charge n'a été refaite pour cette tranche. Reste du lot 7 : budget de toute l'instance, partage de l'analyse entre clients, quotas de pièces et d'exports, findings de Wazuh 5.
 
 ## 21. Lot 7, deuxième tranche : ingestion par lots (31/12/2026)
 
@@ -1117,3 +1117,19 @@ Aucune mesure de charge n'a été refaite pour cette tranche. Reste du lot 7 : b
   un Keryx plus ancien, il revient à l'envoi un par un. L'alerte du moment part toujours seule, sans attendre.
 
 Non essayé : sur un manager Wazuh réel. Débit non mesuré.
+
+## 22. Lot 7, troisième tranche : clôture en lot (31/12/2026)
+
+Forme décidée en section 16.1, décision 1.
+
+- **Route** `POST /api/v1/tickets/bulk-false-positive` : 200 tickets au plus, un motif de 10 caractères au moins. Chaque ticket est
+  qualifié faux positif et clos. L'interface découpe une sélection plus grande.
+- **Faux positif seulement.** Un vrai positif demande des dommages, une gravité et une réponse propres à chaque ticket : il ne
+  se clôt pas en lot.
+- **Refusés, sans bloquer les autres** : criticité ou gravité Élevée ou Critique, équipement sensible ou vital, crise, ticket en
+  réponse, ticket déjà qualifié vrai positif, ticket d'un autre client. Ils restent sélectionnés dans la file, avec la raison.
+- **Trace** : une entrée d'audit par ticket (`ticket.motif_faux_positif` : verdict, motif, statut d'avant, taille du lot). Le client
+  voit le changement de statut et reçoit sa notification habituelle, jamais le motif.
+- **Seuil de faux positifs** (ADR-0040, lot 4) examiné ensuite pour les règles touchées, comme après une qualification.
+
+Une seule transaction pour les 200 tickets : le verrou du journal est tenu pendant ce temps, durée non mesurée.

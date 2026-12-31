@@ -11,6 +11,18 @@ export default async ({ BASE, check, login, stack }) => {
   check(await eventually(async () => (await bandeau.innerText()).includes('rule 100991, 21 tickets')), 'bandeau : client, règle et nombre')
   await bandeau.getByRole('link', { name: /100991/ }).click()
   check(await eventually(async () => new URL(m.url()).searchParams.get('regle') === '100991'), 'lien : file filtrée sur la règle')
+  // Clôture groupée (ADR-0048, lot 7) : le bruit d'une règle, un seul motif
+  // Cinq tickets seulement : à dix faux positifs d'une règle, Keryx ouvre un tuning et décale les numéros de 99-regles.
+  const choisis = 5
+  for (let i = 0; i < choisis; i++) await m.locator('tbody input[type=checkbox]').nth(i).check()
+  await m.getByRole('button', { name: 'Clore en false positive…' }).click()
+  const fenetre = m.locator('dialog[open]')
+  await fenetre.getByRole('button', { name: 'Clore en false positive' }).click()
+  check(await fenetre.locator('.field-error').isVisible(), 'clôture groupée : motif obligatoire')
+  await fenetre.locator('textarea').fill('Essai de rafale, bruit connu.')
+  await fenetre.getByRole('button', { name: 'Clore en false positive' }).click()
+  check(await eventually(async () => (await m.locator('p.live').innerText()).includes(`${choisis} ticket(s) clos en false positive.`)), `clôture groupée : ${choisis} tickets clos d'un coup`)
+  check(await m.locator('.bulkbar').count() === 0, 'clôture groupée : sélection vidée quand rien n\'est refusé')
   check(m.errors.length === 0, 'aucune erreur JavaScript')
   const c = await login('client')
   await c.goto(`${BASE}/`)

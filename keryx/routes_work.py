@@ -5,19 +5,23 @@ ne contient jamais de détail de l'incident, ici seulement la référence et la 
 """
 from __future__ import annotations
 
+import logging
 
 from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, observables, recherche, sla, wazuh_context
+from . import audit, inbox, observables, rafales, recherche, reglages, sla, wazuh_context
 from .db import verrouiller_ligne
 from .ids import rfc3339, utcnow
 from .inbox import ROLES_EQUIPE
 from .models import (INBOX_KINDS_A_FAIRE, INBOX_KINDS_CLIENT, INBOX_KINDS_EQUIPE, LINK_KINDS, TERMINAL_STATUSES, Comment, InboxItem,
                      RawAlert, SavedFilter, Template, Ticket, TicketEvent, TicketLink, User)
+from .routes_traitement import MIN_REASON
 from .sanitize import clean_html
+
+log = logging.getLogger("keryx")
 
 
 class LinkIn(BaseModel):
@@ -47,6 +51,11 @@ class FilterIn(BaseModel):
 class BulkAssignIn(BaseModel):
     refs: list[str] = Field(min_length=1, max_length=200)
     username: str | None = Field(default=None, max_length=120)
+
+
+class ClotureLotIn(BaseModel):
+    refs: list[str] = Field(min_length=1, max_length=200)
+    reason: str = Field(max_length=1000)
 
 
 class ReadIn(BaseModel):
@@ -85,6 +94,30 @@ def register(app, ctx) -> None:
 
     def staff(user: User) -> None:
         require_role(user, "analyst", "manager")
+
+    def en_lot(db: DbSession, user: User, refs: list[str], action) -> list[dict]:
+        """Applique `action` à chaque ticket. Cloisonnement d'abord, sans verrou (un refus est tracé et validé tout de
+        suite) ; puis les lignes verrouillées dans un ordre stable et relues ; les contrôles et l'action viennent après,
+        dans l'ordre de la demande."""
+        charges: dict[str, Ticket | HTTPException] = {}
+        for r in dict.fromkeys(refs):
+            try:
+                charges[r] = load_ticket(db, user, r, verrou=False)
+            except HTTPException as exc:
+                charges[r] = exc
+        disparus = verrouiller_tickets(db, [x for x in charges.values() if isinstance(x, Ticket)])
+        results = []
+        for r, t in charges.items():
+            try:
+                if isinstance(t, HTTPException):
+                    raise t
+                if t.id in disparus:
+                    raise HTTPException(404, "Ticket introuvable.")
+                action(t)
+                results.append({"ref": t.ref, "ok": True})
+            except HTTPException as exc:
+                results.append({"ref": r[:32], "ok": False, "error": str(exc.detail)})
+        return results
 
     # ---------------------------------------------------------------- liens et fusion
     def link_views(db: DbSession, t: Ticket) -> list[dict]:
@@ -266,31 +299,61 @@ def register(app, ctx) -> None:
             target = db.scalars(select(User).where(User.username == body.username)).first()
             if target is None or not target.active or target.role not in ("analyst", "manager"):
                 raise HTTPException(422, "Utilisateur inconnu ou inactif.")
-        # Cloisonnement d'abord, sans verrou (un refus est tracé et validé tout de suite) ; puis les lignes verrouillées
-        # dans un ordre stable et relues ; les contrôles et l'affectation viennent après, dans l'ordre de la demande.
-        charges: dict[str, Ticket | HTTPException] = {}
-        for r in dict.fromkeys(body.refs):
-            try:
-                charges[r] = load_ticket(db, user, r, verrou=False)
-            except HTTPException as exc:
-                charges[r] = exc
-        disparus = verrouiller_tickets(db, [x for x in charges.values() if isinstance(x, Ticket)])
-        results = []
-        for r, t in charges.items():
-            try:
-                if isinstance(t, HTTPException):
-                    raise t
-                if t.id in disparus:
-                    raise HTTPException(404, "Ticket introuvable.")
-                require_open(t)
-                if target is not None and t.tenant_id not in [x.id for x in target.tenants]:
-                    raise HTTPException(422, "Utilisateur non affecté à ce client.")
-                ctx.assign_ticket(db, user, t, target)
-                results.append({"ref": t.ref, "ok": True})
-            except HTTPException as exc:
-                results.append({"ref": r[:32], "ok": False, "error": str(exc.detail)})
+
+        def affecter(t: Ticket) -> None:
+            require_open(t)
+            if target is not None and t.tenant_id not in [x.id for x in target.tenants]:
+                raise HTTPException(422, "Utilisateur non affecté à ce client.")
+            ctx.assign_ticket(db, user, t, target)
+        results = en_lot(db, user, body.refs, affecter)
         commit(db)
         return {"results": results, "done": sum(1 for x in results if x["ok"])}
+
+    # ---------------------------------------------------------------- clôture en lot
+    @app.post("/api/v1/tickets/bulk-false-positive")
+    def bulk_false_positive(body: ClotureLotIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Qualifie en faux positif et clôt jusqu'à 200 tickets, avec un seul motif (ADR-0048, lot 7). Un ticket protégé
+        (criticité ou gravité Élevée ou Critique, équipement sensible ou vital), en crise, en réponse ou déjà qualifié
+        autrement est refusé : il se traite sur sa fiche."""
+        staff(user)
+        reason = body.reason.strip()
+        if len(reason) < MIN_REASON:
+            raise HTTPException(422, f"Un motif d'au moins {MIN_REASON} caractères est obligatoire pour clore en false positive.")
+        n, regles_vues = len(dict.fromkeys(body.refs)), {}
+
+        def clore(t: Ticket) -> None:
+            require_open(t)
+            if rafales.protege(t) or t.gravite in reglages.CRITICITES_PROTEGEES:
+                raise HTTPException(409, "Ticket protégé (High, Critical, équipement sensible ou vital) : à clore sur sa fiche.")
+            if t.crisis or t.status not in ("nouveau", "en_evaluation"):
+                raise HTTPException(409, "Ticket en réponse ou en crise : à clore sur sa fiche.")
+            if t.verdict not in (None, "faux_positif"):
+                raise HTTPException(409, "Ticket déjà qualifié autrement : à requalifier sur sa fiche.")
+            old, now = t.status, utcnow()
+            t.verdict, t.status, t.rex_required = "faux_positif", "faux_positif", False
+            t.qualified_at = t.closed_at = t.updated_at = now
+            if t.demande_client == "cloture":
+                t.demande_client = None
+            inbox.prevenir_clients(db, t, "incident_resolu", actor=None)
+            # Une entrée au journal d'audit par ticket, avec la qualification et son motif. Le client voit le changement
+            # de statut, jamais le motif.
+            db.add(TicketEvent(ticket_id=t.id, actor=user.username, action="statut", visible_client=True,
+                               details={"from": old, "to": "faux_positif"}))
+            event(db, t, user, "motif_faux_positif", {"motif": reason, "verdict": "faux_positif", "statut_avant": old, "en_lot": n})
+            if t.rule_id:
+                regles_vues.setdefault(t.tenant_id, set()).add(t.rule_id)
+        results = en_lot(db, user, body.refs, clore)
+        commit(db)
+        ouverts = []
+        for tenant_id, ids in sorted(regles_vues.items()):
+            # Seuil de faux positifs, comme après une qualification : seconde transaction, un échec n'annule rien.
+            try:
+                ouverts += [r.ref for r in reglages.examiner_seuil(db, tenant_id, sorted(ids))]
+                commit(db)
+            except Exception:
+                db.rollback()
+                log.exception("Threshold de false positives après une clôture en lot")
+        return {"results": results, "done": sum(1 for x in results if x["ok"]), "reglages_ouverts": ouverts}
 
     # ---------------------------------------------------------------- modèles
     @app.get("/api/v1/templates")
