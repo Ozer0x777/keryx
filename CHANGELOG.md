@@ -14,6 +14,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **Clôture groupée en false positive** (ADR-0048, section 22) : jusqu'à 200 tickets avec un seul motif, depuis la file. Les tickets
   High ou Critical et les équipements sensibles ou vitaux sont refusés et se traitent un par un.
 
+- **« À approfondir »** (ADR-0055) : quatrième choix de la qualification, pour un ticket que l'analyste n'arrive pas à trancher. Note
+  interne obligatoire, ticket toujours ouvert, échéance qui court, tuile dédiée dans la file. Un vrai verdict reste exigé pour
+  répondre ou clore ; le client voit « En évaluation ». API : `approfondir` sur `GET /api/v1/tickets`. Migration 0053.
+
 ### Corrigé
 
 - Interface en anglais : le motif d'un tuning ouvert par Keryx et deux messages sur les rules Wazuh restaient en français.

@@ -77,7 +77,7 @@ class PrefsIn(BaseModel):
 
 
 FILTER_KEYS = {"status", "client", "rex_en_attente", "q", "assignee", "overdue", "severity", "sort", "order", "criticite", "regle",
-               "agent", "periode", "du", "au", "critical_unassigned", "awaiting_client", "incomplete", "groupe"}
+               "agent", "periode", "du", "au", "critical_unassigned", "awaiting_client", "incomplete", "approfondir", "groupe"}
 
 
 def verrouiller_tickets(db: DbSession, tickets: list[Ticket]) -> set[str]:
@@ -329,6 +329,8 @@ def register(app, ctx) -> None:
                 raise HTTPException(409, "Ticket en réponse ou en crise : à clore sur sa fiche.")
             if t.verdict not in (None, "faux_positif"):
                 raise HTTPException(409, "Ticket déjà qualifié autrement : à requalifier sur sa fiche.")
+            if t.approfondir_at:
+                raise HTTPException(409, "Ticket à approfondir : le verdict se donne sur sa fiche.")
             old, now = t.status, utcnow()
             t.verdict, t.status, t.rex_required = "faux_positif", "faux_positif", False
             t.qualified_at = t.closed_at = t.updated_at = now

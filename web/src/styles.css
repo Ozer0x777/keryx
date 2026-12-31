@@ -672,13 +672,13 @@ form.row > button, form.row > .btn-link { white-space: nowrap; }
 
 /* ---------- File des tickets (équipe) ---------- */
 /* Tuiles sur une ligne ; celles qui demandent une action sont mises en avant quand elles ne sont pas à zéro. */
-.stats-row { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
+.stats-row { grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 8px; }
 .stats-row .stat { padding: 8px 10px; }
 .stats-row .stat strong { font-size: 22px; }
 .stats-row .stat .stat-hint { display: none; }
 .stat.hot { border-color: var(--danger-border); box-shadow: inset 0 3px 0 var(--danger); }
 .stat.hot strong { color: var(--danger); }
-@media (max-width: 1100px) { .stats-row { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 1250px) { .stats-row { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .av { width: 28px; height: 28px; border-radius: 50%; background: #2B3442; color: #fff; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; }
 .av.empty { background: transparent; border: 1.5px dashed var(--placeholder); color: var(--muted); }

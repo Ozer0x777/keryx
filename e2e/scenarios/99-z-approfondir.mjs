@@ -1,0 +1,32 @@
+import { eventually } from '../harness.mjs'
+
+// « À approfondir » (ADR-0055) : note obligatoire, tuile de la file, rien pour le client.
+export default async ({ BASE, check, login, stack }) => {
+  const { ticket } = await fetch(`${BASE}/api/v1/ingest/wazuh`, { method: 'POST', headers: { Authorization: `Bearer ${stack.seeds.apiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ timestamp: new Date().toISOString(), id: 'appro-1', rule: { id: '100992', level: 7, description: 'binaire inconnu', groups: ['t'] }, agent: { id: '891', name: 'poste-appro', ip: '10.20.8.9' }, full_log: 'x' }) }).then((r) => r.json())
+  const m = await login('analyste')
+  await m.goto(`${BASE}/tickets/${ticket}`)
+  const q = m.locator('#qualification, section[aria-label="Qualification"]').first()
+  await q.getByLabel('À approfondir').check()
+  await q.getByRole('button', { name: 'Enregistrer' }).click()
+  check(await eventually(async () => (await q.innerText()).includes('au moins 10 caractères')), 'note obligatoire : refus expliqué')
+  await q.getByLabel('Ce qui a été vérifié, ce qui bloque').fill('Hash absent des bases, accès au poste demandé.')
+  await q.getByRole('button', { name: 'Enregistrer' }).click()
+  check(await eventually(async () => (await m.locator('.ticket-head').innerText()).includes('À approfondir')), 'fiche : étiquette dans l\'en-tête')
+  check((await m.locator('.ticket-head .status').innerText()).includes('En évaluation'), 'le ticket passe en évaluation, toujours ouvert')
+  check(await eventually(async () => (await q.innerText()).includes('Demandé par analyste')), 'fiche : qui l\'a demandé')
+  if (process.env.E2E_SHOTS) await m.screenshot({ path: `${process.env.E2E_SHOTS}/approfondir-fiche.png` })
+  await m.goto(`${BASE}/tickets`)
+  const tuile = m.locator('.stats-row .stat-filter', { hasText: 'À approfondir' })
+  check(await eventually(async () => (await tuile.locator('strong').innerText()) === '1'), 'file : la tuile compte le ticket')
+  await tuile.click()
+  check(await eventually(async () => new URL(m.url()).searchParams.get('approfondir') === 'oui' && (await m.locator('tbody tr').count()) === 1 && (await m.locator('tbody').innerText()).includes(ticket)), 'file : la tuile ne montre que lui')
+  if (process.env.E2E_SHOTS) await m.screenshot({ path: `${process.env.E2E_SHOTS}/approfondir-file.png` })
+  await m.getByRole('button', { name: /^À qualifier/ }).click()
+  await m.waitForFunction(() => location.search.includes('approfondir=non'))
+  check(await eventually(async () => !(await m.locator('tbody').innerText()).includes(ticket)), '« À qualifier » ne le montre plus')
+  check(m.errors.length === 0, 'aucune erreur JavaScript')
+  const c = await login('client')
+  await c.goto(`${BASE}/tickets/${ticket}`)
+  await c.locator('h1').first().waitFor()
+  check(!(await c.locator('body').innerText()).includes('approfondir'), 'client : rien sur sa fiche')
+}

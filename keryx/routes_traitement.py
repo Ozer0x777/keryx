@@ -26,7 +26,7 @@ from .iodef import STATUT as IODEF_STATUT_MAP
 from .iodef import validate as iodef_validate
 from .mitre import valid_technique
 from .models import (
-    TLP, VERDICTS, Attachment, Comment, CustodyEvent, MitreTechnique, NIVEAUX_CLASSIFICATION, Tenant, Ticket, User,
+    A_APPROFONDIR, TLP, VERDICTS, Attachment, Comment, CustodyEvent, MitreTechnique, NIVEAUX_CLASSIFICATION, Tenant, Ticket, User,
     tlp_rang,
 )
 from .sanitize import clean_html
@@ -49,6 +49,7 @@ class QualificationIn(BaseModel):
     tlp: str | None = None
     motif_tlp: str | None = Field(default=None, max_length=2000)   # TLP sous le plancher du client (manager, ADR-0033)
     niveau_classification: str | None = None                        # IGI 1300 / II 901 (PDIS IV.2.1.w)
+    note: str | None = Field(default=None, max_length=2000)   # « à approfondir » : vérifié, et ce qui bloque (interne)
     from_proposal: bool = False   # dommages retenus depuis la proposition affichée (ADR-0028), tracé au registre
 
 
@@ -99,8 +100,11 @@ def register(app, ctx) -> None:
         t = load_ticket(db, user, ref)
         require_open(t)
         sent = body.model_fields_set  # mise à jour partielle : un champ absent n'efface rien
-        if "verdict" in sent and body.verdict not in VERDICTS:
-            raise HTTPException(422, f"Verdict attendu parmi : {', '.join(VERDICTS)}.")
+        if "verdict" in sent and body.verdict not in (*VERDICTS, A_APPROFONDIR):
+            raise HTTPException(422, f"Verdict attendu parmi : {', '.join((*VERDICTS, A_APPROFONDIR))}.")
+        approfondir, note = "verdict" in sent and body.verdict == A_APPROFONDIR, (body.note or "").strip()
+        if approfondir and len(note) < MIN_REASON:
+            raise HTTPException(422, f"Une note d'au moins {MIN_REASON} caractères est obligatoire : ce qui a été vérifié, ce qui bloque.")
         if "importance" in sent and body.importance not in IMPORTANCES:
             raise HTTPException(422, f"Importance attendue parmi : {', '.join(IMPORTANCES)}.")
         if "dommages" in sent and body.dommages not in DOMMAGES:
@@ -127,26 +131,40 @@ def register(app, ctx) -> None:
                 raise HTTPException(422, f"Passer sous le TLP plancher du client ({tenant.tlp_plancher}) demande un motif "
                                          f"d'au moins {MIN_REASON} caractères.")
             sous_plancher = {"de": t.tlp, "vers": body.tlp, "plancher": tenant.tlp_plancher, "motif": motif}
-        if "verdict" in sent and body.verdict != t.verdict and t.status not in ("nouveau", "en_evaluation"):
+        if "verdict" in sent and (approfondir or body.verdict != t.verdict) and t.status not in ("nouveau", "en_evaluation"):
             raise HTTPException(409, "Le verdict ne peut changer qu'en phase d'évaluation.")
         for f in ("verdict", "importance", "dommages", "impact", "risque", "tlp"):
             if f in sent:
                 setattr(t, f, getattr(body, f))
+        statut_avant = t.status
+        if approfondir:
+            # Personne n'a tranché (ADR-0055) : pas de verdict, le ticket reste ouvert et l'échéance de qualification court.
+            t.verdict = None
+            t.approfondir_at, t.approfondir_par, t.approfondir_note = t.approfondir_at or utcnow(), user.username, note
+            t.status = "en_evaluation"
+        elif "verdict" in sent:
+            t.approfondir_at = t.approfondir_par = t.approfondir_note = None
         if t.dommages:  # toujours recalculée sur l'état complet
             t.gravite = gravite(t.dommages, t.importance, tenant.severity_grid)
         t.rex_required = bool(t.verdict and t.verdict != "faux_positif"
                               and is_rex_required(t.gravite or t.criticite_initiale))
-        t.qualified_at = t.updated_at = utcnow()
-        details = {"verdict": t.verdict, "gravite": t.gravite, "dommages": t.dommages, "importance": t.importance,
+        t.updated_at = utcnow()
+        t.qualified_at = None if t.approfondir_at else t.updated_at
+        details = {"verdict": A_APPROFONDIR if approfondir else t.verdict, "gravite": t.gravite, "dommages": t.dommages, "importance": t.importance,
                    "tlp": t.tlp, "niveau_classification": t.niveau_classification}
         if body.from_proposal and "dommages" in sent:
             details["source"] = "proposition"
+        if approfondir:
+            details["note"] = note
         event(db, t, user, "qualification", details)
+        if t.status != statut_avant:
+            event(db, t, user, "statut", {"from": statut_avant, "to": t.status}, visible_client=True)
         if sous_plancher:
             event(db, t, user, "tlp_sous_plancher", sous_plancher)
         commit(db)
-        out = {"ref": t.ref, "verdict": t.verdict, "gravite": t.gravite, "rex_required": t.rex_required}
-        if "verdict" in sent:
+        out = {"ref": t.ref, "verdict": t.verdict, "gravite": t.gravite, "rex_required": t.rex_required,
+               "a_approfondir": t.approfondir_at is not None}
+        if "verdict" in sent and not approfondir:
             # Seuil de faux positifs (ADR-0040, lot 4) : dans une seconde transaction, verrou du client d'abord (même
             # ordre que l'ingestion). Un échec ici n'annule pas la qualification, déjà enregistrée.
             try:

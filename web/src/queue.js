@@ -1,6 +1,6 @@
 // File de triage : l'état de la liste (filtres, tri, vue) vit dans l'URL (?status=…&sort=…), pour qu'il soit restauré
 // au retour d'un ticket, partageable et conservé au rechargement. Fonctions pures, testées par npm test.
-export const DEFAULTS = { status: '', severity: '', criticite: '', regle: '', agent: '', periode: '', du: '', au: '', client: '', rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false, a_decider: false, q: '', assignee: '', overdue: false, sort: 'created', order: 'desc', groupe: '', page: '1', per_page: '50' }
+export const DEFAULTS = { status: '', severity: '', criticite: '', regle: '', agent: '', periode: '', du: '', au: '', client: '', rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false, approfondir: '', a_decider: false, q: '', assignee: '', overdue: false, sort: 'created', order: 'desc', groupe: '', page: '1', per_page: '50' }
 const BOOLEANS = ['rex_en_attente', 'overdue', 'critical_unassigned', 'awaiting_client', 'incomplete', 'a_decider']
 export const SORTS = ['created', 'updated', 'last_seen', 'detected', 'ref', 'status', 'occurrences', 'criticite', 'gravite', 'echeance']
 export const SEVERITIES = ['Critique', 'Élevée', 'Moyenne', 'Faible']   // ordre de tri métier, du plus grave au moins grave
@@ -28,6 +28,7 @@ export function filtersFromSearch(search) {
   if (f.periode !== 'perso' && !(f.periode in PERIODES)) f.periode = ''
   for (const k of ['du', 'au']) if (f.periode !== 'perso' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(f[k]) || Number.isNaN(Date.parse(`${f[k]}Z`))) f[k] = ''
   if (!(f.groupe in GROUPES)) f.groupe = ''
+  if (!['', 'oui', 'non'].includes(f.approfondir)) f.approfondir = ''
   if (!PER_PAGE.includes(f.per_page)) f.per_page = DEFAULTS.per_page
   if (!/^[1-9][0-9]{0,5}$/.test(f.page)) f.page = DEFAULTS.page
   return f
@@ -113,11 +114,11 @@ export function filtersToSearchEquipe(f) {
   return out
 }
 
-// Cartes de chiffres = filtres rapides. Chacune fixe les sept critères d'état ; les autres (recherche, client,
+// Cartes de chiffres = filtres rapides. Chacune fixe les huit critères d'état ; les autres (recherche, client,
 // assigné, tri) sont conservés. Aucune carte ne touche à l'assigné : les vues de priorisation (ADR-0025) ont chacune
 // leur propre critère, pour ne jamais laisser un filtre d'assigné caché derrière une carte.
 // Une carte est « enfoncée » quand ces critères valent exactement les siens.
-const CARD_RESET = { status: '', severity: '', overdue: false, rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false }
+const CARD_RESET = { status: '', severity: '', overdue: false, rex_en_attente: false, critical_unassigned: false, awaiting_client: false, incomplete: false, approfondir: '' }
 export const cardPatch = (patch) => ({ ...CARD_RESET, ...patch })
 export const cardActive = (filters, patch) => Object.entries(cardPatch(patch)).every(([k, v]) => filters[k] === v)
 

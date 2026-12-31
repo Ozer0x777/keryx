@@ -7,7 +7,7 @@ Les écritures sur un ticket sont dans keryx/routes_traitement.py.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, HTTPException, Query
 from sqlalchemy import and_, case, false, func, or_, select
@@ -47,6 +47,7 @@ def register(app, ctx) -> None:
             out.update(sla_state(t, tenants.get(t.tenant_id)))
             # Plancher TLP du client : la file de l'équipe ne montre le marquage que s'il en diffère.
             out["tlp_plancher"] = tenants[t.tenant_id].tlp_plancher if t.tenant_id in tenants else None
+            out["a_approfondir"] = t.approfondir_at is not None        # ADR-0055 : interne, le client voit « En évaluation »
         return out
 
     def _ticket_summary(t: Ticket, tenants: dict[str, Tenant], users: dict[str, User] | None = None) -> dict[str, Any]:
@@ -86,6 +87,10 @@ def register(app, ctx) -> None:
         last_role = select(User.role).where(User.id == last_author).scalar_subquery()
         return and_(Ticket.status.in_(OPEN_STATUSES), last_role != "client")
 
+    def approfondir_cond():
+        """Ticket ouvert qui attend un examen plus poussé (ADR-0055)."""
+        return and_(Ticket.status.in_(OPEN_STATUSES), Ticket.approfondir_at.is_not(None))
+
     def incomplete_cond():
         """Dossier incomplet : en réponse ou clôturé (avant retour d'expérience), il manque la gravité qualifiée, un
         assigné ou l'un des trois champs de la synthèse (chronologie, mode opératoire, périmètre). Le verdict ne compte
@@ -101,6 +106,7 @@ def register(app, ctx) -> None:
                      client: str | None = Query(default=None, max_length=2000),
                      rex_en_attente: bool = False, awaiting_client: bool = False, incomplete: bool = False,
                      critical_unassigned: bool = False, a_decider: bool = False,
+                     approfondir: Literal["oui", "non"] | None = None,
                      q: str | None = Query(default=None, max_length=200), assignee: str | None = None,
                      overdue: bool = False, crisis: bool = False, severity: str | None = Query(default=None, max_length=20),
                      criticite: str | None = Query(default=None, max_length=60),
@@ -116,13 +122,14 @@ def register(app, ctx) -> None:
         `critical_unassigned`, `awaiting_client` et `incomplete` : vues de priorisation de l'équipe (ADR-0025), refusées
         au client. Tri `echeance` (équipe seulement) : échéance de qualification ou de résolution la plus proche d'abord,
         dépassées en tête, tickets sans échéance (clos) à la fin.
+        `approfondir` (équipe seulement, ADR-0055) : « oui », les tickets à approfondir ; « non », tous les autres.
         Filtres de la console (ADR-0050) : `client` et `criticite` (criticité initiale) acceptent plusieurs valeurs séparées
         par des virgules, `regle` et `agent` (nom de la machine) une valeur exacte ; `vu_depuis` et `vu_avant` bornent la
         dernière occurrence (sans fuseau : UTC). Un client hors de la portée du compte ne rend rien."""
         limit, offset = max(1, min(limit, 500)), max(0, offset)
         if user.role == "admin":
             raise HTTPException(403, "Le rôle Admin n'a pas accès au contenu des tickets.")
-        if (awaiting_client or incomplete or critical_unassigned or sort == "echeance") and user.role == "client":
+        if (awaiting_client or incomplete or critical_unassigned or approfondir or sort == "echeance") and user.role == "client":
             raise HTTPException(403, "Ces vues sont réservées à l'équipe du SOC.")
         tenants = {t.id: t for t in user.tenants}
         ids = list(tenants)
@@ -175,6 +182,8 @@ def register(app, ctx) -> None:
             query = query.where(awaiting_client_cond())
         if incomplete:
             query = query.where(incomplete_cond())
+        if approfondir:
+            query = query.where(approfondir_cond() if approfondir == "oui" else Ticket.approfondir_at.is_(None))
         if assignee == "me":
             query = query.where(Ticket.assignee_id == user.id)
         elif assignee == "none":
@@ -246,10 +255,13 @@ def register(app, ctx) -> None:
         critical_unassigned = db.scalar(select(func.count()).select_from(Ticket).where(mine, critical_unassigned_cond())) or 0
         awaiting = db.scalar(select(func.count()).select_from(Ticket).where(mine, awaiting_client_cond())) or 0
         incomplete_n = db.scalar(select(func.count()).select_from(Ticket).where(mine, incomplete_cond())) or 0
+        approfondir_n = db.scalar(select(func.count()).select_from(Ticket).where(mine, approfondir_cond())) or 0
+        a_qualifier = db.scalar(select(func.count()).select_from(Ticket).where(
+            mine, Ticket.status.in_(("nouveau", "en_evaluation")), Ticket.approfondir_at.is_(None))) or 0
         return {"total": sum(by_status.values()), "by_status": {s: by_status.get(s, 0) for s in STATUSES},
                 "open_by_severity": {s: by_severity.get(s, 0) for s in SEVERITIES},
                 "overdue": overdue, "rex_en_attente": rex, "critical_unassigned": critical_unassigned,
-                "awaiting_client": awaiting, "incomplete": incomplete_n}
+                "awaiting_client": awaiting, "incomplete": incomplete_n, "a_approfondir": approfondir_n, "a_qualifier": a_qualifier}
 
     # Fiche d'un ticket : les commentaires et l'historique les plus récents, les plus anciens à la demande. Un ticket
     # rattache chaque alerte répétée (événement « occurrence ») : son historique peut compter des milliers d'entrées.
@@ -394,6 +406,8 @@ def register(app, ctx) -> None:
             # Horloges (ADR-0028) : « détecté » vient du manager Wazuh, « reçu » de l'horloge de Keryx. Un délai négatif
             # veut dire que l'horloge du manager est en avance sur celle de Keryx.
             out["received_at"] = rfc3339(t.created_at)
+            out["approfondir"] = ({"depuis": rfc3339(t.approfondir_at), "par": t.approfondir_par, "note": t.approfondir_note}
+                                  if t.approfondir_at else None)
             out["tlp_plancher"] = db.get(Tenant, t.tenant_id).tlp_plancher     # politique du client (ADR-0033)
             out["pris"] = t.pris or {}                 # réponse aux incidents (PRIS), pour l'équipe seulement
             # Acquittement (ADR-0032) : délai depuis la détection Wazuh jusqu'à la première action humaine.

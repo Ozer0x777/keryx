@@ -30,7 +30,8 @@ const VIEWS = [['Tous', ''], ['Mes tickets', 'me'], ['Non assignés', 'none']]
 const CARDS = [
   { label: 'Critical non assignés', hint: 'ouverts, personne dessus', patch: { critical_unassigned: true }, count: (c) => c.critical_unassigned, hot: true },
   { label: 'En retard', hint: 'échéance dépassée', patch: { overdue: true }, count: (c) => c.overdue, hot: true },
-  { label: 'À qualifier', hint: 'nouveaux ou en évaluation', patch: { status: TO_QUALIFY }, count: (c) => c.by_status.nouveau + c.by_status.en_evaluation },
+  { label: 'À qualifier', hint: 'nouveaux ou en évaluation', patch: { status: TO_QUALIFY, approfondir: 'non' }, count: (c) => c.a_qualifier },
+  { label: 'À approfondir', hint: 'examen plus poussé demandé', patch: { approfondir: 'oui' }, count: (c) => c.a_approfondir },
   { label: 'En réponse', hint: 'containment / éradication', patch: { status: 'en_reponse' }, count: (c) => c.by_status.en_reponse },
   { label: 'Critical ouverts', hint: 'severity ou criticality', patch: { status: OPEN_STATUSES, severity: 'Critique' }, count: (c) => c.open_by_severity.Critique },
   { label: 'Post-mortem en attente', hint: 'obligatoire si High ou Critical', patch: { rex_en_attente: true }, count: (c) => c.rex_en_attente },
@@ -104,7 +105,7 @@ export default function Tickets() {
       critical_unassigned: f.critical_unassigned || undefined, awaiting_client: f.awaiting_client || undefined,
       // La période est traduite en dates à chaque relevé (voir reload) : une fenêtre de 24 h glisse avec l'heure.
       criticite: f.criticite || undefined, regle: f.regle || undefined, agent: f.agent || undefined,
-      groupe: undefined, incomplete: f.incomplete || undefined, a_decider: f.a_decider || undefined, limit: Number(f.per_page), offset: (Number(f.page) - 1) * Number(f.per_page) }
+      groupe: undefined, incomplete: f.incomplete || undefined, approfondir: f.approfondir || undefined, a_decider: f.a_decider || undefined, limit: Number(f.per_page), offset: (Number(f.page) - 1) * Number(f.per_page) }
   }, [key, isClient])
 
   // Relevé de la liste (premier affichage, changement de filtre, bouton, minuterie). La liste affichée reste en place
