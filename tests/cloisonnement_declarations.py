@@ -83,7 +83,7 @@ _declare(Decl(PUBLIQUE, "authentification unique : noms des fournisseurs, redire
          "GET /api/v1/auth/providers", "GET /api/v1/auth/oidc/{name}/start", "GET /api/v1/auth/oidc/{name}/callback",
          "POST /api/v1/auth/oidc/{name}/backchannel-logout")
 _declare(Decl(PUBLIQUE, "ingestion : clé d'API du client, le client vient de la clé et jamais d'un paramètre"),
-         "POST /api/v1/ingest/wazuh")
+         "POST /api/v1/ingest/wazuh", "POST /api/v1/ingest/wazuh/lot")
 _declare(Decl(STATIQUE), "GET /api/openapi.json", "GET /favicon.svg", "GET /{full_path:path}")
 
 # ---------------------------------------------------------------- compte de l'appelant

@@ -4,7 +4,7 @@ Chaque fonction de Keryx et les exigences auxquelles elle se rattache. La matric
 
 | Fonction | Exigences |
 |---|---|
-| Ingestion `POST /api/v1/ingest/wazuh`, clé d'API par manager et par client, idempotence et dédoublonnage 15 min | PDIS IV.3.8.g, IV.3.10.e, IV.2.1.w |
+| Ingestion `POST /api/v1/ingest/wazuh` (et `/lot`, 100 alertes au plus), clé d'API par manager et par client, idempotence et dédoublonnage 15 min | PDIS IV.3.8.g, IV.3.10.e, IV.2.1.w |
 | Ticket pré-rempli (règles, équipements, identifiants, criticité, MITRE), alerte brute + SHA-256 | PDIS IV.2.1.w, aa ; IV.2.2.s |
 | Criticité initiale (niveau Wazuh) / gravité qualifiée (grille par client) | PDIS IV.2.1.e, q, r, s |
 | MITRE en cascade Wazuh → table → correction manuelle tracée | Décision projet, ISO 27035 |

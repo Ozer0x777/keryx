@@ -81,7 +81,7 @@ def test_cle_revoquee_garde_les_alertes_puis_les_rejoue(mod, tmp_path, monkeypat
     ok = Opener(Resp())
     monkeypatch.setattr(mod, "_opener", lambda: ok)
     assert mod.main(["x", alert_file(tmp_path, 3), "kx_nouvelle", "https://k/ingest"]) == 0
-    assert list(Path(mod.SPOOL_DIR).glob("*.json")) == [] and ok.calls == 3
+    assert list(Path(mod.SPOOL_DIR).glob("*.json")) == [] and ok.calls == 4     # la nouvelle, le lot (réponse sans résultats), puis une par une
 
 
 def test_erreur_definitive_ne_reste_pas_en_file(mod, tmp_path, monkeypatch):

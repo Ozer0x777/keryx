@@ -9,6 +9,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **Débit d'alertes par client** (ADR-0048, section 20) : 600 alertes par minute et par client, réglable par l'Admin, avec une part
   réservée aux alertes High et Critical et au heartbeat. L'équipe est prévenue quand une limitation dure cinq minutes. Les réponses
   429 portent `Retry-After`. Attention : les clés d'API d'un même client partagent maintenant une seule limite. Migration 0052.
+- **Alertes reçues par lots** (ADR-0048, section 21) : `POST /api/v1/ingest/wazuh/lot`, 100 alertes au plus. Le script du manager
+  vide sa file d'attente par lots de 50 ; recopier `custom-keryx.py` sur les managers pour en profiter.
 
 ### Modifié
 
