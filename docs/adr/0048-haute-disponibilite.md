@@ -2,9 +2,9 @@
 
 - **Statut** : proposé le 24/12/2026 ; décisions du mainteneur du même jour en section 14 (lots 1, 2 et 4 et
   rattrapage Wazuh 4 engagés). **Lots 1, 2 et 4 livrés dans la version 0.21.0** : constats A2, A3 et A4 traités, ce
-  qui a été fait et essayé est en section 15. Le reste de l'étude est sans code. Rien de
-  ce qui suit n'est promis tant que le mainteneur n'a pas tranché les questions de la fin et que les lots ne sont pas
-  livrés et essayés. Guide associé : `docs/guide-haute-disponibilite.md`.
+  qui a été fait et essayé est en section 15. **Tous les lots sont codés au 01/01/2027** : 3 (section 18), 7 (20 à 23), 8 (24),
+  5 (25), 6 (26), 9 (27) ; le lot 10 est la documentation. Non essayé : plusieurs machines réelles, coupure réseau, charge.
+  Les sections 1 à 13 décrivent l'état du code au moment de l'étude. Guide associé : `docs/guide-haute-disponibilite.md`.
 - **Versions** : Keryx 0.20.0 (main `815fd35`). Kit : PostgreSQL 16.16, Caddy 2.11.9, Keycloak 26.8.2, Garage 1.3.1.
 
 ## 1. Contexte
