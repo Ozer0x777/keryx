@@ -5,6 +5,7 @@ import { ActionStatus, useActionStatus } from '../components/ActionStatus.jsx'
 import { useConfirm } from '../components/Confirm.jsx'
 import ReglageForm from '../components/ReglageForm.jsx'
 import { t as tr } from '../i18n.js'
+import { motifAuto } from '../motifAuto.js'
 import { formatUtc, VERDICTS } from '../labels.js'
 import { useAuth } from '../App.jsx'
 import { APPLICATIONS, demanderTransition, FIN_MAX_J, libelleTransition, ORIGINES, STATUTS, texteMessage, TYPES } from '../reglages.jsx'
@@ -218,7 +219,7 @@ export default function ReglageFiche() {
               {r.dates.clos && <><dt>{tr('Abandonné')}</dt><dd>{r.clos_par} · {formatUtc(r.dates.clos)}</dd></>}
             </dl>
             <h3>{tr('Motif')}</h3>
-            <p className="pre-wrap">{r.motif || <span className="muted">{tr('à rédiger')}</span>}</p>
+            <p className="pre-wrap">{motifAuto(r.motif) || (r.motif ? <span translate="no">{r.motif}</span> : <span className="muted">{tr('à rédiger')}</span>)}</p>
             <h3>{tr('Conditions')}</h3>
             <Conditions r={r} />
           </section>

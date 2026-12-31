@@ -2059,7 +2059,7 @@ export default {
   "Export syslog de l'audit log": "Syslog export of the audit log",
   "Actions confiées au worker par l'API": "Actions handed to the worker by the API",
   // Règles Wazuh 5 : générateur Sigma et envoi par l'API Content Manager (ADR-0040, complément du 23/12/2026)
-  "La règle lue dans l'indexer n'a pas la forme attendue (detection, condition, metadata).": "The rule read from the indexer does not have the expected shape (detection, condition, metadata).",
+  "La rule lue dans l'indexer n'a pas la forme attendue (detection, condition, metadata).": "The rule read from the indexer does not have the expected shape (detection, condition, metadata).",
   "La rule porte des sélections « keryx_ » que sa condition n'emploie pas comme Keryx les écrit : elle a été modifiée à la main. La corriger dans Wazuh avant de régénérer.": "The rule carries \"keryx_\" selections that its condition does not use the way Keryx writes them: it was edited by hand. Fix it in Wazuh before regenerating.",
   "Rule « {regle} » : ce n'est pas un identifiant de rule Wazuh 5 (UUID). Les tunings d'une rule Wazuh 4.x sont à refaire sur la rule Wazuh 5 qui la remplace.": "Rule \"{regle}\": this is not a Wazuh 5 rule identifier (UUID). Tunings of a Wazuh 4.x rule must be redone on the Wazuh 5 rule that replaces it.",
   "Rule « {regle} » introuvable dans l'indexer du client.": "Rule \"{regle}\" not found in the client's indexer.",
@@ -2332,4 +2332,5 @@ export default {
   "Ticket protégé (High, Critical, équipement sensible ou vital) : à clore sur sa fiche.": "Protected ticket (High, Critical, sensitive or vital asset): close it from its page.",
   "Ticket en réponse ou en crise : à clore sur sa fiche.": "Ticket in response or in crisis: close it from its page.",
   "Ticket déjà qualifié autrement : à requalifier sur sa fiche.": "Ticket already qualified otherwise: requalify it from its page.",
+  "Threshold franchi : {taux} % de false positives ({fp} sur {n} tickets qualifiés) sur {jours} jours, pour un threshold de {seuil} % sur au moins {min} tickets qualifiés. Tuning ouvert par Keryx : décrire les conditions et compléter le motif avant de le proposer.": "Threshold crossed: {taux}% false positives ({fp} out of {n} qualified tickets) over {jours} days, for a threshold of {seuil}% on at least {min} qualified tickets. Tuning opened by Keryx: describe the conditions and complete the reason before proposing it.",
 }
