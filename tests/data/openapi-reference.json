@@ -7747,7 +7747,7 @@
    "/api/v1/rafales": {
     "get": {
      "summary": "Rafales Recentes",
-     "description": "Rafales de tickets de la dernière heure chez les clients de l'équipe (bandeau de l'interface, ADR-0048).",
+     "description": "Bandeaux de l'interface (ADR-0048), pour les clients de l'équipe : rafales de tickets de la dernière heure, et\nclients dont le débit d'alertes est limité depuis cinq minutes au moins.",
      "operationId": "rafales_recentes_api_v1_rafales_get",
      "parameters": [
       {
@@ -11592,6 +11592,18 @@
         }
        ],
        "title": "Max Attachment Mb"
+      },
+      "ingestion_limite": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 60.0
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Ingestion Limite"
       },
       "wazuh_dashboard_url": {
        "anyOf": [
@@ -19071,7 +19083,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "5eb74bdb73f95fbc8fe22129ae26f198ec22e0b282ab497f937fc07a2bfb53bb",
+   "openapi_et_routes_sha256": "02e11b1620507efbc2120588fdbee090d551d0ce230805180d28dc309bb0fdcb",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -19145,7 +19157,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "5eb74bdb73f95fbc8fe22129ae26f198ec22e0b282ab497f937fc07a2bfb53bb",
+   "openapi_et_routes_sha256": "02e11b1620507efbc2120588fdbee090d551d0ce230805180d28dc309bb0fdcb",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

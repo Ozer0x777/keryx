@@ -108,6 +108,12 @@ class Tenant(Base):
     sla: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Taille maximale d'une pièce, en Mio (1 à 20) ; vide = 20 Mio, plafond fixé par le plan [PRIS VI.2.4]
     max_attachment_mb: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Débit d'ingestion (ADR-0048, lot 7) : alertes par minute, toutes clés confondues (vide = valeur de l'instance) ;
+    # limitation en cours, dernier refus et dernière annonce à l'équipe (keryx/limites.py).
+    ingestion_limite: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    limitation_depuis: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    limitation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    limitation_annoncee_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Contexte Wazuh [PDIS IV.2.1.aa ; ADR-0021]. Tout est vide par défaut : la fonction est alors masquée.
     # Modèle d'URL de l'alerte dans le tableau de bord Wazuh (variables entre accolades), montré à l'équipe seulement.
     wazuh_dashboard_url: Mapped[str | None] = mapped_column(String(500), nullable=True)

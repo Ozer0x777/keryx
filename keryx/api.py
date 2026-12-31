@@ -159,7 +159,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # -- erreurs
     @app.exception_handler(HTTPException)
     async def _http_exc(_req: Request, exc: HTTPException):
-        return problem(exc.status_code, _title(exc.status_code), str(exc.detail) if exc.detail else None)
+        reponse = problem(exc.status_code, _title(exc.status_code), str(exc.detail) if exc.detail else None)
+        if exc.status_code == 429:      # les fenêtres de débit durent une minute au moins [RFC 6585 §4, RFC 9110 §10.2.3]
+            reponse.headers["Retry-After"] = (exc.headers or {}).get("Retry-After", "60")
+        return reponse
 
     @app.exception_handler(RequestValidationError)
     async def _val_exc(_req: Request, exc: RequestValidationError):

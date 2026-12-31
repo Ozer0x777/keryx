@@ -78,12 +78,12 @@ def test_bandeau_de_l_equipe_du_client_seulement(app, db, world, settings):
         ingest_alert(db, settings, t, _alerte(i), "test")
     db.commit()
     a = login(app, db, "analyst_acme")
-    assert a.get("/api/v1/rafales").json() == {"items": []}
+    assert a.get("/api/v1/rafales").json() == {"items": [], "limites": []}
     ingest_alert(db, settings, t, _alerte(20), "test")
     db.commit()
     (r,) = a.get("/api/v1/rafales").json()["items"]
     assert (r["client"], r["rule_id"], r["tickets"]) == ("ACME", "100700", 21)
-    assert login(app, db, "analyst_delta").get("/api/v1/rafales").json() == {"items": []}
+    assert login(app, db, "analyst_delta").get("/api/v1/rafales").json() == {"items": [], "limites": []}
     for qui in ("client_acme", "admin"):
         assert login(app, db, qui).get("/api/v1/rafales").status_code == 403
 

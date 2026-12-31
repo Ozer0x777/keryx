@@ -19,7 +19,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, notify, portee, projection, security, taches
+from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, limites, notify, portee, projection, security
+from . import taches
 from . import wazuh_agents as wa
 from . import wazuh_findings, wazuh_rattrapage
 from . import wazuh_context as wz
@@ -67,6 +68,7 @@ class ClientPatchIn(BaseModel):
     conserver_contexte: bool | None = None                          # PDIS IV.5.3.6 : toute la prestation
     sla: dict | None = None
     max_attachment_mb: int | None = Field(default=None, ge=1, le=20)
+    ingestion_limite: int | None = Field(default=None, ge=limites.LIMITE_MIN)     # alertes par minute ; null : valeur de l'instance
     # Contexte Wazuh (ADR-0021). Champ absent = inchangé ; null ou vide = effacé. Les identifiants ne sont jamais relus.
     wazuh_dashboard_url: str | None = Field(default=None, max_length=500)
     wazuh_recherche_url: str | None = Field(default=None, max_length=500)
@@ -396,6 +398,8 @@ def register(app, ctx) -> None:
                 "severity_grid": t.severity_grid, "retention_months": t.retention_months,
                 "conserver_contexte": bool(t.conserver_contexte), "sla": t.sla,
                 "max_attachment_mb": t.max_attachment_mb,
+                "ingestion_limite": t.ingestion_limite, "ingestion_limite_defaut": settings.ingest_client_limit,
+                "ingestion_limite_max": settings.ingest_client_limit_max,
                 # Contexte Wazuh : adresses et options visibles de l'Admin ; du compte de lecture, seul un indicateur.
                 "wazuh_dashboard_url": t.wazuh_dashboard_url, "wazuh_recherche_url": t.wazuh_recherche_url,
                 "wazuh_indexer_url": t.wazuh_indexer_url,
@@ -601,6 +605,7 @@ def register(app, ctx) -> None:
             raise HTTPException(404, "Client introuvable.")
         sent = body.model_fields_set
         changed = []
+        details: dict = {"champs": changed}
         if "name" in sent and body.name:
             t.name = body.name
             changed.append("name")
@@ -627,12 +632,17 @@ def register(app, ctx) -> None:
         if "max_attachment_mb" in sent:
             t.max_attachment_mb = body.max_attachment_mb
             changed.append("max_attachment_mb")
+        if "ingestion_limite" in sent and body.ingestion_limite != t.ingestion_limite:
+            if (body.ingestion_limite or 0) > settings.ingest_client_limit_max:
+                raise HTTPException(422, f"Limite d'alertes par minute : {settings.ingest_client_limit_max} au plus sur cette instance.")
+            details["ingestion_limite"] = {"avant": t.ingestion_limite, "apres": body.ingestion_limite}
+            t.ingestion_limite = body.ingestion_limite
+            changed.append("ingestion_limite")
         if "sla" in sent:
             if body.sla is not None and not _sla_ok(body.sla):
                 raise HTTPException(422, "Délais invalides : par severity, qualification et resolution en heures.")
             t.sla = body.sla
             changed.append("sla")
-        details: dict = {"champs": changed}
         if sent & set(WAZUH_FIELDS):
             try:
                 details["wazuh"] = apply_wazuh(db, t, body, sent)

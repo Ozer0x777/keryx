@@ -36,10 +36,11 @@ class RateLimiter:
             q.popleft()
         return q
 
-    def allow(self, key: str, db: DbSession | None = None) -> bool:  # db : ignoré (même signature que DbRateLimiter)
+    def allow(self, key: str, db: DbSession | None = None, limit: int | None = None) -> bool:
+        """`db` : ignoré (même signature que DbRateLimiter). `limit` : limite propre à cette clé."""
         now = time.monotonic()
         q = self._file(key, now)
-        if len(q) >= self.limit:
+        if len(q) >= (self.limit if limit is None else limit):
             return False
         q.append(now)
         return True
@@ -109,7 +110,7 @@ class DbRateLimiter:
             if own:
                 db.close()
 
-    def allow(self, key: str, db: DbSession | None = None) -> bool:
+    def allow(self, key: str, db: DbSession | None = None, limit: int | None = None) -> bool:
         k = f"{self.name}:{key}"[:200]
         now = utcnow()
         own = db is None
@@ -117,7 +118,7 @@ class DbRateLimiter:
             db = self.sf()
         try:
             n = self._compte(db, k, now)
-            ok = n < self.limit
+            ok = n < (self.limit if limit is None else limit)
             if ok:
                 db.add(RateHit(key=k, ts=now))
             self.calls += 1

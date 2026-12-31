@@ -187,6 +187,7 @@ function ClientEditor({ client, onSaved }) {
   const [retention, setRetention] = useState(client.retention_months ?? '')
   const [conserver, setConserver] = useState(client.conserver_contexte !== false)
   const [maxMb, setMaxMb] = useState(client.max_attachment_mb ?? '')
+  const [debit, setDebit] = useState(client.ingestion_limite ?? '')
   const [grid, setGrid] = useState(client.severity_grid || null)
   const [sla, setSla] = useState(client.sla || {})
   const [wz, setWz] = useState({
@@ -221,6 +222,7 @@ function ClientEditor({ client, onSaved }) {
       retention_months: retention === '' ? null : Number(retention),
       conserver_contexte: conserver,
       max_attachment_mb: maxMb === '' ? null : Number(maxMb),
+      ingestion_limite: debit === '' ? null : Number(debit),
       severity_grid: grid, sla: Object.keys(cleanSla).length ? cleanSla : null,
       wazuh_dashboard_url: wz.dashboard.trim() || null, wazuh_recherche_url: wz.recherche.trim() || null, wazuh_indexer_url: wz.indexer.trim() || null,
       wazuh_index_pattern: wz.pattern.trim() || null, wazuh_indexer_source: wz.sourceName.trim() ? `${wz.sourceKind}:${wz.sourceName.trim()}` : null, wazuh_tls_verify: wz.verify, wazuh_ca_pem: wz.ca.trim() || null,
@@ -253,6 +255,8 @@ function ClientEditor({ client, onSaved }) {
       <label>{tr("Rétention des raw alerts, en mois (6 minimum, vide = durée par défaut de l'instance)")}<input type="number" min="6" max="120" value={retention} disabled={conserver} onChange={(e) => setRetention(e.target.value)} /></label>
       {conserver && <p className="field-hint">{tr("Aucune purge pour ce client tant que cette case est cochée. Décocher seulement pour une prestation hors référentiel ; la fin de prestation passe par l'export puis la destruction des données du client.")}</p>}
       <label>{tr("Taille maximale d'une pièce, en Mo (1 à 20, vide = 20 : plafond fixé par le plan)")}<input type="number" min="1" max="20" value={maxMb} onChange={(e) => setMaxMb(e.target.value)} /></label>
+      <label>{tr("Alertes reçues par minute, au plus (60 à {max}, vide = {d})", { max: client.ingestion_limite_max, d: client.ingestion_limite_defaut })}<input type="number" min="60" max={client.ingestion_limite_max} value={debit} aria-describedby={`debit-${client.key}`} onChange={(e) => setDebit(e.target.value)} /></label>
+      <p className="field-hint" id={`debit-${client.key}`}>{tr("Toutes les clés d'API du client confondues. Au-delà, les alertes sont refusées, sauf une part réservée aux alertes High et Critical et au heartbeat. L'équipe est prévenue si cela dure cinq minutes.")}</p>
       <h3>{tr("Grille de severity")} {grid ? tr('(propre au client)') : tr('(grille par défaut)')}</h3>
       <div className="table-wrap"><table className="grid">
         <thead><tr><th scope="col">{tr("Dommages \\ Importance")}</th>{Object.entries(IMPORTANCES).map(([k, v]) => <th key={k} scope="col">{v}</th>)}</tr></thead>

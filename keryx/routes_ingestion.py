@@ -13,7 +13,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from starlette.background import BackgroundTask
 
-from . import audit, portee, security
+from . import audit, limites, portee, security
+from .debit import RateLimiter
 from .ids import utcnow
 from .ingest import AlertRejected, ingest_alert
 from .models import ApiKey, Tenant
@@ -28,7 +29,14 @@ def _reject_constant(name: str):
 def register(app, ctx) -> None:
     settings, SessionLocal, commit, client_ip = ctx.settings, ctx.SessionLocal, ctx.commit, ctx.client_ip
     ingest_fail_limiter = ctx.limiter("ingest_fail", 20, 60)
-    ingest_limiter = ctx.limiter("ingest", 600, 60)
+    client_limiter = ctx.limiter("ingest_client", settings.ingest_client_limit, 60)
+    reserve_limiter = ctx.limiter("ingest_reserve", settings.ingest_reserve, 60)
+    # Refus déjà prononcés, comptés par processus : au-delà, le corps n'est plus lu. Sans cette borne, une clé volée
+    # ferait lire et décoder à Keryx autant d'alertes qu'elle en envoie.
+    refus = RateLimiter(2 * settings.ingest_client_limit_max, 60)
+
+    def trop(detail: str = "Débit d'ingestion dépassé pour ce client.") -> HTTPException:
+        return HTTPException(429, detail, headers={"Retry-After": "30"})
 
     def _auth_ingest_key(authorization: str | None, ip: str) -> tuple[str, str, str]:
         db = portee.session_systeme(SessionLocal, "authentification de la clé d'ingestion")
@@ -44,8 +52,8 @@ def register(app, ctx) -> None:
                     commit(db)
                     raise HTTPException(401, "Clé d'API invalide.")
                 raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
-            if not ingest_limiter.allow(key.id, db):
-                raise HTTPException(429, "Débit d'ingestion dépassé.")
+            if refus.atteint(key.tenant_id):
+                raise trop()
             key.last_used_at = utcnow()
             db.commit()
             return key.id, key.tenant_id, key.name
@@ -54,12 +62,20 @@ def register(app, ctx) -> None:
 
     def _ingest_sync(raw: bytes, tenant_id: str, key_name: str) -> JSONResponse:
         try:
-            alert = json.loads(raw, parse_constant=_reject_constant)
+            alert, valide = json.loads(raw, parse_constant=_reject_constant), True
         except (ValueError, UnicodeDecodeError, RecursionError):
-            raise HTTPException(400, "Le corps n'est pas un JSON valide.")
+            alert, valide = None, False
         db = portee.session_systeme(SessionLocal, "ingestion")
         try:
             tenant = db.get(Tenant, tenant_id)
+            # Un corps illisible compte aussi dans le débit du client.
+            if not client_limiter.allow(tenant_id, db, limites.limite(settings, tenant)) and not (
+                    valide and limites.prioritaire(settings, tenant, alert) and reserve_limiter.allow(tenant_id, db)):
+                refus.noter(tenant_id)
+                limites.noter_refus(db, tenant_id)
+                raise trop()
+            if not valide:
+                raise HTTPException(400, "Le corps n'est pas un JSON valide.")
             try:
                 result = ingest_alert(db, settings, tenant, alert, actor=f"wazuh:{key_name}")
             except AlertRejected as exc:
