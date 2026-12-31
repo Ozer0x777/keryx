@@ -33,7 +33,7 @@ try {
   await shot(m, '/tickets', '10-liste'); await shot(m, '/kanban', '11-kanban'); await shot(m, '/pilotage', '12-pilotage'); await shot(m, '/rapports', '13-rapports')
   await shot(m, '/tickets/ACME-3', '14-ticket'); await shot(m, '/tickets/ACME-3', '14b-ticket-deplie', unfoldAll); await shot(m, '/mitre', '15-mitre'); await shot(m, '/audit', '16-audit-manager'); await shot(m, '/profil', '17-profil')
   await shot(m, '/tickets/ACME-3/rapport', '18-rapport-incident')
-  await shot(m, '/parc?client=ACME&agent=002', '19-parc')
+  await shot(m, '/endpoints?client=ACME&agent=002', '19-endpoints')
   const a = await login(b, stack, 'admin')
   for (const [p, n] of [['comptes', '20-admin-comptes'], ['clients', '21-admin-clients'], ['cles', '22-admin-cles'], ['mitre', '23-admin-mitre'], ['revue', '24-admin-revue'], ['audit', '25-admin-audit'], ['systeme', '26-admin-systeme']])
     await shot(a, `/admin/${p}`, n, p === 'clients' ? async (pg) => { await pg.getByRole('button', { name: 'Paramétrer' }).first().click(); await pg.waitForTimeout(400) } : p === 'comptes' ? async (pg) => { await pg.getByRole('button', { name: 'Nouveau compte' }).click(); await pg.waitForTimeout(300) } : undefined)

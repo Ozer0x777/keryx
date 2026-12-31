@@ -46,6 +46,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
   fichiers. Les tickets déjà créés gardent leur titre.
 - **Preuves d'un tuning** : tableau avec titre, machine, verdict et date. La fiche annonce les false positives de la rule qui ne sont
   pas cités (Keryx n'en joint que 50 en ouvrant un tuning seul) et les ajoute en un clic, par lots de 500.
+- **Captures du README** refaites avec la nouvelle interface ; `e2e/captures.mjs` les reproduit sur des données fictives.
 
 ### Dépendances
 
