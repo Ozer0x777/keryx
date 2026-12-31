@@ -1094,12 +1094,26 @@ déjà pris en sections 8.2, 8.3 et 14, point 4.
   le battement de cœur passent encore, 120 par minute au plus. Il faut lire l'alerte pour le savoir : le corps est donc lu avant
   le refus. Au-delà de deux fois le plafond de l'instance en refus par minute et par processus, il ne l'est plus, et une alerte
   critique est refusée comme les autres.
-- **`Retry-After`** sur toutes les réponses 429. Le script Wazuh 4 ne le lit pas ; une alerte refusée est reprise par le
-  rattrapage dans l'indexeur (ADR-0049) quand il est réglé pour le client.
+- **`Retry-After`** sur toutes les réponses 429. Le script Wazuh 4 ne le lit pas : il garde l'alerte refusée dans sa file et
+  la renvoie plus tard ; le rattrapage dans l'indexeur (ADR-0049) couvre le reste quand il est réglé pour le client.
 - **Équipe prévenue** quand la limitation dure cinq minutes : journal, message sur le canal d'astreinte du client (une fois par
   heure), bandeau dans la console. Deux minutes sans refus terminent la limitation.
 - **Effet à la mise à jour** : un client qui a plusieurs managers, donc plusieurs clés, partage maintenant une seule limite. Au
   besoin, relever sa valeur avant la mise à niveau.
 
-Aucune mesure de charge n'a été refaite pour cette tranche. Reste du lot 7 : budget de toute l'instance, route d'ingestion par
-lots, clôture et qualification en lot, partage de l'analyse entre clients, quotas de pièces et d'exports, findings de Wazuh 5.
+Aucune mesure de charge n'a été refaite pour cette tranche. Reste du lot 7 : budget de toute l'instance, clôture et qualification en lot, partage de l'analyse entre clients, quotas de pièces et d'exports, findings de Wazuh 5.
+
+## 21. Lot 7, deuxième tranche : ingestion par lots (31/12/2026)
+
+- **Route** `POST /api/v1/ingest/wazuh/lot`, même clé d'API : `{"alertes": [...]}`, 100 alertes au plus, dans la taille maximale
+  d'une requête ordinaire (2 Mio). La réponse 200 donne un résultat par alerte, dans l'ordre, avec le code de l'envoi seul.
+- **Une transaction par alerte** : le verrou du client reste court, une alerte refusée ou en erreur n'annule pas les autres.
+  Le gain porte sur les connexions, pas sur le travail en base, inchangé. Écarté : une seule transaction pour le lot, qui
+  bloquerait les autres envois du client et perdrait tout sur une erreur.
+- **Débit** : chaque alerte du lot compte dans la limite du client ; la part réservée s'applique alerte par alerte.
+- **Base indisponible en cours de lot** : 503 pour tout le lot. Au renvoi, les alertes déjà prises sont reconnues à leur
+  identifiant ; une alerte sans identifiant serait comptée deux fois, comme à l'envoi seul.
+- **Script du manager** : il vide sa file par lots de 50 (20 envois auparavant) et ne garde que les alertes à renvoyer. Face à
+  un Keryx plus ancien, il revient à l'envoi un par un. L'alerte du moment part toujours seule, sans attendre.
+
+Non essayé : sur un manager Wazuh réel. Débit non mesuré.

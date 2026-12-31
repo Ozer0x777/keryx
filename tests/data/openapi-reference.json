@@ -319,6 +319,51 @@
      }
     }
    },
+   "/api/v1/ingest/wazuh/lot": {
+    "post": {
+     "summary": "Ingest Lot",
+     "description": "Jusqu'à 100 alertes en un envoi (ADR-0048, lot 7). La réponse 200 donne un résultat par alerte, dans l'ordre\nreçu, avec le code qu'aurait rendu l'envoi seul. Chaque alerte compte dans le débit du client.",
+     "operationId": "ingest_lot_api_v1_ingest_wazuh_lot_post",
+     "parameters": [
+      {
+       "name": "authorization",
+       "in": "header",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Authorization"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "description": "Successful Response",
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       }
+      },
+      "422": {
+       "description": "Validation Error",
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
    "/api/v1/tickets": {
     "get": {
      "summary": "List Tickets",
@@ -14170,6 +14215,19 @@
   },
   {
    "type": "APIRoute",
+   "chemin": "/api/v1/ingest/wazuh/lot",
+   "nom": "ingest_lot",
+   "methodes": [
+    "POST"
+   ],
+   "fonction": "ingest_lot",
+   "code": null,
+   "dans_openapi": true,
+   "reponse": "JSONResponse",
+   "dependances": []
+  },
+  {
+   "type": "APIRoute",
    "chemin": "/api/v1/tickets",
    "nom": "list_tickets",
    "methodes": [
@@ -19083,7 +19141,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "02e11b1620507efbc2120588fdbee090d551d0ce230805180d28dc309bb0fdcb",
+   "openapi_et_routes_sha256": "6db54762c2680379c0288787b16bcb8fc10963dae12a2f0ade4cdf747c401131",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -19157,7 +19215,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "02e11b1620507efbc2120588fdbee090d551d0ce230805180d28dc309bb0fdcb",
+   "openapi_et_routes_sha256": "6db54762c2680379c0288787b16bcb8fc10963dae12a2f0ade4cdf747c401131",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

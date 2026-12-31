@@ -30,8 +30,11 @@ from datetime import datetime, timezone
 LOG_FILE = "/var/ossec/logs/integrations.log"
 SPOOL_DIR = os.environ.get("KERYX_SPOOL_DIR", "/var/ossec/var/keryx-spool")
 SPOOL_MAX_FILES = int(os.environ.get("KERYX_SPOOL_MAX", "50000"))
-FLUSH_PER_RUN = 20
+FLUSH_PER_RUN = 20          # renvois un par un (Keryx sans route de lot)
+LOT_ALERTES = 50
+LOT_OCTETS = 1_500_000      # sous la taille maximale d'une requête (KERYX_MAX_BODY_BYTES, 2 Mio par défaut)
 TIMEOUT_S = 8
+LOT_TIMEOUT_S = 20
 # Erreurs définitives : renvoyer ne servirait à rien. 401/403 n'en font PAS partie : une clé révoquée ou en cours
 # de rotation doit laisser les alertes en file d'attente jusqu'au remplacement de la clé (aucune alerte perdue).
 DEFINITIVE = (400, 413, 422)
@@ -80,6 +83,51 @@ def post(opener, hook_url: str, api_key: str, body: bytes) -> str:
         return "reessayer"
 
 
+def post_lot(opener, hook_url: str, api_key: str, corps: list):
+    """Envoie plusieurs alertes en une requête. Renvoie la liste des codes, dans l'ordre ; None s'il faut les envoyer
+    une par une (Keryx plus ancien, lot refusé en bloc) ; [] si Keryx est indisponible ou limite le débit."""
+    req = urllib.request.Request(
+        hook_url.rstrip("/") + "/lot", data=b'{"alertes": [' + b", ".join(corps) + b"]}", method="POST",
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}",
+                 "User-Agent": "wazuh-custom-keryx/0.3"},
+    )
+    try:
+        with opener.open(req, timeout=LOT_TIMEOUT_S) as resp:
+            codes = [int(r["code"]) for r in json.loads(resp.read(1_000_000))["resultats"]]
+    except urllib.error.HTTPError as exc:
+        log(f"lot : HTTP {exc.code}")
+        return None if exc.code in (400, 404, 405, 413, 422) else []
+    except (ValueError, KeyError, TypeError):
+        log("lot : réponse illisible")
+        return None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        log(f"lot : erreur réseau : {type(exc).__name__}")
+        return []
+    if len(codes) != len(corps):
+        log("lot : réponse incomplète")
+        return None
+    log(f"→ lot de {len(codes)} alertes, {sum(c < 400 for c in codes)} reçues")
+    return codes
+
+
+def _lot(paths: list) -> tuple:
+    """Premières alertes de la file qui tiennent dans un lot : (chemins, corps)."""
+    pris, corps, taille = [], [], 0
+    for path in paths[:LOT_ALERTES]:
+        try:
+            with open(path, "rb") as f:
+                body = f.read()
+            json.loads(body)
+        except (OSError, ValueError):
+            continue        # illisible : laissée à l'envoi un par un, que Keryx refuse et qui la retire
+        taille += len(body) + 2
+        if taille > LOT_OCTETS:
+            break
+        pris.append(path)
+        corps.append(body)
+    return pris, corps
+
+
 def spool(body: bytes) -> None:
     os.makedirs(SPOOL_DIR, mode=0o700, exist_ok=True)
     if len(os.listdir(SPOOL_DIR)) >= SPOOL_MAX_FILES:
@@ -101,7 +149,16 @@ def flush_spool(opener, hook_url: str, api_key: str) -> None:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # un seul vidage à la fois
         except OSError:
             return
-        for path in sorted(glob.glob(os.path.join(SPOOL_DIR, "*.json")))[:FLUSH_PER_RUN]:
+        paths = sorted(glob.glob(os.path.join(SPOOL_DIR, "*.json")))
+        pris, corps = _lot(paths)
+        if len(pris) > 1:
+            codes = post_lot(opener, hook_url, api_key, corps)
+            if codes is not None:
+                for path, code in zip(pris, codes):  # noqa: B905 - longueurs égales ; strict= absent de Python 3.9
+                    if code < 400 or code in DEFINITIVE:
+                        os.remove(path)
+                return
+        for path in paths[:FLUSH_PER_RUN]:
             try:
                 with open(path, "rb") as f:
                     body = f.read()

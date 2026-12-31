@@ -18,7 +18,7 @@ PUBLIC = {
     "/api/v1/auth/webauthn/begin", "/api/v1/auth/webauthn/finish",
     "/api/v1/auth/oidc/{name}/start", "/api/v1/auth/oidc/{name}/callback",
     "/api/v1/auth/oidc/{name}/backchannel-logout",   # appel de serveur à serveur du fournisseur : jeton signé vérifié
-    "/api/v1/ingest/wazuh",                   # clé d'API
+    "/api/v1/ingest/wazuh", "/api/v1/ingest/wazuh/lot",   # clé d'API
     "/api/openapi.json",
 }
 
@@ -49,7 +49,7 @@ def test_toute_route_non_publique_exige_une_authentification(app, db, world):
 
 def test_les_routes_publiques_ne_donnent_rien_sans_identifiants(app, db, world):
     c = TestClient(app)
-    for path in ("/api/v1/ingest/wazuh",):
+    for path in ("/api/v1/ingest/wazuh", "/api/v1/ingest/wazuh/lot"):
         assert c.post(path, json={}).status_code == 401
     assert c.post("/api/v1/auth/totp", json={"code": "123456"}).status_code == 401
     assert c.post("/api/v1/auth/enroll/start", json={"activation_code": "x" * 12}).status_code == 401
