@@ -14,6 +14,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **Clôture groupée en false positive** (ADR-0048, section 22) : jusqu'à 200 tickets avec un seul motif, depuis la file. Les tickets
   High ou Critical et les équipements sensibles ou vitaux sont refusés et se traitent un par un.
 
+### Corrigé
+
+- Interface en anglais : le motif d'un tuning ouvert par Keryx et deux messages sur les rules Wazuh restaient en français.
+
 ### Modifié
 
 - **Notifications** (ADR-0054) : une page à la place du petit panneau, avec deux listes, « À faire » et « Pour info ». Marquer lu ou

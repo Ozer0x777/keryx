@@ -49,7 +49,7 @@ _INTERDIT = re.compile(r"[<>&\"'\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _DESCRIPTION_SURE = re.compile(r"^[^<>&\"'\x00-\x1f\x7f]{1,250}$")
 _GROUPE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
-CORRELATION = ("Les événements écartés ne comptent plus dans les corrélations de la règle {regle} ni des règles qui en "
+CORRELATION = ("Les événements écartés ne comptent plus dans les corrélations de la rule {regle} ni des rules qui en "
                "dépendent (une détection de force brute, par exemple) : vérifié sur Wazuh 4.14.10.")
 
 
