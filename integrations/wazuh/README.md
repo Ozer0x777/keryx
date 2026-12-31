@@ -8,10 +8,16 @@ Testé uniquement avec des alertes simulées : à valider sur ton manager Wazuh.
 python -m keryx.cli add-api-key ACME wazuh-manager-01
 ```
 
-La clé n'est affichée qu'une fois. Une clé = un manager Wazuh = un client. Elle se crée aussi dans l'interface
+La clé n'est affichée qu'une fois. Une clé = un manager Wazuh = un client, sauf pour un manager partagé (ci-dessous). Elle se crée aussi dans l'interface
 (Administration > Clés d'API). Avec le déploiement Docker (`deploy/docker`) :
 `docker compose exec keryx python -m keryx.cli add-api-key ACME wazuh-manager-01` ; `install.sh` affiche en fin
 d'installation le bloc `<integration>` avec l'adresse réelle.
+
+**Un manager pour plusieurs clients** (ADR-0056) : donner à chaque client, dans Administration > Clients, la même adresse d'API
+Wazuh, son compte et son groupe d'agents ; puis, dans Administration > Clés d'API, choisir « Serveur Wazuh partagé ». Le manager
+n'a qu'une clé et qu'un bloc `<integration>` ; Keryx donne chaque alerte au client du groupe de l'agent. Une alerte sans client
+certain, dont celles du manager lui-même (agent 000), attend sur la page « Alertes à attribuer » d'un manager d'équipe affecté à
+tous ces clients.
 
 ## 2. Installer le script sur le manager Wazuh
 

@@ -67,6 +67,7 @@ SANS_RLS = {
     "audit_controles": "points de contrôle de l'audit log, communs à l'instance",
     "sync_file": "file d'envoi de la console : type et identifiant d'objet, sans contenu",
     "sync_recus": "portail (un seul client) : versions reçues",
+    "serveurs_partages": "clés d'ingestion des serveurs partagés : lues avant toute portée, aucune donnée de client",
     "saisies": "portail (un seul client) : saisies en attente de la console",
 }
 
@@ -91,6 +92,8 @@ def _hors_systeme(table: str, colonne: str) -> str:
 
 def predicat(table: str) -> str:
     """Condition de la politique d'une table : la ligne est-elle dans la portée annoncée par la transaction ?"""
+    if table in portee.FERMEES:
+        return f"{_G} = '{portee.SYSTEME}'"
     if table in FILLES:
         parente, colonne = FILLES[table]
         return (f"{_G} = '{portee.SYSTEME}' OR EXISTS (SELECT 1 FROM {parente} p WHERE p.id = {table}.{colonne} "
@@ -99,7 +102,7 @@ def predicat(table: str) -> str:
 
 
 def tables_protegees(metadata) -> list[str]:
-    return sorted({*tables_a_client(metadata), *FILLES})
+    return sorted({*tables_a_client(metadata), *FILLES, *portee.FERMEES})
 
 
 def sql_activer(metadata) -> list[str]:

@@ -41,6 +41,7 @@ from .ids import rfc3339, utcnow
 from .models import (
     ActionClient,
     AnalyseLlm,
+    AlerteAAttribuer,
     ApiKey,
     Attachment,
     AuditEntry,
@@ -69,6 +70,7 @@ from .models import (
     SaisieRejouee,
     SyncVersion,
     Template,
+    ServeurPartage,
     Tenant,
     Ticket,
     TicketEvent,
@@ -234,6 +236,20 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
                                                   AuditEntry.tenant_id == tenant.id)).first()
     if exporte is None and not sans_export:
         raise ValueError("Aucun export de ce client n'est inscrit au journal d'audit : exporter avant de détruire.")
+    # Alertes d'un serveur partagé sans client certain (ADR-0056) : elles sont peut-être à lui, peut-être à un autre.
+    # Personne d'autre qu'un manager ne peut le dire : à attribuer ou écarter avant de détruire.
+    # Une clé partagée encore active recevrait les alertes de ses agents et les montrerait aux autres clients.
+    partages = db.scalars(select(ServeurPartage).where(ServeurPartage.clients.contains(tenant.id))).all()
+    du_partage = AlerteAAttribuer.serveur_id.in_([s.id for s in partages])
+    if actives := [s.name for s in partages if not s.revoked]:
+        if not dry_run:
+            raise ValueError(f"Clé de serveur Wazuh partagé encore active pour ce client ({', '.join(actives)}) : retirer ses agents "
+                             "du serveur, créer une clé pour les clients restants, puis révoquer l'ancienne.")
+    a_trancher = db.scalar(select(func.count()).select_from(AlerteAAttribuer).where(
+        du_partage, AlerteAAttribuer.ecartee_at.is_(None))) or 0
+    if a_trancher and not dry_run:
+        raise ValueError(f"{a_trancher} alerte(s) d'un serveur Wazuh partagé peuvent être à ce client : les attribuer ou les "
+                         "écarter avant de détruire.")
     ids = list(db.scalars(select(Ticket.id).where(Ticket.tenant_id == tenant.id)))
     refs = list(db.scalars(select(Ticket.ref).where(Ticket.tenant_id == tenant.id)))
     pieces = db.scalars(select(Attachment).where(Attachment.tenant_id == tenant.id)).all()
@@ -272,6 +288,7 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
         ("modeles", Template, Template.tenant_id == tenant.id),
         ("contexte", ContexteClient, ContexteClient.tenant_id == tenant.id),     # interne (ADR-0053), jamais exporté
         ("cles_api", ApiKey, ApiKey.tenant_id == tenant.id),
+        ("alertes_a_attribuer", AlerteAAttribuer, du_partage),
         # Portail séparé (ADR-0037) : suivi dans la console. La machine du portail est à détruire à part.
         ("portail_versions", SyncVersion, SyncVersion.tenant_id == tenant.id),
         ("portail_saisies_rejouees", SaisieRejouee, SaisieRejouee.tenant_id == tenant.id),
@@ -285,6 +302,8 @@ def destroy_client(db: DbSession, settings: Settings, tenant: Tenant, actor: str
     comptes["comptes_client_desactives"] = len(clients)
     if dry_run:
         return comptes
+    for s in partages:
+        s.clients = ",".join(c for c in s.clients.split(",") if c != tenant.id)
     for a in pieces:
         if a.storage_name:
             for quarantaine in (False, True):

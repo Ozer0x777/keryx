@@ -582,7 +582,7 @@ def registre(settings: Settings, app=None, SessionLocal=None, box=None, exportat
     """Toutes les tâches de fond de Keryx, déclarées une fois. Les réglages sont ceux de l'application construite
     (un portail a déjà coupé l'astreinte, le parc et les seuils). Sans `app` : noms et intervalles seulement, pour
     lire l'état (`keryx worker --etat`)."""
-    from . import (analyse_llm, astreinte, controle_audit, notify, reglages, routes_parc, synchro, wazuh_findings,
+    from . import (analyse_llm, astreinte, controle_audit, notify, reglages, routes_parc, serveurs, synchro, wazuh_findings,
                    wazuh_rattrapage)
 
     worker = mode_taches(settings) == "worker"
@@ -612,7 +612,8 @@ def registre(settings: Settings, app=None, SessionLocal=None, box=None, exportat
         Tache(ASTREINTE, lambda p: astreinte.tick(SessionLocal, settings), settings.astreinte_tick_s,
               "KERYX_ASTREINTE_TICK_S"),
         Tache(SEUILS, lambda p: reglages.balayer(SessionLocal), settings.reglages_seuil_s, "KERYX_REGLAGES_SEUIL_S"),
-        Tache(PARC, lambda p: routes_parc.poll_all(SessionLocal, settings, box), settings.wazuh_agents_poll_s,
+        # Un relevé peut faire reconnaître l'agent d'une alerte « à attribuer » (ADR-0056).
+        Tache(PARC, lambda p: (routes_parc.poll_all(SessionLocal, settings, box), serveurs.reprendre(SessionLocal, settings)), settings.wazuh_agents_poll_s,
               "KERYX_WAZUH_AGENTS_POLL_S"),
         # Alertes de Wazuh 5 : Keryx les lit dans l'indexeur de chaque client qui l'a activé (ADR-0047). Jamais sur un
         # portail, qui ne reçoit pas d'alerte et n'ouvre pas de connexion vers les Wazuh des clients.

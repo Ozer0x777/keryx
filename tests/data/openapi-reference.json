@@ -7867,7 +7867,7 @@
    "/api/v1/rafales": {
     "get": {
      "summary": "Rafales Recentes",
-     "description": "Bandeaux de l'interface (ADR-0048), pour les clients de l'équipe : rafales de tickets de la dernière heure, et\nclients dont le débit d'alertes est limité depuis cinq minutes au moins.",
+     "description": "Bandeaux de l'interface (ADR-0048), pour les clients de l'équipe : rafales de tickets de la dernière heure, et\nclients dont le débit d'alertes est limité depuis cinq minutes au moins, et, pour un manager, alertes sans client\nreconnu qu'il peut attribuer (ADR-0056).",
      "operationId": "rafales_recentes_api_v1_rafales_get",
      "parameters": [
       {
@@ -10010,6 +10010,191 @@
      }
     }
    },
+   "/api/v1/a-attribuer": {
+    "get": {
+     "summary": "Lister",
+     "description": "Alertes à attribuer, les plus récentes d'abord ; `ecartees` : celles qu'un manager a écartées. `clients` : ceux\nentre lesquels choisir.",
+     "operationId": "lister_api_v1_a_attribuer_get",
+     "parameters": [
+      {
+       "name": "ecartees",
+       "in": "query",
+       "required": false,
+       "schema": {
+        "type": "boolean",
+        "default": false,
+        "title": "Ecartees"
+       }
+      },
+      {
+       "name": "limit",
+       "in": "query",
+       "required": false,
+       "schema": {
+        "type": "integer",
+        "default": 50,
+        "title": "Limit"
+       }
+      },
+      {
+       "name": "offset",
+       "in": "query",
+       "required": false,
+       "schema": {
+        "type": "integer",
+        "default": 0,
+        "title": "Offset"
+       }
+      },
+      {
+       "name": "x-csrf-token",
+       "in": "header",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "X-Csrf-Token"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "description": "Successful Response",
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       }
+      },
+      "422": {
+       "description": "Validation Error",
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "/api/v1/a-attribuer/attribuer": {
+    "post": {
+     "summary": "Attribuer",
+     "description": "Donne des alertes à un client : chacune suit alors le chemin ordinaire (ticket, regroupement, notifications). Une\ntransaction par alerte, un résultat par alerte ; `ignored` : sous le threshold d'entrée, elle reste dans la liste.",
+     "operationId": "attribuer_api_v1_a_attribuer_attribuer_post",
+     "parameters": [
+      {
+       "name": "x-csrf-token",
+       "in": "header",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "X-Csrf-Token"
+       }
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AttribuerIn"
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "Successful Response",
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       }
+      },
+      "422": {
+       "description": "Validation Error",
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "/api/v1/a-attribuer/ecarter": {
+    "post": {
+     "summary": "Ecarter",
+     "description": "Écarte des alertes, avec un motif : pas de ticket, mais elles restent consultables et attribuables.",
+     "operationId": "ecarter_api_v1_a_attribuer_ecarter_post",
+     "parameters": [
+      {
+       "name": "x-csrf-token",
+       "in": "header",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "X-Csrf-Token"
+       }
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EcarterIn"
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "Successful Response",
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       }
+      },
+      "422": {
+       "description": "Validation Error",
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
    "/api/v1/client/accueil": {
     "get": {
      "summary": "Accueil Client",
@@ -11258,9 +11443,28 @@
     "ApiKeyCreateIn": {
      "properties": {
       "client": {
-       "type": "string",
-       "maxLength": 16,
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 16
+        },
+        {
+         "type": "null"
+        }
+       ],
        "title": "Client"
+      },
+      "serveur": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 300
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Serveur"
       },
       "name": {
        "type": "string",
@@ -11271,7 +11475,6 @@
      },
      "type": "object",
      "required": [
-      "client",
       "name"
      ],
      "title": "ApiKeyCreateIn"
@@ -11293,6 +11496,30 @@
      },
      "type": "object",
      "title": "AssignIn"
+    },
+    "AttribuerIn": {
+     "properties": {
+      "ids": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array",
+       "maxItems": 100,
+       "minItems": 1,
+       "title": "Ids"
+      },
+      "client": {
+       "type": "string",
+       "maxLength": 16,
+       "title": "Client"
+      }
+     },
+     "type": "object",
+     "required": [
+      "ids",
+      "client"
+     ],
+     "title": "AttribuerIn"
     },
     "AuthFinishIn": {
      "properties": {
@@ -12277,6 +12504,30 @@
      "type": "object",
      "title": "Definition",
      "description": "Conditions typées du réglage. Aucune n'est du texte libre recopié tel quel dans une règle Wazuh : le\ngénérateur (lot 5) construira la règle à partir de ces valeurs contrôlées."
+    },
+    "EcarterIn": {
+     "properties": {
+      "ids": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array",
+       "maxItems": 100,
+       "minItems": 1,
+       "title": "Ids"
+      },
+      "motif": {
+       "type": "string",
+       "maxLength": 1000,
+       "title": "Motif"
+      }
+     },
+     "type": "object",
+     "required": [
+      "ids",
+      "motif"
+     ],
+     "title": "EcarterIn"
     },
     "EnrollIn": {
      "properties": {
@@ -18640,6 +18891,81 @@
   },
   {
    "type": "APIRoute",
+   "chemin": "/api/v1/a-attribuer",
+   "nom": "lister",
+   "methodes": [
+    "GET"
+   ],
+   "fonction": "lister",
+   "code": null,
+   "dans_openapi": true,
+   "reponse": "JSONResponse",
+   "dependances": [
+    {
+     "appel": "current_user",
+     "dependances": [
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
+     "appel": "get_db"
+    }
+   ]
+  },
+  {
+   "type": "APIRoute",
+   "chemin": "/api/v1/a-attribuer/attribuer",
+   "nom": "attribuer",
+   "methodes": [
+    "POST"
+   ],
+   "fonction": "attribuer",
+   "code": null,
+   "dans_openapi": true,
+   "reponse": "JSONResponse",
+   "dependances": [
+    {
+     "appel": "current_user",
+     "dependances": [
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
+     "appel": "get_db"
+    }
+   ]
+  },
+  {
+   "type": "APIRoute",
+   "chemin": "/api/v1/a-attribuer/ecarter",
+   "nom": "ecarter",
+   "methodes": [
+    "POST"
+   ],
+   "fonction": "ecarter",
+   "code": null,
+   "dans_openapi": true,
+   "reponse": "JSONResponse",
+   "dependances": [
+    {
+     "appel": "current_user",
+     "dependances": [
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
+     "appel": "get_db"
+    }
+   ]
+  },
+  {
+   "type": "APIRoute",
    "chemin": "/api/v1/client/accueil",
    "nom": "accueil_client",
    "methodes": [
@@ -19277,7 +19603,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "4a46323cf58ffd937b6de49cd26645035badc3b39ebc1470e00085e6faa0d1dd",
+   "openapi_et_routes_sha256": "1b0004f497c8cb074865f3b06a10dd55fe972463b79c3551d288a9aa6b65dbb0",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -19351,7 +19677,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "4a46323cf58ffd937b6de49cd26645035badc3b39ebc1470e00085e6faa0d1dd",
+   "openapi_et_routes_sha256": "1b0004f497c8cb074865f3b06a10dd55fe972463b79c3551d288a9aa6b65dbb0",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

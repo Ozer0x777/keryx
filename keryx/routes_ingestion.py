@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 
 from fastapi import Header, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -16,16 +17,30 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.background import BackgroundTask
 
-from . import audit, limites, portee, security
+from . import alerte_wazuh, audit, limites, portee, security, serveurs
 from .debit import RateLimiter
 from .ids import utcnow
-from .ingest import AlertRejected, ingest_alert
-from .models import ApiKey, Tenant
+from .ingest import AlertRejected, criticite_de, ingest_alert
+from .models import ApiKey, ServeurPartage, Tenant
 from .notify import immediat as notify_immediat
 from .notify import send_pending
+from .reglages import CRITICITES_PROTEGEES
 
 log = logging.getLogger("keryx")
 LOT_MAX = 100
+
+
+@dataclass(frozen=True)
+class Source:
+    """Ce que désigne la clé d'ingestion : un client, ou un serveur Wazuh partagé entre plusieurs (ADR-0056)."""
+    nom: str
+    tenant_id: str | None = None
+    serveur_id: str | None = None
+
+    @property
+    def cle(self) -> str:
+        """Clé des limites de débit : celle du client, ou celle du serveur partagé."""
+        return self.tenant_id or f"serveur:{self.serveur_id}"
 
 
 def _reject_constant(name: str):
@@ -44,13 +59,14 @@ def register(app, ctx) -> None:
     def trop(detail: str = "Débit d'ingestion dépassé pour ce client.") -> HTTPException:
         return HTTPException(429, detail, headers={"Retry-After": "30"})
 
-    def _auth_ingest_key(authorization: str | None, ip: str) -> tuple[str, str, str]:
+    def _auth_ingest_key(authorization: str | None, ip: str) -> Source:
         db = portee.session_systeme(SessionLocal, "authentification de la clé d'ingestion")
         try:
             key = None
             if authorization and authorization.startswith("Bearer ") and len(authorization) < 200:
-                key = db.scalars(select(ApiKey).where(
-                    ApiKey.key_hash == security.sha256(authorization[7:].strip()))).first()
+                empreinte = security.sha256(authorization[7:].strip())
+                key = (db.scalars(select(ApiKey).where(ApiKey.key_hash == empreinte)).first()
+                       or db.scalars(select(ServeurPartage).where(ServeurPartage.key_hash == empreinte)).first())
             if key is None or key.revoked:
                 # Limite AVANT d'écrire dans l'audit : un inconnu ne peut pas remplir le journal.
                 if ingest_fail_limiter.allow(ip, db):
@@ -58,11 +74,13 @@ def register(app, ctx) -> None:
                     commit(db)
                     raise HTTPException(401, "Clé d'API invalide.")
                 raise HTTPException(429, "Trop de tentatives, réessayez plus tard.")
-            if refus.atteint(key.tenant_id):
+            source = (Source(key.name, serveur_id=key.id) if isinstance(key, ServeurPartage)
+                      else Source(key.name, tenant_id=key.tenant_id))
+            if refus.atteint(source.cle):
                 raise trop()
             key.last_used_at = utcnow()
             db.commit()
-            return key.id, key.tenant_id, key.name
+            return source
         finally:
             db.close()
 
@@ -73,8 +91,59 @@ def register(app, ctx) -> None:
         except (ValueError, UnicodeDecodeError, RecursionError):
             return None, False
 
-    def _une(db, tenant_id: str, key_name: str, alert, valide: bool) -> tuple[int, dict, list[str]]:
+    def _une(db, source: Source, alert, valide: bool) -> tuple[int, dict, list[str]]:
         """Une alerte, dans sa transaction : (code HTTP, réponse, notifications à envoyer après elle)."""
+        if source.tenant_id:
+            return _pour_client(db, source.tenant_id, source, alert, valide)
+        return _du_serveur(db, source, alert, valide)
+
+    def _du_serveur(db, source: Source, alert, valide: bool) -> tuple[int, dict, list[str]]:
+        """Serveur partagé : le client se déduit de l'agent, sans jamais être deviné (keryx/serveurs.py). Ce qui n'est à
+        aucun client en particulier compte dans le débit du serveur."""
+        serveur = db.get(ServeurPartage, source.serveur_id)
+        a = None
+        if valide:
+            try:
+                a = alerte_wazuh.lire(alert)
+            except AlertRejected as exc:
+                refuse = HTTPException(422, str(exc))
+        else:
+            refuse = HTTPException(400, "Le corps n'est pas un JSON valide.")
+        crit = criticite_de(settings, a) if a and not a.battement else None
+        if crit is not None:
+            client, raison = serveurs.client_de(db, serveur, a, utcnow())
+            if client is not None:
+                # Les refus d'un client ne ferment pas la clé aux autres : comptés et regardés client par client.
+                if refus.atteint(client.id):
+                    raise trop()
+                if serveurs.deja_recue(db, serveur, a, sauf=client.id):
+                    return 200, {"status": "duplicate"}, []
+                return _pour_client(db, client.id, source, alert, True)
+        if not client_limiter.allow(source.cle, db) and not (
+                a and (a.battement or crit in CRITICITES_PROTEGEES) and reserve_limiter.allow(source.cle, db)):
+            refus.noter(source.cle)
+            raise trop("Débit d'ingestion dépassé pour ce serveur.")
+        if a is None:
+            raise refuse
+        clients = serveurs.tous_les_clients(db, serveur.api_url)
+        if not clients:
+            # Adresse de l'API changée chez les clients : 503, l'alerte reste dans la file du manager.
+            raise HTTPException(503, "Aucun client n'est relié à ce serveur Wazuh.", headers={"Retry-After": "300"})
+        if a.battement:
+            # La chaîne d'envoi est commune : son battement vaut pour chaque client du serveur.
+            notifs = [n for t in clients for n in ingest_alert(db, settings, t, alert, actor=f"wazuh:{source.nom}").notifications]
+            ids = notify_immediat(settings, [n.id for n in notifs])
+            commit(db)
+            return 202, {"status": "battement"}, ids
+        if crit is None:
+            return 202, {"status": "ignored", "reason": "niveau sous le threshold"}, []
+        if not a.rule_id:
+            raise HTTPException(422, "rule.id vide.")
+        statut = serveurs.garder(db, serveur.id, a, alert, crit, raison)
+        commit(db)
+        return (200 if statut == "duplicate" else 202), {"status": statut}, []
+
+    def _pour_client(db, tenant_id: str, source: Source, alert, valide: bool) -> tuple[int, dict, list[str]]:
         tenant = db.get(Tenant, tenant_id)
         # Un corps illisible compte aussi dans le débit du client.
         if not client_limiter.allow(tenant_id, db, limites.limite(settings, tenant)) and not (
@@ -85,7 +154,7 @@ def register(app, ctx) -> None:
         if not valide:
             raise HTTPException(400, "Le corps n'est pas un JSON valide.")
         try:
-            result = ingest_alert(db, settings, tenant, alert, actor=f"wazuh:{key_name}")
+            result = ingest_alert(db, settings, tenant, alert, actor=f"wazuh:{source.nom}")
         except AlertRejected as exc:
             db.rollback()
             raise HTTPException(422, str(exc))
@@ -107,16 +176,16 @@ def register(app, ctx) -> None:
     def _envoi(notif_ids: list[str]) -> BackgroundTask | None:
         return BackgroundTask(send_pending, SessionLocal, settings, notif_ids) if notif_ids else None
 
-    def _ingest_sync(raw: bytes, tenant_id: str, key_name: str) -> JSONResponse:
+    def _ingest_sync(raw: bytes, source: Source) -> JSONResponse:
         alert, valide = _decoder(raw)
         db = portee.session_systeme(SessionLocal, "ingestion")
         try:
-            code, contenu, notif_ids = _une(db, tenant_id, key_name, alert, valide)
+            code, contenu, notif_ids = _une(db, source, alert, valide)
             return JSONResponse(contenu, status_code=code, background=_envoi(notif_ids))
         finally:
             db.close()
 
-    def _ingest_lot_sync(raw: bytes, tenant_id: str, key_name: str) -> JSONResponse:
+    def _ingest_lot_sync(raw: bytes, source: Source) -> JSONResponse:
         corps, valide = _decoder(raw)
         alertes = corps.get("alertes") if isinstance(corps, dict) else None
         if not valide or not isinstance(alertes, list):
@@ -131,7 +200,7 @@ def register(app, ctx) -> None:
                 try:
                     if len(raw) > settings.max_alert_bytes and len(json.dumps(alerte)) > settings.max_alert_bytes:
                         raise HTTPException(413, "Alerte trop volumineuse.")
-                    code, contenu, ids = _une(db, tenant_id, key_name, alerte, True)
+                    code, contenu, ids = _une(db, source, alerte, True)
                     notif_ids += ids
                 except HTTPException as exc:
                     code, contenu = exc.status_code, {"status": "refusee", "detail": exc.detail}
@@ -148,9 +217,9 @@ def register(app, ctx) -> None:
         return JSONResponse({"resultats": resultats}, background=_envoi(notif_ids),
                             headers={"Retry-After": "30"} if limite_atteinte else None)
 
-    async def _recevoir(request: Request, authorization: str | None, maximum: int, trop_gros: str) -> tuple[bytes, str, str]:
+    async def _recevoir(request: Request, authorization: str | None, maximum: int, trop_gros: str) -> tuple[bytes, Source]:
         """Authentification avant de lire le corps ; accès base hors de la boucle d'événements."""
-        _key_id, tenant_id, key_name = await run_in_threadpool(_auth_ingest_key, authorization, client_ip(request))
+        source = await run_in_threadpool(_auth_ingest_key, authorization, client_ip(request))
         declared = request.headers.get("content-length")
         if declared and (not declared.isdigit() or int(declared) > maximum):
             raise HTTPException(413, trop_gros)
@@ -159,7 +228,7 @@ def register(app, ctx) -> None:
             raw += chunk
             if len(raw) > maximum:
                 raise HTTPException(413, trop_gros)
-        return bytes(raw), tenant_id, key_name
+        return bytes(raw), source
 
     @app.post("/api/v1/ingest/wazuh")
     async def ingest(request: Request, authorization: str | None = Header(default=None)):

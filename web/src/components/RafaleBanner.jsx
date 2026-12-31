@@ -9,14 +9,20 @@ import { formatUtc } from '../labels.js'
 export default function RafaleBanner() {
   const [items, setItems] = useState([])
   const [limites, setLimites] = useState([])
+  const [aAttribuer, setAAttribuer] = useState({ nombre: 0, graves: 0 })
   useEffect(() => {
     let stop = false
-    const load = () => api('/rafales').then((r) => { if (!stop) { setItems(r.items); setLimites(r.limites) } }).catch(() => {})
+    const load = () => api('/rafales').then((r) => { if (!stop) { setItems(r.items); setLimites(r.limites); setAAttribuer(r.a_attribuer) } }).catch(() => {})
     load()
     const id = setInterval(load, 60000)
     return () => { stop = true; clearInterval(id) }
   }, [])
   return (<>
+    {aAttribuer.nombre > 0 && (
+      <div className="banner warn" role="status" data-testid="a-attribuer">
+        <strong>{tr('{n} alerte(s) sans client reconnu', { n: aAttribuer.nombre })}</strong>{aAttribuer.graves > 0 && `, ${tr('dont {n} High ou Critical', { n: aAttribuer.graves })}`}.{' '}
+        <Link to="/a-attribuer">{tr('Les attribuer')}</Link>
+      </div>)}
     {limites.length > 0 && (
       <div className="banner warn" role="status" data-testid="limites">
         <strong>{tr('Débit d’alertes limité :')}</strong>{' '}

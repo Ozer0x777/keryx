@@ -50,6 +50,11 @@ COMMUNES = {
     "timestamps": "tokens de timestamp des points de contrôle de l'audit log",
     "audit_log": "entrées du journal sans client (connexions, comptes, refus d'accès)",
 }
+# Tables sans client certain, donc fermées à toute portée sauf celle du système : la route qui les lit l'annonce avec son
+# motif et vérifie elle-même les droits du compte. La Row-Level Security applique la même règle (keryx/rls.py).
+FERMEES = {
+    "alertes_a_attribuer": "alertes d'un serveur partagé dont le client n'est pas certain (ADR-0056)",
+}
 # Tables jamais contrôlées à l'écriture : le journal d'audit est une chaîne unique, écrite par toute session, y
 # compris pour tracer un refus.
 ECRITURE_LIBRE = frozenset({"audit_log"})
@@ -270,7 +275,7 @@ class Filtre:
                     if suivante not in vues:
                         vues.add(suivante)
                         a_voir.append(suivante)
-            atteintes[table] = frozenset(vues & (set(classes) | set(filles)))
+            atteintes[table] = frozenset(vues & (set(classes) | set(filles) | set(FERMEES)))
         # Posés ensemble, les relations d'abord : un autre fil ne voit jamais un recensement à moitié fait.
         self._atteintes, self._filles, self._classes = atteintes, filles, classes
 
@@ -321,6 +326,8 @@ class Filtre:
         tables = self.tables_de(etat.statement)
         if not tables:
             return
+        if fermees := tables & set(FERMEES):
+            raise HorsPortee(f"Requête sur {', '.join(sorted(fermees))} : réservée à la portée système.")
         # Tables filles (commentaires, événements d'un ticket, chaîne de possession...) : une requête de l'ORM qui
         # les lit sans leur table parente reçoit le critère « ligne parente dans la portée ». Hors de l'ORM
         # (SQL brut), rien ne peut être ajouté ici : seule la Row-Level Security de PostgreSQL les borne alors.
@@ -365,6 +372,8 @@ class Filtre:
         classes = self.classes()
         for objet in (*session.new, *session.dirty, *session.deleted):
             table = getattr(objet, "__tablename__", None)
+            if table in FERMEES:
+                raise HorsPortee(f"Écriture dans {table} : réservée à la portée système.")
             if table not in classes or table in ECRITURE_LIBRE or classes[table] is not type(objet):
                 continue
             if objet in session.dirty and not session.is_modified(objet):
