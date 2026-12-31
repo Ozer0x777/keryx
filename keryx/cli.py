@@ -270,8 +270,17 @@ def _main(argv: list[str] | None = None) -> int:
     rf = sub.add_parser("rafales", help="Compte les rafales de tickets : plus de 20 tickets d'une règle chez un client en 10 minutes")
     rf.add_argument("--jours", type=int, default=90)
     sub.add_parser("demo", help="Crée le client DEMO et dix incidents fictifs, pour essayer Keryx sans Wazuh")
+    dt = sub.add_parser("deploiement", help="Fichier deploiement.toml : contrôler la topologie et le dimensionnement, ou en "
+                                            "tirer le fichier Compose d'une machine (docs/deploiement-fichier.md)")
+    dt.add_argument("action", choices=("verifier", "rendre"))
+    dt.add_argument("fichier", help="deploiement.toml")
+    dt.add_argument("--machine", help="rendre : nom de la machine")
+    dt.add_argument("--noms-env", help="fichier des noms de variables présents dans .env (les noms seulement, un par ligne) : "
+                                       "refuse un réglage écrit aux deux endroits")
     args = p.parse_args(argv)
 
+    if args.cmd == "deploiement":
+        return _deploiement(args)
     if args.cmd == "gen-key":
         print(security.new_secret_key())
         return 0
@@ -852,6 +861,42 @@ def _main(argv: list[str] | None = None) -> int:
         print("Chaîne d'audit intègre." if ok else f"Chaîne d'audit ROMPUE à l'entrée {bad}.")
         return 0 if ok else 1
     return 1
+
+
+def _deploiement(args) -> int:
+    """Sortie standard : le fichier Compose seul, à rediriger. Messages : sortie d'erreur."""
+    from . import deploiement
+    try:
+        with open(args.fichier, encoding="utf-8") as f:
+            d = deploiement.lire(f.read())
+        noms = []
+        if args.noms_env:
+            with open(args.noms_env, encoding="utf-8") as f:
+                noms = f.read().splitlines()
+        if any("=" in n for n in noms):
+            print("--noms-env : des noms seulement, sans valeur (cut -d= -f1 .env).", file=sys.stderr)
+            return 2
+        doubles = deploiement.en_double(d, noms)
+        if doubles:
+            raise deploiement.DeploiementInvalide([f"{n} : réglé aussi dans .env, l'y retirer." for n in doubles])
+        if args.action == "rendre" and not args.machine:
+            print("rendre : préciser --machine.", file=sys.stderr)
+            return 2
+        sortie = deploiement.rendre(d, args.machine) if args.action == "rendre" else None
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"Fichier illisible : {exc}", file=sys.stderr)
+        return 2
+    except deploiement.DeploiementInvalide as exc:
+        for x in exc.erreurs:
+            print(f"ERREUR  {x}", file=sys.stderr)
+        return 1
+    for x in d.avertissements:
+        print(f"ATTENTION  {x}", file=sys.stderr)
+    if sortie is None:
+        print(f"Fichier correct : niveau {d.niveau}, {len(d.machines)} machine(s).")
+    else:
+        print(sortie, end="")
+    return 0
 
 
 def _pki(args) -> int:

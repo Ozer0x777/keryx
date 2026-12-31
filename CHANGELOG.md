@@ -29,6 +29,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
   objet accepte plusieurs adresses (`KERYX_S3_ENDPOINT`) : la perte d'un nœud ne coupe plus l'accès aux pièces.
 - **États partagés entre instances** (ADR-0048, section 25) : un jeton de déconnexion SSO rejoué vers une autre instance est sans effet ; un
   seul relevé du parc à la fois par client ; baux des tâches à l'heure de la base ; écart d'horloge dans « État du système ». Migration 0056.
+- **Fichier de déploiement** (ADR-0048, section 26, facultatif) : `deploiement.toml` décrit les machines et leur dimensionnement ;
+  `keryx deploiement` le contrôle et en tire un fichier Compose par machine. Nombre de processus et de fils de l'API réglables
+  (`WEB_CONCURRENCY`, `KERYX_API_FILS`).
 
 ### Corrigé
 

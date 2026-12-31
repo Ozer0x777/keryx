@@ -277,6 +277,9 @@ services:
       KERYX_COOKIE_SECURE: "true"
       # Adresse du reverse proxy sur le réseau proxy-keryx, jamais « * » : seules ses en-têtes X-Forwarded-* sont crues.
       FORWARDED_ALLOW_IPS: ${KERYX_NET_PREFIX:-172.31.240}.2
+      # Processus de l'API (1 par défaut) et fils de traitement de chacun : docs/deploiement-fichier.md
+      WEB_CONCURRENCY:
+      KERYX_API_FILS:
     # L'émetteur SSO est l'adresse publique de Keycloak : Keryx la joint en passant par le reverse proxy.
     extra_hosts:
       - "${KERYX_SSO_DOMAIN:-sso-inactif.invalid}:${KERYX_NET_PREFIX:-172.31.240}.2"

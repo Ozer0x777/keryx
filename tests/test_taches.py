@@ -678,7 +678,8 @@ def test_kit_docker_service_worker():
     assert base["networks"]["keryx-modele"]["internal"] is True and "keryx-modele" not in api["networks"]
     assert [n for n, s in base["services"].items() if "keryx-modele" in (s.get("networks") or {})] == ["worker"]
     # Les deux services lisent les mêmes réglages : seul ce qui ne sert qu'au serveur HTTP manque au worker.
-    assert set(api["environment"]) - set(worker["environment"]) == {"FORWARDED_ALLOW_IPS", "KERYX_COOKIE_SECURE"}
+    assert set(api["environment"]) - set(worker["environment"]) == {"FORWARDED_ALLOW_IPS", "KERYX_COOKIE_SECURE", "WEB_CONCURRENCY",
+                                                                     "KERYX_API_FILS"}      # processus et fils de l'API seulement
     assert {"KERYX_TACHES", "KERYX_TACHES_BAIL_S", "KERYX_TACHES_ARRET_S", "KERYX_NOTIFY_ENVOI_S", "KERYX_PUBLIC_URL",
             "KERYX_SMTP_HOST", "KERYX_LLM_URL", "KERYX_SYSLOG_HOST"} <= set(worker["environment"])
     assert worker["healthcheck"]["test"] == ["CMD", "python", "-m", "keryx.cli", "worker", "--etat"]
