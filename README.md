@@ -19,13 +19,21 @@ la qualification reste une affaire d'organisation.
 |---|---|
 | ![Fiche ticket](docs/captures/fiche-ticket.png) | ![Vue client](docs/captures/vue-client.png) |
 
-| Parc d'agents Wazuh (état, versions, disponibilité) | Kanban |
+| Recherche Ctrl+K | Notifications |
 |---|---|
-| ![Parc d'agents Wazuh](docs/captures/parc-agents.png) | ![Kanban](docs/captures/kanban.png) |
+| ![Recherche](docs/captures/recherche.png) | ![Notifications](docs/captures/notifications.png) |
 
-| Pilotage | Administration d'un client (connexion à Wazuh) |
+| Endpoints (état, versions, disponibilité des agents) | Kanban des tickets |
 |---|---|
-| ![Pilotage](docs/captures/pilotage.png) | ![Administration](docs/captures/administration.png) |
+| ![Endpoints](docs/captures/endpoints.png) | ![Kanban](docs/captures/kanban.png) |
+
+| Pilotage | Tunings des rules |
+|---|---|
+| ![Pilotage](docs/captures/pilotage.png) | ![Tunings](docs/captures/tuning-kanban.png) |
+
+| Administration : état du système |
+|---|
+| ![Administration](docs/captures/administration.png) |
 
 Les captures viennent du banc d'essai : client, équipements et alertes sont fictifs.
 
