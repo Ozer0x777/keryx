@@ -54,6 +54,7 @@ def test_base_injoignable_503_sans_aucun_detail(app, tmp_path, caplog):
 def test_un_seul_controle_par_intervalle(app):
     """Vingt requêtes de suite : la base n'est interrogée qu'une fois (la route ne sert pas à la charger)."""
     passages = _compter(app)
+    app.state.sonde_base.cache_s = 3600          # une machine lente met plus de deux secondes à servir vingt requêtes
     c = TestClient(app)
     assert [c.get("/readyz").status_code for _ in range(20)] == [200] * 20
     assert len(passages) == 1
