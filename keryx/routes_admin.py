@@ -8,7 +8,6 @@ Un Admin ne lit jamais le contenu des tickets : aucune route d'ici n'y donne acc
 from __future__ import annotations
 
 import os
-import secrets
 import shutil
 import socket
 from datetime import timedelta
@@ -228,7 +227,7 @@ def register(app, ctx) -> None:
         existent (l'Admin ne le voit alors jamais) ; sinon rendu une fois à l'Admin, qui le transmet hors bande.
         Compte client d'une console : nouvelle génération d'activation, le portail efface les secrets qu'il détient ;
         le code sert aussi de mot de passe temporaire sur le portail."""
-        code = secrets.token_urlsafe(12)
+        code = security.new_activation_code()
         u.enroll_code_hash = security.sha256(code)
         u.enroll_code_expires = utcnow() + timedelta(hours=72)
         adresse = settings.public_url

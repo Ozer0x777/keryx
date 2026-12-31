@@ -1,4 +1,6 @@
 """Enrôlement du TOTP par le titulaire, à sa première connexion. [PDIS IV.3.9.d à h ; RFC 6238]"""
+import re
+
 import pyotp
 from fastapi.testclient import TestClient
 
@@ -16,6 +18,11 @@ def create(app, db, world, username="nouveau"):
                                               "clients": ["ACME"], "password": TEMP})
     assert r.status_code == 201, r.text
     return r.json()["enrollment_code"]
+
+
+def test_code_d_activation_en_lettres(app, db, world):
+    """Lettres seulement : un tiret ou un chiffre peut faire passer le code pour une injection SQL (pare-feu du kit)."""
+    assert re.fullmatch(r"[a-hjkmnp-z]{22}", create(app, db, world))
 
 
 def test_parcours_complet_d_enrolement(app, db, world):

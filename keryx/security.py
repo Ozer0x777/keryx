@@ -97,6 +97,16 @@ def new_recovery_codes() -> tuple[list[str], list[str]]:
     return plain, [_ph.hash(c) for c in plain]
 
 
+# Lettres seulement, sans i, l ni o : facile à taper, et jamais pris pour une injection SQL par le pare-feu applicatif du
+# kit. Avec secrets.token_urlsafe, un code comme « 7--4-PM-gfqoRkyp » était bloqué (règle 942100), une fois sur 10 000.
+_LETTRES_CODE = "abcdefghjkmnpqrstuvwxyz"
+
+
+def new_activation_code() -> str:
+    """Code d'activation d'un compte : 22 lettres tirées au hasard, 99 bits."""
+    return "".join(secrets.choice(_LETTRES_CODE) for _ in range(22))
+
+
 def use_recovery_code(hashes: list[str], code: str) -> list[str] | None:
     """Si le code correspond, renvoie la liste privée de ce code (usage unique)."""
     for i, h in enumerate(hashes):
