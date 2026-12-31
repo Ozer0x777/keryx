@@ -249,7 +249,7 @@ class Settings:
     wazuh_context_user_limit: int = field(default_factory=lambda: _int("KERYX_WAZUH_CONTEXT_USER_LIMIT", 20))
     wazuh_context_client_limit: int = field(default_factory=lambda: _int("KERYX_WAZUH_CONTEXT_CLIENT_LIMIT", 60))
     # Parc d'agents (ADR-0030) : intervalle du relevé de l'API Wazuh de chaque client, en secondes (0 : relevé manuel
-    # seulement). Avec plusieurs processus, chacun relèverait : un seul processus doit l'avoir non nul.
+    # seulement). Avec plusieurs processus, le bail de la tâche (ADR-0043) n'en laisse relever qu'un à la fois.
     wazuh_agents_poll_s: int = field(default_factory=lambda: _int("KERYX_WAZUH_AGENTS_POLL_S", 300))
     # Réception des alertes de Wazuh 5 (ADR-0047) : intervalle de lecture des findings dans l'indexeur de chaque client
     # qui l'a activée, en secondes (0 : coupée) ; fenêtre relue à chaque passage avant le dernier finding traité, en
@@ -307,10 +307,9 @@ class Settings:
     # Délai d'une analyse (secondes) : durée complète d'un appel du modèle, connexion et lecture comprises ; une analyse
     # « en cours » plus ancienne que ce délai, doublé, passe en erreur.
     llm_delai_s: int = field(default_factory=lambda: _int("KERYX_LLM_DELAI_S", 180))
-    # Intervalle de relève de la file par le processus Keryx (0 : seulement la commande keryx travailleur-llm).
-    # Avec plusieurs processus, un seul doit l'avoir non nul.
     # Analyses automatiques en attente par client ; au-delà, seuls les tickets High et Critical en ajoutent. 0 : sans borne.
     llm_attente_client: int = field(default_factory=lambda: _int("KERYX_LLM_ATTENTE_CLIENT", 200))
+    # Intervalle de relève de la file (0 : seulement la commande keryx travailleur-llm). Un seul processus à la fois : bail.
     llm_poll_s: int = field(default_factory=lambda: _int("KERYX_LLM_POLL_S", 5))
     # Taille maximale de logs acceptés en une fois (octets).
     llm_log_max_octets: int = field(default_factory=lambda: _int("KERYX_LLM_LOG_MAX_OCTETS", 400_000))

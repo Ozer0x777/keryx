@@ -1181,3 +1181,17 @@ service revenu en 3 secondes. **Pas essayé** : deux machines et une vraie coupu
 interne laisse la place au suivant, qui reste choisi. Un refus ou une absence est la réponse de la grappe et n'est pas redemandé.
 Écarté : un répartiteur, qui serait un nouveau point de panne. L'essai sur trois vrais nœuds a montré qu'un nœud vivant peut attendre
 le nœud mort plusieurs minutes : sans le délai de 20 secondes, la première lecture prenait 300 secondes.
+
+## 25. Lot 5 : états partagés entre instances (31/12/2026)
+
+Constats A5, A6, A7, A10, A15 et A17 de la section 3.1.
+
+- **A5, A6** : table `reperes_instance` (migration 0056), un usage, une clé, une date, sans contenu. Un jeton de déconnexion déjà reçu est
+  gardé dix minutes sous forme d'empreinte ; son inscription est validée avec la fermeture des sessions. Le premier report d'une saisie
+  de portail y est daté : le délai de 24 heures est commun aux workers et survit à un redémarrage.
+- **A7** : le relevé du parc d'un client prend un verrou consultatif de transaction. Une demande faite pendant un relevé sur une autre
+  instance reçoit 409. Écarté : le bail de la tâche, qui vaudrait pour tous les clients à la fois.
+- **A10** : les baux des tâches se comparent à l'heure de PostgreSQL. Une machine en avance de dix minutes ne reprend plus un bail tenu.
+- **A17** : « État du système » affiche l'écart entre l'horloge de l'instance qui répond et celle de la base, en rouge au-delà de deux
+  secondes. L'heure des machines reste à synchroniser (NTP) : sessions, codes TOTP et dates du journal suivent celle du processus.
+- **A15** : consignes périmées retirées de `keryx/config.py`.

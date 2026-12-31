@@ -24,6 +24,7 @@ from sqlalchemy.orm import object_session
 from . import audit, portee
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
+from .db import verrou_essaye
 from .ids import as_utc, rfc3339, utcnow
 from .ingest import AlertRejected, ingest_alert
 from .models import Tenant, Ticket, User, WazuhAgent, WazuhAgentEvent
@@ -41,6 +42,9 @@ class ImportanceIn(BaseModel):
 OPEN = ("nouveau", "en_evaluation", "en_reponse")
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
+
+
+VERROU_RELEVE = 0x6B7270      # classe des verrous consultatifs du relevé du parc (PostgreSQL)
 
 
 def tenant_lock(tenant_id: str) -> threading.Lock:
@@ -129,6 +133,8 @@ def poll_all(session_factory, settings, box) -> int:
             with portee.session_systeme(session_factory, "relevé du parc d'agents") as db:
                 t = db.get(Tenant, tid)
                 if t is None or not wa.api_configured(t):
+                    continue
+                if not verrou_essaye(db, VERROU_RELEVE, tid):       # relevé demandé en ce moment sur une autre instance
                     continue
                 refresh_tenant(db, settings, box, t)
                 db.commit()
@@ -327,6 +333,9 @@ def register(app, ctx) -> None:
         if not lock.acquire(timeout=40):
             raise HTTPException(409, "Un relevé est déjà en cours pour ce client.")
         try:
+            # Entre instances, ou entre l'API et le worker : le verrou est rendu avec la transaction.
+            if not verrou_essaye(db, VERROU_RELEVE, tenant.id):
+                raise HTTPException(409, "Un relevé est déjà en cours pour ce client.")
             result = refresh_tenant(db, settings, box, tenant)
             audit.record(db, user.username, "parc.refresh", "tenant", tenant.key, tenant.id,
                          {k: v for k, v in result.items() if k != "erreur"} | ({"echec": True} if "erreur" in result else {}))

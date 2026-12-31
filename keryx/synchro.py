@@ -43,6 +43,7 @@ from .models import (
     Notification,
     Portail,
     PortailMesure,
+    RepereInstance,
     SaisieRejouee,
     SyncFile,
     SyncVersion,
@@ -70,7 +71,6 @@ FENETRE_FILE = timedelta(minutes=5)
 # Rejeu d'une saisie refusé par une panne de la console (5xx, 429) : la saisie reste en attente sur le portail et est
 # réessayée à chaque cycle, pendant ce délai au plus ; ensuite, le refus est définitif.
 REPORT_MAX = timedelta(hours=24)
-REPORTS_SUIVIS = 10_000
 # Contenu d'une pièce rapatriée : borne de lecture au-delà de la taille maximale d'une pièce (enveloppe de l'archive
 # chiffrée d'un dépôt isolé), et durée maximale de la lecture.
 MARGE_FICHIER = 1024 * 1024
@@ -298,21 +298,21 @@ def _lire_fichier(http, sni: dict, saisie_id: str, settings) -> bytes:
     return contenu
 
 
-_reports: dict[tuple[str, str], datetime] = {}
+def _a_reessayer(db: DbSession, tenant_id: str, saisie_id: str) -> tuple[bool, bool]:
+    """Rejeu arrêté par une panne de la console. Rend (à réessayer, premier report). Le premier échec est gardé en base :
+    le délai est le même pour tous les workers et survit à un redémarrage (ADR-0048, section 25). L'appelant valide."""
+    cle = f"{tenant_id}:{saisie_id}"
+    repere = db.get(RepereInstance, ("saisie_reportee", cle))
+    if repere is None:
+        db.add(RepereInstance(usage="saisie_reportee", cle=cle))
+        db.flush()
+        return REPORT_MAX > timedelta(0), True
+    return utcnow() - as_utc(repere.created_at) < REPORT_MAX, False
 
 
-def _a_reessayer(tenant_id: str, saisie_id: str) -> tuple[bool, bool]:
-    """Rejeu arrêté par une panne de la console. Rend (à réessayer, premier report). Le premier échec est gardé en
-    mémoire du processus : après un redémarrage, le délai repart, ce qui prolonge les essais sans jamais les écourter."""
-    if len(_reports) >= REPORTS_SUIVIS:
-        _reports.clear()
-    cle, now = (tenant_id, saisie_id), utcnow()
-    premier = cle not in _reports
-    debut = _reports.setdefault(cle, now)
-    if now - debut < REPORT_MAX:
-        return True, premier
-    _reports.pop(cle, None)
-    return False, premier
+def _oublier_report(db: DbSession, tenant_id: str, saisie_id: str) -> None:
+    db.execute(delete(RepereInstance).where(RepereInstance.usage == "saisie_reportee",
+                                            RepereInstance.cle == f"{tenant_id}:{saisie_id}"))
 
 
 def _accuse(marque: SaisieRejouee) -> dict:
@@ -410,8 +410,8 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
                     marque.objet_id = res["id"]
                 audit.record(db, "keryx", "portail.saisie", "ticket", t.ref, tenant_id,
                              {"op": s["op"], "compte": s.get("username"), "saisie": s["id"], "saisie_le": s["created_at"]})
+                _oublier_report(db, tenant_id, s["id"])
                 db.commit()
-                _reports.pop((tenant_id, s["id"]), None)
                 accuses.append({"id": s["id"], "etat": "appliquee"})
             except HTTPException as exc:
                 db.rollback()
@@ -420,7 +420,7 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
                     # Panne de la console (stockage des pièces, antivirus…), pas un refus : rien n'est marqué, la
                     # saisie reste en attente sur le portail, qui garde le dépôt du client. Les saisies suivantes
                     # attendent aussi, pour être rejouées dans leur ordre au prochain cycle.
-                    encore, premier = _a_reessayer(tenant_id, s["id"])
+                    encore, premier = _a_reessayer(db, tenant_id, s["id"])
                     if encore:
                         log.warning("Saisie %s du portail : rejeu remis au prochain cycle (%s : %s).",
                                     s["id"], exc.status_code, motif)
@@ -440,8 +440,8 @@ def rapatrier_saisies(app, SessionLocal, settings, http, sni: dict, tenant_id: s
                 audit.record(db, "keryx", "portail.saisie_refusee", "ticket", t.ref, tenant_id,
                              {"op": s["op"], "compte": s.get("username"), "saisie": s["id"], "motif": motif})
                 db.add(_evenement_refus(t, s, motif))
+                _oublier_report(db, tenant_id, s["id"])
                 db.commit()
-                _reports.pop((tenant_id, s["id"]), None)
                 accuses.append({"id": s["id"], "etat": "refusee", "motif": motif})
         return accuses
     finally:
@@ -1064,6 +1064,9 @@ def nettoyer_file(SessionLocal) -> None:
         # Les lignes récentes restent : une ligne validée en retard, de numéro inférieur au curseur, doit encore
         # être lue par chaque portail (FENETRE_FILE).
         db.execute(delete(SyncFile).where(SyncFile.id < bas, SyncFile.created_at < utcnow() - FENETRE_FILE))
+        # Report d'une saisie que le portail ne présente plus (portail réinstallé, client détruit).
+        db.execute(delete(RepereInstance).where(RepereInstance.usage == "saisie_reportee",
+                                                RepereInstance.created_at < utcnow() - max(REPORT_MAX, timedelta(hours=1)) * 30))
         db.commit()
     finally:
         db.close()

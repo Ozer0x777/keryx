@@ -11,16 +11,15 @@ import secrets
 from datetime import timedelta
 from urllib.parse import quote
 
-import time
-
 from fastapi import Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session as DbSession
 
 from . import audit, security
 from .ids import as_utc, utcnow
-from .models import OidcFlow, Session, User
+from .models import OidcFlow, RepereInstance, Session, User
 from .oidc import Discovery, OidcError, pkce_pair
 
 FLOW_MINUTES = 10
@@ -141,9 +140,9 @@ def register(app, ctx) -> None:
         resp.delete_cookie(FLOW_COOKIE, path=FLOW_COOKIE_PATH)
         return resp
 
-    # Jetons de déconnexion déjà reçus (« jti ») : un rejeu ne ferme pas une session ouverte depuis. Mémoire du processus,
-    # 10 minutes, ce qui couvre la tolérance d'horloge et la durée de vie courte de ces jetons.
-    seen_jti: dict[str, float] = {}
+    # Jetons de déconnexion déjà reçus (« jti ») : un rejeu ne ferme pas une session ouverte depuis, quelle que soit
+    # l'instance qui le reçoit. Gardés en base, 10 minutes, ce qui couvre la tolérance d'horloge et la durée de vie courte
+    # de ces jetons (ADR-0048, section 25).
     backchannel_refus = ctx.limiter("oidc_backchannel_refus", settings.login_ip_limit, 300)
 
     @app.post("/api/v1/auth/oidc/{name}/backchannel-logout")
@@ -168,13 +167,15 @@ def register(app, ctx) -> None:
                          {"provider": name, "reason": audit._neutralize(str(exc))[:200], "ip": ip})
             commit(db)
             return JSONResponse({"error": "invalid_request"}, status_code=400, headers=no_store)
-        now = time.monotonic()
-        for k in [k for k, t in seen_jti.items() if now - t > 600]:
-            del seen_jti[k]
-        jti = str(claims["jti"])[:200]
-        if jti in seen_jti:
+        db.execute(delete(RepereInstance).where(RepereInstance.usage == "oidc_jti",
+                                                RepereInstance.created_at < utcnow() - timedelta(minutes=10)))
+        # Validé avec la fermeture des sessions, ou pas du tout : un échec laisse le jeton utilisable.
+        db.add(RepereInstance(usage="oidc_jti", cle=security.sha256(f"{name}\n{claims['jti']}")))
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
             return JSONResponse({}, status_code=200, headers=no_store)   # déjà traité : réponse identique, rien de plus
-        seen_jti[jti] = now
         sid, sub = claims.get("sid"), claims.get("sub")
         q = select(Session).where(Session.sso_provider == name)
         if isinstance(sid, str) and sid:
