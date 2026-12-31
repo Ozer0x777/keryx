@@ -34,7 +34,7 @@ function Tableau({ label, head, rows, vide }) {
     <div className="table-wrap" tabIndex={0} role="region" aria-label={label}>
       <table className="grid">
         <thead><tr>{head.map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead>
-        <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c ?? '—'}</td>)}</tr>)}</tbody>
+        <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c ?? '-'}</td>)}</tr>)}</tbody>
       </table>
     </div>
   )
@@ -61,17 +61,17 @@ export default function ReglesBulletin() {
   const regler = (p) => setParams({ client, from: debut, to: fin, ...p }, { replace: true })
   const pdf = () => track(async () => {
     downloadBlob(await api(`/bulletin-regles/${encodeURIComponent(client)}/pdf?${qs}`), `bulletin-regles-${client}-${debut}_${fin}.pdf`)
-  }, tr('Bulletin téléchargé : sa production et son empreinte sont inscrites au journal d’audit.'))
+  }, tr('Bulletin téléchargé : sa production et son hash sont inscrits à l’audit log.'))
   const registre = () => track(async () => {
     downloadBlob(await api(`/registre-regles/${encodeURIComponent(client)}?format=csv`), `registre-regles-${client}.csv`)
-  }, tr('Registre téléchargé : l’export est inscrit au journal d’audit.'))
+  }, tr('Registre téléchargé : l’export est inscrit à l’audit log.'))
   const s = b?.resume
   return (
     <>
       <header className="page-head">
         <div>
-          <h1>{tr('Bulletin d’état des règles')}</h1>
-          <p className="muted">{tr('Règles de détection créées, modifiées ou retirées chez le client, avec leur motif. À remettre au client au moins chaque mois (PDIS IV.2.1.j).')}</p>
+          <h1>{tr('Bulletin d’état des rules')}</h1>
+          <p className="muted">{tr('Rules de détection créées, modifiées ou retirées chez le client, avec leur motif. À remettre au client au moins chaque mois (PDIS IV.2.1.j).')}</p>
         </div>
         <ReglesOnglets actif="bulletin" />
       </header>
@@ -93,51 +93,51 @@ export default function ReglesBulletin() {
           <section className="card section" aria-label={tr('Synthèse')}>
             <h2>{tr('Synthèse')}</h2>
             <dl className="kv">
-              <dt>{tr('Règles de détection connues')}</dt><dd>{s.regles_connues}</dd>
-              <dt>{tr('Règles déclenchées sur la période')}</dt><dd>{s.regles_vues}</dd>
-              <dt>{tr('Règles créées / modifiées / retirées')}</dt><dd>{s.creees} / {s.modifiees} / {s.retirees}</dd>
-              <dt>{tr('Règles vues pour la première fois')}</dt><dd>{s.nouvelles_regles}</dd>
-              <dt>{tr('Réglages en service')}</dt><dd>{s.reglages_en_service}</dd>
-              <dt>{tr('Réglages en cours d’examen')}</dt><dd>{s.reglages_en_cours}</dd>
-              <dt>{tr('Délai moyen après une demande du client')}</dt><dd>{s.delai_demande_client_j == null ? '—' : tr('{n} j', { n: s.delai_demande_client_j })}</dd>
-              <dt>{tr('Version du jeu de règles')}</dt><dd className="mono">{b.version_regles || '—'}</dd>
+              <dt>{tr('Rules de détection connues')}</dt><dd>{s.regles_connues}</dd>
+              <dt>{tr('Rules déclenchées sur la période')}</dt><dd>{s.regles_vues}</dd>
+              <dt>{tr('Rules créées / modifiées / retirées')}</dt><dd>{s.creees} / {s.modifiees} / {s.retirees}</dd>
+              <dt>{tr('Rules vues pour la première fois')}</dt><dd>{s.nouvelles_regles}</dd>
+              <dt>{tr('Tunings en service')}</dt><dd>{s.reglages_en_service}</dd>
+              <dt>{tr('Tunings en cours d’examen')}</dt><dd>{s.reglages_en_cours}</dd>
+              <dt>{tr('Délai moyen après une demande du client')}</dt><dd>{s.delai_demande_client_j == null ? '-' : tr('{n} j', { n: s.delai_demande_client_j })}</dd>
+              <dt>{tr('Version du jeu de rules')}</dt><dd className="mono">{b.version_regles || '-'}</dd>
             </dl>
             <div className="row wrap gap">
               <button type="button" className="primary" onClick={pdf}>{tr('Télécharger le bulletin (PDF)')}</button>
-              <button type="button" onClick={registre}>{tr('Registre des règles (CSV)')}</button>
+              <button type="button" onClick={registre}>{tr('Registre des rules (CSV)')}</button>
             </div>
             <ActionStatus state={status} />
-            <p className="field-hint">{tr('Le bulletin est destiné au client et marqué TLP:AMBER : les motifs des réglages y figurent tels qu’ils ont été écrits.')}</p>
+            <p className="field-hint">{tr('Le bulletin est destiné au client et marqué TLP:AMBER : les motifs des tunings y figurent tels qu’ils ont été écrits.')}</p>
           </section>
-          <section className="card section" aria-label={tr('Règles créées, modifiées ou retirées')}>
-            <h2>{tr('Règles créées, modifiées ou retirées ({n})', { n: b.changements.length })}</h2>
+          <section className="card section" aria-label={tr('Rules créées, modifiées ou retirées')}>
+            <h2>{tr('Rules créées, modifiées ou retirées ({n})', { n: b.changements.length })}</h2>
             {Object.keys(s.par_origine).length > 0 && (
               <Tableau label={tr('Par origine')} head={[tr('Origine'), tr('Créées'), tr('Modifiées'), tr('Retirées')]}
                 rows={Object.entries(s.par_origine).map(([k, v]) => [ORIGINES[k] || k, v.creees, v.modifiees, v.retirees])} vide="" />
             )}
-            <Tableau label={tr('Changements de la période')} vide={tr('Aucune règle créée, modifiée ou retirée sur la période.')}
-              head={[tr('Date'), tr('Règle'), tr('Effet'), tr('Réglage'), tr('Type'), tr('Origine'), tr('Motif')]}
+            <Tableau label={tr('Changements de la période')} vide={tr('Aucune rule créée, modifiée ou retirée sur la période.')}
+              head={[tr('Date'), tr('Rule'), tr('Effet'), tr('Tuning'), tr('Type'), tr('Origine'), tr('Motif')]}
               rows={b.changements.map((x) => [<span key="d" className="mono small">{formatUtc(x.date)}</span>,
-                <span key="r"><span className="mono">{x.regle || '—'}</span> <span translate="no">{x.description}</span></span>, EFFETS[x.effet],
+                <span key="r"><span className="mono">{x.regle || '-'}</span> <span translate="no">{x.description}</span></span>, EFFETS[x.effet],
                 <span key="g">{lien(x.reglage)} · {EVENEMENTS[x.evenement]}</span>, TYPES[x.type], ORIGINES[x.origine], <span key="m" translate="no">{x.motif}</span>])} />
           </section>
-          <section className="card section" aria-label={tr('Règles vues pour la première fois')}>
-            <h2>{tr('Règles vues pour la première fois ({n})', { n: b.nouvelles_regles.length })}</h2>
-            <Tableau label={tr('Nouvelles règles')} vide={tr('Aucune.')} head={[tr('Règle'), tr('Description'), tr('Niveau'), tr('Première alerte')]}
+          <section className="card section" aria-label={tr('Rules vues pour la première fois')}>
+            <h2>{tr('Rules vues pour la première fois ({n})', { n: b.nouvelles_regles.length })}</h2>
+            <Tableau label={tr('Nouvelles rules')} vide={tr('Aucune.')} head={[tr('Rule'), tr('Description'), tr('Niveau'), tr('Première alerte')]}
               rows={b.nouvelles_regles.map((n) => [<span key="r" className="mono">{n.regle}</span>, <span key="t" translate="no">{n.description}</span>, n.niveau, <span key="d" className="mono small">{formatUtc(n.premiere_vue_at)}</span>])} />
           </section>
-          <section className="card section" aria-label={tr('Réglages en service')}>
-            <h2>{tr('Réglages en service ({n})', { n: b.en_service.length })}</h2>
-            <Tableau label={tr('Réglages en service')} vide={tr('Aucun.')} head={[tr('Réglage'), tr('Règle'), tr('Type'), tr('Application'), tr('Depuis'), tr('Fin'), tr('Alertes écartées')]}
-              rows={b.en_service.map((x) => [lien(x.reglage), <span key="r" className="mono">{x.regle || '—'}</span>, TYPES[x.type], APPLICATIONS[x.application],
-                <span key="d" className="mono small">{formatUtc(x.depuis)}</span>, x.fin ? <span key="f" className="mono small">{formatUtc(x.fin)}</span> : '—', x.alertes_ecartees])} />
+          <section className="card section" aria-label={tr('Tunings en service')}>
+            <h2>{tr('Tunings en service ({n})', { n: b.en_service.length })}</h2>
+            <Tableau label={tr('Tunings en service')} vide={tr('Aucun.')} head={[tr('Tuning'), tr('Rule'), tr('Type'), tr('Application'), tr('Depuis'), tr('Fin'), tr('Alertes écartées')]}
+              rows={b.en_service.map((x) => [lien(x.reglage), <span key="r" className="mono">{x.regle || '-'}</span>, TYPES[x.type], APPLICATIONS[x.application],
+                <span key="d" className="mono small">{formatUtc(x.depuis)}</span>, x.fin ? <span key="f" className="mono small">{formatUtc(x.fin)}</span> : '-', x.alertes_ecartees])} />
             <h3>{tr('En cours d’examen ({n})', { n: b.en_cours.length })}</h3>
-            <Tableau label={tr('Réglages en cours')} vide={tr('Aucun.')} head={[tr('Réglage'), tr('Règle'), tr('Type'), tr('État'), tr('Origine')]}
-              rows={b.en_cours.map((x) => [lien(x.reglage), <span key="r" className="mono">{x.regle || '—'}</span>, TYPES[x.type], STATUTS[x.statut].label, ORIGINES[x.origine]])} />
+            <Tableau label={tr('Tunings en cours')} vide={tr('Aucun.')} head={[tr('Tuning'), tr('Rule'), tr('Type'), tr('État'), tr('Origine')]}
+              rows={b.en_cours.map((x) => [lien(x.reglage), <span key="r" className="mono">{x.regle || '-'}</span>, TYPES[x.type], STATUTS[x.statut].label, ORIGINES[x.origine]])} />
           </section>
-          <section className="card section" aria-label={tr('Les 20 règles les plus déclenchées')}>
-            <h2>{tr('Les 20 règles les plus déclenchées')}</h2>
-            <Tableau label={tr('Règles les plus déclenchées')} vide={tr('Aucune alerte sur la période.')} head={[tr('Règle'), tr('Description'), tr('Alertes')]}
+          <section className="card section" aria-label={tr('Les 20 rules les plus déclenchées')}>
+            <h2>{tr('Les 20 rules les plus déclenchées')}</h2>
+            <Tableau label={tr('Rules les plus déclenchées')} vide={tr('Aucune alerte sur la période.')} head={[tr('Rule'), tr('Description'), tr('Alertes')]}
               rows={b.plus_declenchees.map((x) => [<span key="r" className="mono">{x.regle}</span>, <span key="t" translate="no">{x.description}</span>, x.alertes])} />
           </section>
         </>

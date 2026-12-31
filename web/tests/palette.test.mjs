@@ -15,7 +15,7 @@ test('preuve : le champ et sa valeur complète avant le reste ; rien de plus qua
 })
 
 test('commandes : filtrées par mots, sans accents ; toutes gardées quand aucune ne correspond', () => {
-  const c = [{ texte: "M'assigner le ticket sélectionné" }, { texte: 'Qualifier en faux positif' }]
+  const c = [{ texte: "M'assigner le ticket sélectionné" }, { texte: 'Qualifier en false positive' }]
   assert.deepEqual(commandesPour(c, 'selectionne'), [c[0]])
   assert.equal(commandesPour(c, '185.220').length, 2)
   assert.equal(commandesPour(c, '').length, 2)

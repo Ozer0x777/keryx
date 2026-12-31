@@ -49,7 +49,7 @@ test('vue : tâches actives seulement, processus du bail ou du dernier passage, 
   assert.equal(vue.coupees, 1)
   assert.equal(vue.retards, 1)
   assert.equal(vue.echecs, 1)
-  assert.equal(vue.actives[0].libelle, 'Astreinte : escalade et relance')
+  assert.equal(vue.actives[0].libelle, 'On-call : escalation et relance')
   assert.equal(vue.actives[0].processus, 'keryx:7:worker')
   assert.equal(vue.actives[1].processus, 'keryx:9:worker')
   assert.deepEqual(vue.actives[2].erreur, { texte: 'EnvoiSyslogRefuse', date: '2026-12-23T10:01:00Z' })

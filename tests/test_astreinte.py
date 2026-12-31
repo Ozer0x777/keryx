@@ -141,7 +141,7 @@ def test_astreinte_puis_une_seule_escalade(app, db, world, alert, hook, settings
     assert astreinte.tick(_factory(app), settings, now=later + timedelta(hours=1))["escalades"] == 0
     assert len(hook.requests) == 2 and hook.requests[1]["path"] == "/hooks/escalade"
     text = hook.json()["text"]
-    assert text.startswith("[Keryx] ESCALADE") and ref in text and "10 min" in text and set(hook.json()) == {"text"}
+    assert text.startswith("[Keryx] ESCALATION") and ref in text and "10 min" in text and set(hook.json()) == {"text"}
     db.rollback()
     ev = db.scalars(select(TicketEvent).where(TicketEvent.action == "escalade")).one()
     assert ev.actor == "keryx" and not ev.visible_client and ev.details["delai_minutes"] == 10
@@ -226,7 +226,7 @@ def test_astreinte_et_escalade_par_courriel(app, db, world, alert, smtp, setting
     ref = ingest(app, world["keys"]["ACME"], alert(ALERT_CRITICAL)).json()["ticket"]
     mails = [x for x in smtp.sent if x["To"] == "astreinte@soc.example"]
     assert len(mails) == 1
-    assert mails[0]["Subject"] == f"[Keryx] Astreinte {ref} (Critique, ACME) : nouveau ticket"
+    assert mails[0]["Subject"] == f"[Keryx] On-call {ref} (Critical, ACME) : nouveau ticket"
     corps = mails[0].get_content()
     assert f"https://keryx.local/tickets/{ref}" in corps and "Correlated exfiltration" not in corps     # pas le titre
     n = db.scalars(select(Notification).where(Notification.motif == "astreinte")).one()
@@ -234,7 +234,7 @@ def test_astreinte_et_escalade_par_courriel(app, db, world, alert, smtp, setting
     t = _ticket(db, ref)
     assert astreinte.tick(_factory(app), settings, now=t.astreinte_at + timedelta(minutes=16))["escalades"] == 1
     chef = [x for x in smtp.sent if x["To"] == "chef@soc.example"]
-    assert len(chef) == 1 and chef[0]["Subject"].startswith(f"[Keryx] ESCALADE {ref} (Critique, ACME)")
+    assert len(chef) == 1 and chef[0]["Subject"].startswith(f"[Keryx] ESCALATION {ref} (Critical, ACME)")
     assert "15 min" in chef[0]["Subject"]
 
 
@@ -263,6 +263,6 @@ def test_format_teams(app, db, world, alert, hook):
     att = body["attachments"][0]
     assert att["contentType"] == "application/vnd.microsoft.card.adaptive"
     card = att["content"]
-    assert card["type"] == "AdaptiveCard" and card["body"][0]["text"] == "[Keryx] Astreinte" and ref in card["body"][1]["text"]
+    assert card["type"] == "AdaptiveCard" and card["body"][0]["text"] == "[Keryx] On-call" and ref in card["body"][1]["text"]
     assert card["actions"] == [{"type": "Action.OpenUrl", "title": "Ouvrir dans Keryx", "url": f"https://keryx.local/tickets/{ref}"}]
     assert "Correlated exfiltration" not in json.dumps(body)        # minimisation : pas de titre par défaut

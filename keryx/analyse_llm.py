@@ -991,6 +991,7 @@ def _purger(obj, garde=frozenset()):
 
 _CONTROLES = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
 _LIEN = re.compile(r"\b(https?|ftp)://", re.IGNORECASE)
+TIRET_CADRATIN = "\u2014"       # souvent employé par les modèles, jamais affiché par Keryx
 
 
 def _texte_sur(valeur, limite: int, liens: bool = True) -> str:
@@ -1004,7 +1005,7 @@ def _texte_sur(valeur, limite: int, liens: bool = True) -> str:
     texte = MARQUEURS.sub(_marque, texte)
     if not liens:
         texte = _LIEN.sub(lambda m: {"http": "hxxp", "https": "hxxps", "ftp": "fxp"}[m.group(1).lower()] + "://", texte)
-    return texte.strip()[:limite]
+    return texte.replace(TIRET_CADRATIN, "-").strip()[:limite]
 
 
 def contenu_reponse(rep) -> tuple[str, str | None, int | None, bool]:
@@ -1173,7 +1174,7 @@ def champs_alertes(db: DbSession, t: Ticket, par_alerte: list[dict[str, list[str
 
 def _norm(s: str) -> str:
     """Minuscules, antislashs doublés ramenés à un seul, espaces réduites : compare une valeur d'alerte à un fait écrit."""
-    return re.sub(r"\s+", " ", s.lower().replace("\\\\", "\\")).strip()
+    return re.sub(r"\s+", " ", s.lower().replace("\\\\", "\\").replace(TIRET_CADRATIN, "-")).strip()
 
 
 def verifier_faits(faits: list[dict], champs: dict[str, list[str]]) -> int:

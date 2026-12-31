@@ -6,7 +6,7 @@ export const SORTS = ['created', 'updated', 'last_seen', 'detected', 'ref', 'sta
 export const SEVERITIES = ['Critique', 'Élevée', 'Moyenne', 'Faible']   // ordre de tri métier, du plus grave au moins grave
 export const PERIODES = { '1h': 3600, '24h': 86400, '7j': 7 * 86400, '30j': 30 * 86400 }   // fenêtres glissantes, en secondes
 export const TRI_EQUIPE = { sort: 'last_seen', order: 'desc' }            // file de l'équipe : dernière occurrence d'abord (ADR-0050)
-export const GROUPES = { regle: 'Règle', machine: 'Machine', client: 'Client' }   // « Regrouper par » (ADR-0052)
+export const GROUPES = { regle: 'Rule', machine: 'Machine', client: 'Client' }   // « Regrouper par » (ADR-0052)
 export const PER_PAGE = ['25', '50', '100']                              // tickets par page (l'API en accepte 500 au plus)
 export const OPEN_STATUSES = 'nouveau,en_evaluation,en_reponse'
 export const TO_QUALIFY = 'nouveau,en_evaluation'
@@ -57,10 +57,12 @@ export function resumeCriticite(liste) {
 const HORS_FILTRE = ['sort', 'order', 'groupe', 'page', 'per_page']
 export const filtreActif = (f) => Object.keys(DEFAULTS).some((k) => !HORS_FILTRE.includes(k) && f[k] !== DEFAULTS[k])
 
-// Titre affiché sans la machine, qui a sa colonne : l'ingestion écrit « description — machine ».
+// Titre affiché sans la machine, qui a sa colonne : l'ingestion écrit « description - machine ». Les tickets d'avant la
+// 0.23 gardent leur titre avec un tiret cadratin (\u{2014}).
 export function titreSansMachine(t) {
-  const fin = ` — ${t.agent_name || 'agent inconnu'}`
-  return t.title.endsWith(fin) && t.title.length > fin.length ? t.title.slice(0, -fin.length) : t.title
+  const agent = t.agent_name || 'agent inconnu'
+  const fin = [` - ${agent}`, ` \u{2014} ${agent}`].find((x) => t.title.endsWith(x))
+  return fin && t.title.length > fin.length ? t.title.slice(0, -fin.length) : t.title
 }
 
 // Tickets de la page rassemblés par règle, machine ou client, dans l'ordre de la file : [{ cle, nom, items }]. Une machine
@@ -75,7 +77,7 @@ export function grouper(items, par) {
   const m = new Map()
   for (const t of items) {
     const [cle, nom] = nature(t)
-    if (!m.has(cle)) m.set(cle, { cle, nom: nom || '—', items: [] })
+    if (!m.has(cle)) m.set(cle, { cle, nom: nom || '-', items: [] })
     m.get(cle).items.push(t)
   }
   return [...m.values()]

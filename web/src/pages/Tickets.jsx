@@ -10,6 +10,7 @@ import { BarreFiltres, MenuColonnes, MenuGroupes, TableEquipe } from '../compone
 import Menu from '../components/Menu.jsx'
 import Pager from '../components/Pager.jsx'
 import ShortcutsHelp from '../components/ShortcutsHelp.jsx'
+import VueTickets from '../components/VueTickets.jsx'
 import { useShortcuts } from '../shortcuts.js'
 import { COLONNES, garderColonnes, lireColonnes } from '../colonnes.js'
 import { utcClock } from '../dates.js'
@@ -27,18 +28,18 @@ const VIEWS = [['Tous', ''], ['Mes tickets', 'me'], ['Non assignés', 'none']]
 // Les nombres viennent du point d'API de comptage (/tickets/counts), calculés par le serveur sur tous les tickets
 // visibles : le relevé de la file ne recharge plus 500 tickets pour les compter.
 const CARDS = [
-  { label: 'Critiques non assignés', hint: 'ouverts, personne dessus', patch: { critical_unassigned: true }, count: (c) => c.critical_unassigned, hot: true },
+  { label: 'Critical non assignés', hint: 'ouverts, personne dessus', patch: { critical_unassigned: true }, count: (c) => c.critical_unassigned, hot: true },
   { label: 'En retard', hint: 'échéance dépassée', patch: { overdue: true }, count: (c) => c.overdue, hot: true },
   { label: 'À qualifier', hint: 'nouveaux ou en évaluation', patch: { status: TO_QUALIFY }, count: (c) => c.by_status.nouveau + c.by_status.en_evaluation },
-  { label: 'En réponse', hint: 'confinement / éradication', patch: { status: 'en_reponse' }, count: (c) => c.by_status.en_reponse },
-  { label: 'Critiques ouverts', hint: 'gravité ou criticité', patch: { status: OPEN_STATUSES, severity: 'Critique' }, count: (c) => c.open_by_severity.Critique },
-  { label: 'REX en attente', hint: 'obligatoire si Élevée ou Critique', patch: { rex_en_attente: true }, count: (c) => c.rex_en_attente },
+  { label: 'En réponse', hint: 'containment / éradication', patch: { status: 'en_reponse' }, count: (c) => c.by_status.en_reponse },
+  { label: 'Critical ouverts', hint: 'severity ou criticality', patch: { status: OPEN_STATUSES, severity: 'Critique' }, count: (c) => c.open_by_severity.Critique },
+  { label: 'Post-mortem en attente', hint: 'obligatoire si High ou Critical', patch: { rex_en_attente: true }, count: (c) => c.rex_en_attente },
 ]
 // Vues de priorisation (ADR-0025) : ce qui demande une action de l'équipe. Chacune a son propre critère, calculé par le
 // serveur ; aucune ne modifie la vue d'assigné (Tous, Mes tickets, Non assignés).
 const PRIORITIES = [
   { label: 'En attente du client', hint: 'sa réponse n\'est pas arrivée', patch: { awaiting_client: true }, count: (c) => c.awaiting_client },
-  { label: 'Dossiers incomplets', hint: 'gravité, assigné ou synthèse manquants', patch: { incomplete: true }, count: (c) => c.incomplete },
+  { label: 'Dossiers incomplets', hint: 'severity, assigné ou synthèse manquants', patch: { incomplete: true }, count: (c) => c.incomplete },
 ]
 
 function SortHeader({ label, col, filters, set, className }) {
@@ -242,7 +243,7 @@ export default function Tickets() {
   }, [representants])
 
   const statusChoices = [
-    ['', tr('Tous')], [OPEN_STATUSES, tr('Ouverts')], [TO_QUALIFY, tr('À qualifier')], ['cloture,faux_positif', tr('Clôturés et faux positifs')],
+    ['', tr('Tous')], [OPEN_STATUSES, tr('Ouverts')], [TO_QUALIFY, tr('À qualifier')], ['cloture,faux_positif', tr('Clôturés et false positives')],
     ...Object.entries(STATUS).map(([k, v]) => [k, v.label]),
   ]
   const multi = me.clients.length > 1
@@ -264,10 +265,11 @@ export default function Tickets() {
       ) : (
         <header className="file-tete">
           <h1>{tr('Tickets')}</h1>
+          <VueTickets filtres={filters} />
           <form className="file-recherche" role="search" onSubmit={(e) => { e.preventDefault(); set({ q: draftQ.trim() }) }}>
             <input type="search" aria-label={tr('Recherche')} value={draftQ} onChange={(e) => setDraftQ(e.target.value)}
               placeholder={tr('Rechercher un ticket, une machine, une IP…')}
-              title={tr('Par champ : ip:, hote:, agent:, regle:, compte:, hash:, domaine:, ref: ; ou texte libre (titre, description, alerte brute, commentaires).')} />
+              title={tr('Par champ : ip:, hote:, agent:, regle:, compte:, hash:, domaine:, ref: ; ou texte libre (titre, description, raw alert, commentaires).')} />
             <button type="button" className="ouvre-palette" onClick={() => window.dispatchEvent(new Event('keryx:palette'))}><span className="sr-only">{tr('Recherche et commandes')} </span><kbd>Ctrl</kbd> <kbd>K</kbd></button>
           </form>
           <div className="file-outils">
@@ -329,7 +331,7 @@ export default function Tickets() {
         <form className="filter grow" role="search" onSubmit={(e) => { e.preventDefault(); set({ q: draftQ.trim() }) }}>
           <label>{tr('Recherche')}
             <input type="search" value={draftQ} onChange={(e) => setDraftQ(e.target.value)}
-              placeholder={tr('Titre, règle, agent, IP, commentaire…')} />
+              placeholder={tr('Titre, rule, agent, IP, commentaire…')} />
           </label>
         </form>
         <label className="filter">{tr('Statut')}
@@ -338,8 +340,8 @@ export default function Tickets() {
             {!statusChoices.some(([k]) => k === filters.status) && <option value={filters.status}>{filters.status}</option>}
           </select>
         </label>
-        <label className="filter">{tr('Gravité')}
-          <select value={filters.severity} onChange={(e) => set({ severity: e.target.value })} title={tr('Gravité qualifiée ou, à défaut, criticité initiale')}>
+        <label className="filter">{tr('Severity')}
+          <select value={filters.severity} onChange={(e) => set({ severity: e.target.value })} title={tr('Severity qualifiée ou, à défaut, criticality initiale')}>
             <option value="">{tr('Toutes')}</option>
             {SEVERITIES.map((s) => <option key={s} value={s}>{tr(s)}</option>)}
           </select>
@@ -386,7 +388,7 @@ export default function Tickets() {
       )}
 
       <div className="table-wrap card">
-        {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['j', tr('Ticket suivant')], ['k', tr('Ticket précédent')], ['Entrée', tr('Ouvrir le ticket')], ['g', tr('Regrouper par règle')], ['a', tr('Prendre le ticket')], ['f', tr('Qualifier en faux positif')], ['Ctrl+K, /', tr('Recherche et commandes')], ['?', tr('Cette aide')]]} />}
+        {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['j', tr('Ticket suivant')], ['k', tr('Ticket précédent')], ['Entrée', tr('Ouvrir le ticket')], ['g', tr('Regrouper par rule')], ['a', tr('Prendre le ticket')], ['f', tr('Qualifier en false positive')], ['Ctrl+K, /', tr('Recherche et commandes')], ['?', tr('Cette aide')]]} />}
         {isClient && items?.length > 0 && <p className="muted small marking-note">{tr('Marquage de vos incidents : {tlp}, sauf mention contraire sur la ligne.', { tlp: tlpCourant })}</p>}
         {!isClient ? (
           <TableEquipe items={items} filters={filters} set={set} reset={() => apply(base)} picked={picked} toggle={toggle} toggleAll={toggleAll}
@@ -421,7 +423,7 @@ export default function Tickets() {
         <Pager info={pages} label={tr('Pages de la liste')} onPage={goPage} perPage={filters.per_page}
           perPageOptions={PER_PAGE} onPerPage={(v) => set({ per_page: v })} perPageLabel={tr('Tickets par page')} />
       )}
-      {isClient && <p className="muted small">{tr('Criticité initiale calculée depuis le niveau de règle Wazuh · gravité fixée à la qualification.')}</p>}
+      {isClient && <p className="muted small">{tr('Criticality initiale calculée depuis le niveau de rule Wazuh · severity fixée à la qualification.')}</p>}
     </>
   )
 }

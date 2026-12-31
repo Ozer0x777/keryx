@@ -30,7 +30,7 @@ def _session(compte: str, delai: float = 60.0) -> w5.Session:
     ca = os.environ.get("KERYX_TEST_WAZUH5_CA")
     cfg = wa.ApiConfig(endpoint=wz.parse_indexer_url(URL, True), username=ident, password=secret, tls_verify=bool(ca),
                        ca_pem=open(ca).read() if ca else None, allow_loopback=True)
-    return w5.Session(cfg, delai, "d'écriture des règles" if compte != "LECTURE" else "de lecture")
+    return w5.Session(cfg, delai, "d'écriture des rules" if compte != "LECTURE" else "de lecture")
 
 
 def R(n, type="exception", **definition):

@@ -23,7 +23,7 @@ from .config import MIN_RETENTION_MONTHS, Settings
 from .models import TERMINAL_STATUSES, AlerteEcartee, AnalyseLlm, LogAnalyse, Observable, RawAlert, SystemSetting, Tenant, Ticket
 
 SETTING_KEY = "retention_months"
-MENTION_PURGE = "[contenu retiré à l'échéance de la durée de conservation des alertes brutes]"
+MENTION_PURGE = "[contenu retiré à l'échéance de la durée de conservation des raw alerts]"
 
 
 def default_months(db: DbSession, settings: Settings) -> tuple[int, str]:

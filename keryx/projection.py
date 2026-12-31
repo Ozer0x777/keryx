@@ -325,7 +325,7 @@ def poser_contenu(db: DbSession, settings, oid: str, data: bytes) -> None:
     if a is None:
         raise ValueError("Pièce inconnue.")
     if hashlib.sha256(data).hexdigest() != a.sha256:
-        raise ValueError("Empreinte du contenu différente de celle du registre.")
+        raise ValueError("Hash du contenu différent de celle du registre.")
     if a.storage_name:
         att.destroy(settings, a.storage_name, False)
     a.storage_name = att.store(settings, data, False)

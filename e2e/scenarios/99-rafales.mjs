@@ -8,7 +8,7 @@ export default async ({ BASE, check, login, stack }) => {
   const m = await login('analyste')
   await m.goto(`${BASE}/tickets`)
   const bandeau = m.getByTestId('rafales')
-  check(await eventually(async () => (await bandeau.innerText()).includes('règle 100991, 21 tickets')), 'bandeau : client, règle et nombre')
+  check(await eventually(async () => (await bandeau.innerText()).includes('rule 100991, 21 tickets')), 'bandeau : client, règle et nombre')
   await bandeau.getByRole('link', { name: /100991/ }).click()
   check(await eventually(async () => new URL(m.url()).searchParams.get('regle') === '100991'), 'lien : file filtrée sur la règle')
   check(m.errors.length === 0, 'aucune erreur JavaScript')

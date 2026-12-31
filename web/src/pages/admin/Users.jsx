@@ -66,9 +66,9 @@ function EditUser({ user, clients, self, onSaved, onClose }) {
           {errors.name && <p className="field-error" id={`${uid}-ne`}>{errors.name}</p>}
         </div>
         <div className="field">
-          <label htmlFor={`${uid}-e`}>{tr("Courriel")}</label>
-          <input id={`${uid}-e`} type="email" value={user.email || ''} placeholder={tr('Aucun courriel')} readOnly aria-describedby={`${uid}-eh`} />
-          <p className="field-hint" id={`${uid}-eh`}>{tr("Non modifiable : le courriel sert de clé de liaison à l'identité SSO du compte.")}</p>
+          <label htmlFor={`${uid}-e`}>{tr("Mail")}</label>
+          <input id={`${uid}-e`} type="email" value={user.email || ''} placeholder={tr('Aucun mail')} readOnly aria-describedby={`${uid}-eh`} />
+          <p className="field-hint" id={`${uid}-eh`}>{tr("Non modifiable : le mail sert de clé de liaison à l'identité SSO du compte.")}</p>
         </div>
         <div className="field">
           <label htmlFor={`${uid}-r`}>{tr("Rôle")}</label>
@@ -87,7 +87,7 @@ function EditUser({ user, clients, self, onSaved, onClose }) {
             {clients.length === 0 && <p className="muted small">{tr("Aucun client n'existe encore.")}</p>}
             {clients.map((c) => (
               <label key={c.key} className="check">
-                <input type={single ? 'radio' : 'checkbox'} name="clients" value={c.key} checked={picked.includes(c.key)} onChange={() => togglePick(c.key)} /> {c.key} — {c.name}
+                <input type={single ? 'radio' : 'checkbox'} name="clients" value={c.key} checked={picked.includes(c.key)} onChange={() => togglePick(c.key)} /> {c.key} - {c.name}
               </label>
             ))}
             {errors.clients && <p className="field-error" id={`${uid}-ce`}>{errors.clients}</p>}
@@ -134,7 +134,7 @@ export default function Users() {
   // Code d'activation : envoyé par courriel au titulaire quand c'est possible (l'Admin ne le voit pas) ; sinon affiché
   // une seule fois, dans l'encart des secrets à usage unique, pour être transmis hors bande.
   const grant = (r, base) => {
-    if (r.activation === 'courriel') { setSecret(null); return `${base} ${tr("Le code d'activation a été envoyé par courriel au titulaire.")}` }
+    if (r.activation === 'courriel') { setSecret(null); return `${base} ${tr("Le code d'activation a été envoyé par mail au titulaire.")}` }
     setSecret({ title: tr("Code d'activation de {u}", { u: r.username }), items: [[tr("Code d'activation (valable 72 h, à transmettre hors bande)"), r.enrollment_code]] })
     return `${base} ${tr("Le code d'activation est affiché ci-dessous, une seule fois.")}`
   }
@@ -149,7 +149,7 @@ export default function Users() {
       role, clients: role === 'admin' ? [] : picked, password: fd.get('password') } }), tr('Compte créé.'))
     if (r) {
       setForm(null)
-      setMsg(grant(r, tr('Compte {u} créé. Transmettez-lui son mot de passe temporaire par un canal sûr : il activera lui-même sa double authentification à sa première connexion.', { u: r.username })))
+      setMsg(grant(r, tr('Compte {u} créé. Transmettez-lui son password temporaire par un canal sûr : il activera lui-même sa double authentification à sa première connexion.', { u: r.username })))
     }
   }
 
@@ -161,21 +161,21 @@ export default function Users() {
       confirm: tr('Réinitialiser la 2FA'), danger: true,
       action: () => api(`${path(u)}/reset-2fa`, { method: 'POST' }),
     })
-    if (r) await done(grant(r.result, tr("2FA de {u} réinitialisée : l'utilisateur la réenrôlera à sa prochaine connexion (définissez-lui un mot de passe temporaire si besoin).", { u: u.username })))
+    if (r) await done(grant(r.result, tr("2FA de {u} réinitialisée : l'utilisateur la réenrôlera à sa prochaine connexion (définissez-lui un password temporaire si besoin).", { u: u.username })))
   }
   const resetPwd = async (u) => {
     const r = await ask({
-      title: tr('Définir un nouveau mot de passe pour {u}', { u: u.username }),
-      body: <p>{tr("Ses sessions ouvertes sont fermées. Transmettez-lui ce mot de passe temporaire par un canal sûr.")}</p>,
+      title: tr('Définir un nouveau password pour {u}', { u: u.username }),
+      body: <p>{tr("Ses sessions ouvertes sont fermées. Transmettez-lui ce password temporaire par un canal sûr.")}</p>,
       fields: [
-        { name: 'password', type: 'password', label: tr('Nouveau mot de passe (12 caractères minimum)'), minLength: 12, maxLength: 256, autoComplete: 'new-password' },
-        { name: 'confirm', type: 'password', label: tr('Confirmer le nouveau mot de passe'), maxLength: 256, autoComplete: 'new-password',
-          validate: (v, all) => (v === all.password ? '' : tr('Les deux mots de passe ne correspondent pas.')) },
+        { name: 'password', type: 'password', label: tr('Nouveau password (12 caractères minimum)'), minLength: 12, maxLength: 256, autoComplete: 'new-password' },
+        { name: 'confirm', type: 'password', label: tr('Confirmer le nouveau password'), maxLength: 256, autoComplete: 'new-password',
+          validate: (v, all) => (v === all.password ? '' : tr('Les deux passwords ne correspondent pas.')) },
       ],
-      confirm: tr('Changer le mot de passe'),
+      confirm: tr('Changer le password'),
       action: ({ password }) => api(`${path(u)}/reset-password`, { method: 'POST', json: { password } }),
     })
-    if (r) await done(r.result.activation ? grant(r.result, tr('Mot de passe réinitialisé.')) : tr('Mot de passe réinitialisé.'))
+    if (r) await done(r.result.activation ? grant(r.result, tr('Password réinitialisé.')) : tr('Password réinitialisé.'))
   }
   const toggle = async (u) => {
     if (!u.active) { run(() => api(path(u), { method: 'PATCH', json: { active: true } }), tr('Compte réactivé.')); return }
@@ -190,7 +190,7 @@ export default function Users() {
   const unlinkSso = async (u) => {
     const r = await ask({
       title: tr("Délier l'identité SSO de {u} ?", { u: u.username }),
-      body: <p>{tr("L'identité fédérée sera liée de nouveau à sa prochaine connexion SSO, si son identifiant et son courriel vérifié correspondent.")}</p>,
+      body: <p>{tr("L'identité fédérée sera liée de nouveau à sa prochaine connexion SSO, si son identifiant et son mail vérifié correspondent.")}</p>,
       confirm: tr("Délier l'identité SSO"),
       action: () => api(`${path(u)}/unlink-sso`, { method: 'POST' }),
     })
@@ -214,13 +214,13 @@ export default function Users() {
           <div className="grid2">
             <label>{tr("Identifiant")}<input name="username" required pattern="[A-Za-z0-9._-]{3,64}" autoComplete="off" /></label>
             <label>{tr("Nom affiché")}<input name="display_name" required /></label>
-            <label>{tr("Courriel (facultatif, non modifiable ensuite)")}<input name="email" type="email" /></label>
+            <label>{tr("Mail (facultatif, non modifiable ensuite)")}<input name="email" type="email" /></label>
             <label>{tr("Rôle")}<select name="role" defaultValue="analyst">{Object.entries(ROLES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           </div>
           <fieldset className="fieldset"><legend>{tr("Clients (aucun pour un Admin, un seul pour un Client)")}</legend>
-            {clients.map((c) => <label key={c.key} className="check"><input type="checkbox" name="clients" value={c.key} /> {c.key} — {c.name}</label>)}
+            {clients.map((c) => <label key={c.key} className="check"><input type="checkbox" name="clients" value={c.key} /> {c.key} - {c.name}</label>)}
           </fieldset>
-          <label>{tr("Mot de passe initial (12 caractères minimum)")}<input name="password" type="password" minLength={12} required autoComplete="new-password" /></label>
+          <label>{tr("Password initial (12 caractères minimum)")}<input name="password" type="password" minLength={12} required autoComplete="new-password" /></label>
           <div className="row gap end"><button type="button" onClick={() => setForm(null)}>{tr("Annuler")}</button><button className="primary">{tr("Créer")}</button></div>
         </form>
       )}
@@ -233,7 +233,7 @@ export default function Users() {
             {list.rows?.map((u) => (
               <tr key={u.username}>
                 <td className="mono">{u.username}</td><td>{u.display_name}{u.email && <div className="muted small">{u.email}</div>}</td><td>{ROLES[u.role]}</td>
-                <td className="mono small">{u.clients.join(', ') || '—'}</td>
+                <td className="mono small">{u.clients.join(', ') || '-'}</td>
                 <td className="mono small">{formatUtc(u.last_login_at)}</td>
                 <td>{!u.active ? <span className="pill">{tr("Désactivé")}</span> : !u.enrolled ? <span className="pill warn">{tr("À activer")}</span> : u.locked ? <span className="pill danger">{tr("Verrouillé")}</span> : <span className="pill ok">{tr("Actif")}</span>}{u.sso && <span className="pill" title={tr("Identité fédérée liée (SSO)")} style={{ marginLeft: 6 }}>{tr("SSO")}</span>}</td>
                 <td><div className="row gap nowrap">
@@ -244,7 +244,7 @@ export default function Users() {
                     <summary className="small-btn">{tr("Plus")}<span className="sr-only"> {tr("d'actions pour {u}", { u: u.username })}</span> <span aria-hidden="true">▾</span></summary>
                     <div className="menu-list">
                       <button type="button" onClick={() => reset2fa(u)}>{tr("Réinitialiser la double authentification")}</button>
-                      <button type="button" onClick={() => resetPwd(u)}>{tr("Nouveau mot de passe")}</button>
+                      <button type="button" onClick={() => resetPwd(u)}>{tr("Nouveau password")}</button>
                       {u.sso && <button type="button" onClick={() => unlinkSso(u)}>{tr("Délier SSO")}</button>}
                       <button type="button" className="danger-text" onClick={() => toggle(u)}>{u.active ? tr('Désactiver le compte') : tr('Réactiver le compte')}</button>
                     </div>

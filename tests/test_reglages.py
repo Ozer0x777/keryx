@@ -199,7 +199,7 @@ def test_seuil_ouvre_un_reglage_a_examiner(app, db, world, alert):
     g = a.get("/api/v1/reglages/ACME-R1").json()
     assert (g["origine"], g["statut"], g["cree_par"], g["type"]) == ("seuil", "a_examiner", "keryx", "exception")
     assert sorted(p["ref"] for p in g["liste_preuves"]) == sorted(refs[:3])                  # les faux positifs
-    assert "75 % de faux positifs (3 sur 4" in g["motif"]
+    assert "75 % de false positives (3 sur 4" in g["motif"]
     assert g["historique"][0]["details"]["auto"] is True and g["historique"][0]["par"] == "keryx"
     # Pas de second réglage tant que le premier est en cours.
     assert _qualifier(a, refs[4], "faux_positif")["reglages_ouverts"] == []

@@ -345,7 +345,7 @@ def test_f6_sortie_commune_adresses_imposees(monkeypatch):
 
 # ------------------------------------------------------------------------------------------------ F7 : webhooks de discussion
 def test_f7_titre_neutralise_pour_mattermost_et_teams(settings):
-    titre = "@channel incident clos [procédure](https://evil.example/login) <!here> **gras** — srv-web-01"
+    titre = "@channel incident clos [procédure](https://evil.example/login) <!here> **gras** - srv-web-01"
     t = Ticket(ref="ACME-1", title=titre, criticite_initiale="Critique")
     tenant = Tenant(key="ACME", name="ACME")
     for kind in ("webhook_mattermost", "webhook_teams"):

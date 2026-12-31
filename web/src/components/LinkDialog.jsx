@@ -10,10 +10,10 @@ import { Severity } from './Badges.jsx'
 export const KINDS = {
   lie: { label: () => tr('Lié'), help: () => tr('Même attaque ou incidents connexes ; chacun garde son suivi.') },
   parent: { label: () => tr('Parent / enfant'), help: () => tr("Un ticket regroupe les autres (campagne, plusieurs machines) ; on travaille sur le parent.") },
-  doublon: { label: () => tr('Doublon'), help: () => tr('La même alerte en double. Proposé ensuite : fusionner et clore le doublon.') },
+  doublon: { label: () => tr('Duplicate'), help: () => tr('La même alerte en double. Proposé ensuite : fusionner et clore le duplicate.') },
 }
-const OU = { alerte: () => tr('alerte brute'), description: () => tr('description'), titre: () => tr('titre'), 'règle': () => tr('règle'),
-  agent: () => tr('agent'), commentaire: () => tr('commentaire'), ref: () => tr('référence'), regle: () => tr('règle') }
+const OU = { alerte: () => tr('raw alert'), description: () => tr('description'), titre: () => tr('titre'), 'règle': () => tr('rule'),
+  agent: () => tr('agent'), commentaire: () => tr('commentaire'), ref: () => tr('référence'), regle: () => tr('rule') }
 
 export default function LinkDialog({ t, enc, initialQuery = '', onClose, onLinked, onMerge }) {
   const ref = useRef(null)
@@ -41,10 +41,10 @@ export default function LinkDialog({ t, enc, initialQuery = '', onClose, onLinke
       : kind === 'parent' ? (sens === 'enfant_de'
         ? tr('{a} devient un enfant de {b}. Les deux tickets gardent leur statut ; le lien apparaît sur les deux fiches et au registre des actions.', { a: t.ref, b: chosen.ref })
         : tr('{a} devient le parent de {b}. Les deux tickets gardent leur statut ; le lien apparaît sur les deux fiches et au registre des actions.', { a: t.ref, b: chosen.ref }))
-        : tr('{a} est marqué doublon de {b}, sans autre changement. Pour rattacher ses alertes et ses commentaires à {b} et le clore, choisir « Fusionner ».', { a: t.ref, b: chosen.ref })
+        : tr('{a} est marqué duplicate de {b}, sans autre changement. Pour rattacher ses alertes et ses commentaires à {b} et le clore, choisir « Fusionner ».', { a: t.ref, b: chosen.ref })
   const action = !chosen ? tr('Lier') : kind === 'parent'
     ? (sens === 'enfant_de' ? tr('Lier comme enfant de {b}', { b: chosen.ref }) : tr('Lier comme parent de {b}', { b: chosen.ref }))
-    : kind === 'doublon' ? tr('Marquer doublon de {b}', { b: chosen.ref }) : tr('Lier à {b}', { b: chosen.ref })
+    : kind === 'doublon' ? tr('Marquer duplicate de {b}', { b: chosen.ref }) : tr('Lier à {b}', { b: chosen.ref })
   const submit = async (e) => {
     e.preventDefault()
     if (!chosen) return
@@ -78,7 +78,7 @@ export default function LinkDialog({ t, enc, initialQuery = '', onClose, onLinke
           <input type="search" value={q} autoFocus onChange={(e) => { setQ(e.target.value); setPick(null) }}
             placeholder={tr('ex. ACME-12, ip:185.220.101.4, compte:admin, ou un mot')} aria-describedby="link-search-help" />
         </label>
-        <p className="field-hint" id="link-search-help">{tr('Par référence, par champ (ip:, hote:, agent:, regle:, compte:, hash:, domaine:) ou en texte libre (titre, description, alerte brute, commentaires). Tickets de ce client seulement.')}</p>
+        <p className="field-hint" id="link-search-help">{tr('Par référence, par champ (ip:, hote:, agent:, regle:, compte:, hash:, domaine:) ou en texte libre (titre, description, raw alert, commentaires). Tickets de ce client seulement.')}</p>
         {err && <p className="error" role="alert">{err}</p>}
         {res && res.length === 0 && <p className="muted">{tr('Aucun ticket de ce client ne correspond.')}</p>}
         {res && res.length > 0 && (

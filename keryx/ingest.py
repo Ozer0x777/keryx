@@ -47,18 +47,18 @@ def short_title(description: str, agent_name: str) -> str:
         space = cut.rfind(" ")
         text = (cut[:space] if space >= TITLE_MAX * 0.6 else cut).rstrip(" ,;:-") + "…"
     agent = " ".join(agent_name.split())
-    return f"{text} — {agent or 'agent inconnu'}"
+    return f"{text} - {agent or 'agent inconnu'}"
 
 
 def build_body(a: Alerte) -> str:
     """Corps du ticket : le même tableau pour une alerte 4.x et pour un finding 5.x (ADR-0047)."""
     rows = [
-        ("Règle", f"{a.rule_id} — niveau {a.niveau_origine[:16]}"),
+        ("Rule", f"{a.rule_id} - niveau {a.niveau_origine[:16]}"),
         ("Description", a.description),
         ("Agent", f"{a.agent_id} · {a.agent_name} · {a.agent_ip}"),
-        ("Horodatage Wazuh", a.horodatage),
+        ("Timestamp Wazuh", a.horodatage),
         ("Emplacement", a.emplacement),
-        ("Décodeur" if a.format == alerte_wazuh.FORMAT_4 else "Intégration", a.decodeur),
+        ("Decoder" if a.format == alerte_wazuh.FORMAT_4 else "Intégration", a.decodeur),
         ("Identifiant d'alerte", a.wazuh_id or ""),
         *a.donnees,
     ]
@@ -68,7 +68,7 @@ def build_body(a: Alerte) -> str:
         f"<table><tbody>{table}</tbody></table>"
     )
     if a.journal:
-        body += f"<h3>Journal brut</h3><pre><code>{esc(a.journal)}</code></pre>"
+        body += f"<h3>Raw log</h3><pre><code>{esc(a.journal)}</code></pre>"
     return clean_html(body)
 
 
@@ -127,11 +127,11 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
     if a.format == alerte_wazuh.FORMAT_5:
         crit = criticite_wazuh5(a.niveau_origine, settings.min_niveau_wazuh5)
         if crit is None:
-            return IngestResult("ignored", None, f"niveau {a.niveau_origine} sous le seuil {settings.min_niveau_wazuh5}")
+            return IngestResult("ignored", None, f"niveau {a.niveau_origine} sous le threshold {settings.min_niveau_wazuh5}")
     else:
         crit = criticite_initiale(level, settings.min_rule_level)
         if crit is None:
-            return IngestResult("ignored", None, f"niveau {level} sous le seuil {settings.min_rule_level}")
+            return IngestResult("ignored", None, f"niveau {level} sous le threshold {settings.min_rule_level}")
 
     rule_id = a.rule_id
     if not rule_id:

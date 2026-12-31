@@ -57,7 +57,7 @@ const TABS = [
   { id: 'investigation', label: 'Investigation', zones: ['mitre', 'isi'] },
   { id: 'preuves', label: 'Preuves', zones: ['piece', 'preuve-externe', 'virustotal'] },
   { id: 'communication', label: 'Communication', zones: ['commentaire'] },
-  { id: 'rex', label: 'REX', zones: ['synthese'] },
+  { id: 'rex', label: 'Post-mortem', zones: ['synthese'] },
 ]
 const TAB_IDS = TABS.map((x) => x.id)
 
@@ -94,19 +94,19 @@ function NextSteps({ t, goTo }) {
   if (['nouveau', 'en_evaluation', 'en_reponse'].includes(t.status)) add(Boolean(t.assignee), tr('Ticket assigné'), 'general', 'affectation', tr('Assigner'))
   if (t.status === 'en_evaluation' || t.status === 'nouveau') {
     add(Boolean(t.verdict), tr('Verdict qualifié'), 'general', 'qualification', tr('Qualifier'))
-    if (!t.verdict || VRAI_POSITIF.includes(t.verdict)) add(Boolean(t.gravite), tr('Gravité retenue'), 'general', 'qualification', tr('Retenir'))
+    if (!t.verdict || VRAI_POSITIF.includes(t.verdict)) add(Boolean(t.gravite), tr('Severity retenue'), 'general', 'qualification', tr('Retenir'))
     add(t.mitre.length > 0, tr('Technique MITRE'), 'investigation', 'mitre', tr('Ajouter'))
   }
   if (t.status === 'en_reponse') {
-    add(Boolean(t.gravite), tr('Gravité retenue'), 'general', 'qualification', tr('Retenir'))
-    add(Boolean(s.chronologie && s.mode_operatoire && s.perimetre), tr('Synthèse : chronologie, mode opératoire, périmètre'), 'rex', 'synthese', tr('Rédiger'))
+    add(Boolean(t.gravite), tr('Severity retenue'), 'general', 'qualification', tr('Retenir'))
+    add(Boolean(s.chronologie && s.mode_operatoire && s.perimetre), tr('Synthèse : chronologie, modus operandi, scope'), 'rex', 'synthese', tr('Rédiger'))
   }
-  if (t.status === 'cloture' && t.rex_required) add(Boolean(s.rex_html), tr("Retour d'expérience (obligatoire)"), 'rex', 'synthese', tr('Rédiger'))
+  if (t.status === 'cloture' && t.rex_required) add(Boolean(s.rex_html), tr("Post-mortem (obligatoire)"), 'rex', 'synthese', tr('Rédiger'))
   if (!items.length) return null
   const rule = { nouveau: tr("Passer en évaluation ne demande rien d'autre."),
-    en_evaluation: tr('Passer en réponse exige un vrai positif ; clore en faux positif exige le verdict faux positif et un motif.'),
-    en_reponse: tr('Dossier complet : gravité, assigné et synthèse (liste « Dossiers incomplets »).'),
-    cloture: tr("Le retour d'expérience est obligatoire pour un incident Élevé ou Critique.") }[t.status]
+    en_evaluation: tr('Passer en réponse exige un true positive ; clore en false positive exige le verdict false positive et un motif.'),
+    en_reponse: tr('Dossier complet : severity, assigné et synthèse (liste « Dossiers incomplets »).'),
+    cloture: tr("Le post-mortem est obligatoire pour un incident High ou Critical.") }[t.status]
   return (
     <section className="card section next-steps" aria-label={tr('Pour avancer')}>
       <h2>{tr('Pour avancer')}</h2>
@@ -307,8 +307,8 @@ export default function Ticket() {
   }
   const fusionner = async (into = '') => {
     const r = await ask({
-      title: tr('Fusionner {ref} dans un autre ticket et le clore comme doublon ?', { ref: t.ref }),
-      body: <p>{tr("Les alertes brutes et les commentaires de {ref} sont rattachés au ticket conservé. {ref} est clos en faux positif (doublon) : l'opération ne s'annule pas.", { ref: t.ref })}</p>,
+      title: tr('Fusionner {ref} dans un autre ticket et le clore comme duplicate ?', { ref: t.ref }),
+      body: <p>{tr("Les raw alerts et les commentaires de {ref} sont rattachés au ticket conservé. {ref} est clos en false positive (duplicate) : l'opération ne s'annule pas.", { ref: t.ref })}</p>,
       fields: [
         { name: 'into', label: tr('Référence du ticket à conserver'), placeholder: tr('ex. ACME-1'), mono: true, maxLength: 32, initial: into,
           validate: (v) => (v.toUpperCase() === t.ref.toUpperCase() ? tr('Indiquer un autre ticket que celui-ci.') : '') },
@@ -359,7 +359,7 @@ export default function Ticket() {
           </div>
         </header>
       )}
-      {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['a', tr('Prendre le ticket')], ['c', tr('Écrire un commentaire')], ['f', tr('Qualifier en faux positif')], ['Ctrl+K, /', tr('Recherche et commandes')], ['?', tr('Cette aide')]]} />}
+      {aide && <ShortcutsHelp onClose={() => setAide(false)} keys={[['a', tr('Prendre le ticket')], ['c', tr('Écrire un commentaire')], ['f', tr('Qualifier en false positive')], ['Ctrl+K, /', tr('Recherche et commandes')], ['?', tr('Cette aide')]]} />}
       {/* Zone live conservée pour les lecteurs d'écran ; le retour visible est au bouton de chaque section. */}
       <p className="sr-only" role="status" aria-live="polite">{notice}</p>
       {dialog}
@@ -369,7 +369,7 @@ export default function Ticket() {
           <button type="button" className="small-btn" onClick={load} disabled={reading} aria-busy={reading || undefined}>{tr('Réessayer')}</button>
         </p>
       )}
-      {t.rex_en_attente && <p className="banner warn">{tr("Incident {sev} clôturé : le retour d'expérience est obligatoire (section Synthèse).", { sev: tr(t.gravite || t.criticite_initiale) })}</p>}
+      {t.rex_en_attente && <p className="banner warn">{tr("Incident {sev} clôturé : le post-mortem est obligatoire (section Synthèse).", { sev: tr(t.gravite || t.criticite_initiale) })}</p>}
 
       {t.crisis && <p className="sr-only" role="status">{tr("MODE CRISE actif sur ce ticket : toute décision et toute action sont consignées dans le registre de crise.")}</p>}
       <PhaseContext.Provider value={phase}>
@@ -413,8 +413,8 @@ export default function Ticket() {
               <div className="ticket-ligne">
                 <div className="row wrap gap head-tags">
                   <Status value={t.status} />
-                  <Severity value={t.criticite_initiale} prefix={tr('Criticité : ')} />
-                  {t.gravite ? <Severity value={t.gravite} prefix={tr("Gravité : ")} /> : <span className="pill">{tr('Gravité : à qualifier')}</span>}
+                  <Severity value={t.criticite_initiale} prefix={tr('Criticality : ')} />
+                  {t.gravite ? <Severity value={t.gravite} prefix={tr("Severity : ")} /> : <span className="pill">{tr('Severity : à qualifier')}</span>}
                   <Tlp value={t.tlp} />
                   {t.crisis && <span className="pill danger strong">{tr('CRISE')}</span>}
                   <ClockNote delay={t.reception_delay_s} />
@@ -493,7 +493,7 @@ export default function Ticket() {
             <Comments t={t} enc={enc} isClient={isClient} me={me} run={run} onImage={uploadImage} templates={templates('commentaire')} open={open} />
             <Attachments t={t} enc={enc} me={me} run={run} vt={vt} open={open} />
             <details className="card section tech-details">
-              <summary><h2>{tr("Détails techniques de l'alerte")}</h2><span className="fold-summary">{tr('règle, machine, journal brut, registre des actions')}</span></summary>
+              <summary><h2>{tr("Détails techniques de l'alerte")}</h2><span className="fold-summary">{tr('rule, machine, raw log, registre des actions')}</span></summary>
               <Description t={t} enc={enc} canEdit={false} run={run} onImage={uploadImage} alertMerged={false} />
               <Events t={t} />
             </details>
@@ -521,7 +521,7 @@ function BodyHistory({ enc, current }) {
           <details>
             <summary>{tr("Avant la modification du")} <span className="mono">{formatUtc(v.ts)}</span> {tr("par")} <strong>{v.actor}</strong>{v.truncated ? tr(' (aperçu tronqué)') : ''}</summary>
             <Html html={v.html} />
-            {v.truncated && <p className="muted small">{tr('Version complète de {n} caractères ; empreinte SHA-256', { n: v.length })} <span className="mono">{v.sha256}</span>.</p>}
+            {v.truncated && <p className="muted small">{tr('Version complète de {n} caractères ; hash SHA-256', { n: v.length })} <span className="mono">{v.sha256}</span>.</p>}
           </details>
         </li>
       ))}
@@ -572,11 +572,11 @@ function Description({ t, enc, canEdit, run, onImage, alertMerged }) {
         <div className="alert-extra">
           <h3>{tr("Autres données de l'alerte Wazuh")}</h3>
           <dl className="kv">
-            <dt>{tr("Groupes")}</dt><dd className="mono">{t.rule.groups.join(', ') || '—'}</dd>
-            <dt>{tr("Classification")}</dt><dd className="mono small">{t.classification.join(', ') || '—'}</dd>
+            <dt>{tr("Groupes")}</dt><dd className="mono">{t.rule.groups.join(', ') || '-'}</dd>
+            <dt>{tr("Classification")}</dt><dd className="mono small">{t.classification.join(', ') || '-'}</dd>
             <LienAlerte t={t} />
           </dl>
-          <p className="muted small">{tr('{n} alerte(s) brute(s) conservée(s) avec empreinte SHA-256', { n: t.raw_alerts })}</p>
+          <p className="muted small">{tr('{n} raw alert(s) conservée(s) avec hash SHA-256', { n: t.raw_alerts })}</p>
         </div>
       )}
     </Section>
@@ -594,7 +594,7 @@ function LienAlerte({ t }) {
       <dd>
         <span className="mono">{a.id || tr("identifiant non conservé")}</span>
         {url && <> · <a href={url} target="_blank" rel="noopener noreferrer">{tr("Ouvrir dans Wazuh")}<span aria-hidden="true"> ↗</span><span className="sr-only"> {tr("(nouvel onglet)")}</span></a></>}
-        {!url && !a.lien_regle && <div className="field-hint">{tr("Lien vers le tableau de bord Wazuh non réglé : l'Admin le règle dans Administration > Clients > Paramétrer > Contexte Wazuh.")}</div>}
+        {!url && !a.lien_regle && <div className="field-hint">{tr("Lien vers le dashboard Wazuh non réglé : l'Admin le règle dans Administration > Clients > Paramétrer > Contexte Wazuh.")}</div>}
       </dd>
     </>
   )
@@ -602,14 +602,14 @@ function LienAlerte({ t }) {
 
 function AlertBlock({ t }) {
   return (
-    <Section id="alerte" title={tr("Alerte Wazuh")} summary={tr('{n} alerte(s) brute(s) conservée(s) avec empreinte SHA-256', { n: t.raw_alerts })}>
+    <Section id="alerte" title={tr("Alerte Wazuh")} summary={tr('{n} raw alert(s) conservée(s) avec hash SHA-256', { n: t.raw_alerts })}>
       <dl className="kv">
-        <dt>{tr("Règle")}</dt><dd className="mono">{tr('{id} · niveau {level}', { id: t.rule.id, level: t.rule.niveau ?? t.rule.level })}{t.rule.version ? ` · ${tr('version {v}', { v: t.rule.version })}` : ''}</dd>
+        <dt>{tr("Rule")}</dt><dd className="mono">{tr('{id} · niveau {level}', { id: t.rule.id, level: t.rule.niveau ?? t.rule.level })}{t.rule.version ? ` · ${tr('version {v}', { v: t.rule.version })}` : ''}</dd>
         <dt>{tr("Description")}</dt><dd>{t.rule.description}</dd>
-        <dt>{tr("Groupes")}</dt><dd className="mono">{t.rule.groups.join(', ') || '—'}</dd>
-        <dt>{tr("Agent")}</dt><dd className="mono">{[t.agent.id, t.agent.name, t.agent.ip].filter(Boolean).join(' · ') || '—'}</dd>
-        <dt>{tr("Collecteur")}</dt><dd className="mono">{t.collecteur || '—'}</dd>
-        <dt>{tr("Classification")}</dt><dd className="mono small">{t.classification.join(', ') || '—'}</dd>
+        <dt>{tr("Groupes")}</dt><dd className="mono">{t.rule.groups.join(', ') || '-'}</dd>
+        <dt>{tr("Agent")}</dt><dd className="mono">{[t.agent.id, t.agent.name, t.agent.ip].filter(Boolean).join(' · ') || '-'}</dd>
+        <dt>{tr("Collecteur")}</dt><dd className="mono">{t.collecteur || '-'}</dd>
+        <dt>{tr("Classification")}</dt><dd className="mono small">{t.classification.join(', ') || '-'}</dd>
         <LienAlerte t={t} />
       </dl>
     </Section>
@@ -649,10 +649,10 @@ function Attachments({ t, enc, me, run, vt, open }) {
         ? tr('Télécharger « {name} », détecté comme malveillant ?', { name: a.filename })
         : tr('Télécharger « {name} »', { name: a.filename }),
       body: <>
-        {quarantined && <p>{tr("Le fichier sera fourni dans une archive ZIP chiffrée (mot de passe : voir le guide d'exploitation), pour analyse uniquement.")}</p>}
-        <p>{tr("Le téléchargement et son motif sont inscrits dans la chaîne de possession de la pièce.")}</p>
+        {quarantined && <p>{tr("Le fichier sera fourni dans une archive ZIP chiffrée (password : voir le guide d'exploitation), pour analyse uniquement.")}</p>}
+        <p>{tr("Le téléchargement et son motif sont inscrits dans la chain of custody de la pièce.")}</p>
       </>,
-      fields: [{ name: 'motif', label: tr('Motif du téléchargement (chaîne de possession)'), minLength: 3, maxLength: 500 }],
+      fields: [{ name: 'motif', label: tr('Motif du téléchargement (chain of custody)'), minLength: 3, maxLength: 500 }],
       confirm: tr('Télécharger'), danger: quarantined,
       action: ({ motif }) => fetchContent(a, quarantined ? { motif, confirmer_malveillant: 'true' } : { motif }),
     })
@@ -667,8 +667,8 @@ function Attachments({ t, enc, me, run, vt, open }) {
         ? tr('Détruire définitivement la pièce « {name} » ?', { name: a.filename })
         : tr('Restituer la pièce « {name} » ?', { name: a.filename }),
       body: <p>{destroy
-        ? tr("Le contenu de la pièce est effacé de Keryx et ne pourra pas être récupéré. Sa ligne, son empreinte et sa chaîne de possession restent au registre.")
-        : tr("La pièce est marquée comme restituée : elle ne pourra plus être téléchargée depuis Keryx. L'opération est inscrite dans la chaîne de possession.")}</p>,
+        ? tr("Le contenu de la pièce est effacé de Keryx et ne pourra pas être récupéré. Sa ligne, son hash et sa chain of custody restent au registre.")
+        : tr("La pièce est marquée comme restituée : elle ne pourra plus être téléchargée depuis Keryx. L'opération est inscrite dans la chain of custody.")}</p>,
       fields: [{ name: 'reason', label: destroy ? tr('Motif de la destruction') : tr('Motif de la restitution'), minLength: 3, maxLength: 500 }],
       confirm: destroy ? tr('Détruire la pièce') : tr('Restituer la pièce'), danger: destroy,
       action: ({ reason }) => run(() => api(`/attachments/${a.id}/lifecycle`, { method: 'POST', json: { lifecycle: value, reason } }), destroy ? tr('Pièce détruite.') : tr('Pièce restituée.')),
@@ -697,7 +697,7 @@ function Attachments({ t, enc, me, run, vt, open }) {
         {isTeam && <button type="button" disabled={!open} aria-describedby={open ? undefined : closedId} onClick={() => { setExt(true); setForm(null) }}>{tr("Déclarer une preuve externe")}</button>}
         <button type="button" className="dark" disabled={!open} aria-describedby={open ? undefined : closedId} onClick={() => { setForm(true); setExt(null) }}>{tr('Déposer un fichier ({n} Mo max)', { n: t.attachment_max_mb ?? 20 })}</button>
       </>}>
-      {!open && <p className="field-hint closed-note" id={closedId}>{tr("Ticket clos : aucun dépôt n'est possible, la chaîne de possession est figée. Les pièces restent consultables.")}</p>}
+      {!open && <p className="field-hint closed-note" id={closedId}>{tr("Ticket clos : aucun dépôt n'est possible, la chain of custody est figée. Les pièces restent consultables.")}</p>}
       {open && form && (
         <form className="subform" onSubmit={submit} onInput={() => setFormDirty(true)}>
           <label>{tr("Fichier (archive ZIP, PNG, JPEG ou WebP)")}<input type="file" name="file" accept=".zip,image/png,image/jpeg,image/webp" required /></label>
@@ -706,7 +706,7 @@ function Attachments({ t, enc, me, run, vt, open }) {
             <label>{tr("Date et heure de collecte (UTC)")}<input type="datetime-local" name="collected_at" defaultValue={utcInputNow()} required /></label>
             <label>{tr("Sensibilité")}<select name="sensitivity" defaultValue={tlpAuMoins(t.tlp, t.tlp_plancher)}>{TLPS.map((x) => <option key={x} disabled={tlpSous(x, t.tlp_plancher)}>{x}</option>)}</select></label>
           </div>
-          <label>{tr("Méthode de collecte (obligatoire)")}<input name="method" minLength={3} placeholder={tr("ex. export du journal du pare-feu")} required /></label>
+          <label>{tr("Méthode de collecte (obligatoire)")}<input name="method" minLength={3} placeholder={tr("ex. export du journal du firewall")} required /></label>
           {!isClient && <label className="check"><input type="checkbox" name="visible_client" value="true" /> {tr("Visible par le client")}</label>}
           <p className="muted small">{tr("L'archive n'est jamais extraite par Keryx : elle est seulement contrôlée en mémoire. Analyse antivirus automatique quand ClamAV est configuré.")}</p>
           <div className="row gap end"><button type="button" onClick={() => setForm(null)} disabled={busy}>{tr("Annuler")}</button><button className="primary" disabled={busy} aria-busy={busy || undefined}>{tr("Déposer")}</button></div>
@@ -723,7 +723,7 @@ function Attachments({ t, enc, me, run, vt, open }) {
             <label>{tr("Taille (octets)")}<input type="number" name="size" min="0" /></label>
           </div>
           <label>{tr("Méthode de collecte")}<input name="method" minLength={3} required /></label>
-          <label>{tr("Empreinte SHA-256")}<input name="sha256" pattern="[0-9a-fA-F]{64}" className="mono" required /></label>
+          <label>{tr("Hash SHA-256")}<input name="sha256" pattern="[0-9a-fA-F]{64}" className="mono" required /></label>
           <label>{tr("Lieu de conservation")}<input name="location" minLength={3} placeholder={tr("ex. coffre hors ligne n°2")} required /></label>
           <label>{tr("Sensibilité")}<select name="sensitivity" defaultValue={tlpAuMoins(t.tlp, t.tlp_plancher)}>{TLPS.map((x) => <option key={x} disabled={tlpSous(x, t.tlp_plancher)}>{x}</option>)}</select></label>
           <div className="row gap end"><button type="button" onClick={() => setExt(null)} disabled={busy}>{tr("Annuler")}</button><button className="primary" disabled={busy} aria-busy={busy || undefined}>{tr("Déclarer")}</button></div>
@@ -762,7 +762,7 @@ function Attachments({ t, enc, me, run, vt, open }) {
           </table>
         </div>
       )}
-      <p className="muted small">{tr("Chaque dépôt, téléchargement, restitution ou destruction est inscrit dans la chaîne de possession.")}</p>
+      <p className="muted small">{tr("Chaque dépôt, téléchargement, restitution ou destruction est inscrit dans la chain of custody.")}</p>
       {dialog}
     </Section>
   )
@@ -785,38 +785,38 @@ function Synthese({ t, enc, run, onImage, templates }) {
       json: { ...v, compromission_initiale: utcInputToIso(v.compromission_initiale) },
     }), tr('Synthèse enregistrée.')))) setSaved(v)
   }
-  const rexNote = t.rex_required ? <span className="pill warn">{tr("REX obligatoire")}</span> : null
+  const rexNote = t.rex_required ? <span className="pill warn">{tr("Post-mortem obligatoire")}</span> : null
   if (!editable) {
     return (
-      <Section id="synthese" title={tr("Synthèse de l'incident et retour d'expérience")}>
+      <Section id="synthese" title={tr("Synthèse de l'incident et post-mortem")}>
         <h3>{tr("Chronologie")}</h3><Html html={s.chronologie} />
-        <h3>{tr("Mode opératoire")}</h3><Html html={s.mode_operatoire} />
-        <h3>{tr("Périmètre")}</h3><Html html={s.perimetre} />
-        <h3>{tr("Retour d'expérience")}</h3><Html html={s.rex_html} />
+        <h3>{tr("Modus operandi")}</h3><Html html={s.mode_operatoire} />
+        <h3>{tr("Scope")}</h3><Html html={s.perimetre} />
+        <h3>{tr("Post-mortem")}</h3><Html html={s.rex_html} />
       </Section>
     )
   }
   return (
-    <Section id="synthese" filled={['compromission_initiale', 'chronologie', 'mode_operatoire', 'perimetre', 'rex_html'].some((k) => s[k])} title={tr("Synthèse de l'incident et retour d'expérience")} summary={<>{rexNote}<UnsavedBadge show={dirty} /></>}>
+    <Section id="synthese" filled={['compromission_initiale', 'chronologie', 'mode_operatoire', 'perimetre', 'rex_html'].some((k) => s[k])} title={tr("Synthèse de l'incident et post-mortem")} summary={<>{rexNote}<UnsavedBadge show={dirty} /></>}>
       <p className="muted small">{tr("PRIS VI.5.3.e · ISO 27035")}</p>
-      <label>{tr("Date de compromission initiale (UTC)")}
+      <label>{tr("Date d'initial compromise (UTC)")}
         <input type="datetime-local" value={v.compromission_initiale} onChange={(e) => setV({ ...v, compromission_initiale: e.target.value })} />
       </label>
       <h3>{tr("Chronologie")}</h3>
       <RichEditor value={v.chronologie} onChange={(x) => setV({ ...v, chronologie: x })} label={tr("Chronologie")} templates={templates} minHeight={80} />
-      <h3>{tr("Mode opératoire")}</h3>
-      <RichEditor value={v.mode_operatoire} onChange={(x) => setV({ ...v, mode_operatoire: x })} label={tr("Mode opératoire")} templates={templates} minHeight={80} />
-      <h3>{tr("Périmètre")}</h3>
-      <RichEditor value={v.perimetre} onChange={(x) => setV({ ...v, perimetre: x })} label={tr("Périmètre")} templates={templates} minHeight={80} />
-      <h3>{tr("Retour d'expérience")} {t.rex_required && <span className="pill warn">{tr("obligatoire")}</span>}</h3>
-      <RichEditor value={v.rex_html} onChange={(x) => setV({ ...v, rex_html: x })} label={tr("Retour d'expérience")} templates={templates} onImage={onImage} minHeight={80} />
+      <h3>{tr("Modus operandi")}</h3>
+      <RichEditor value={v.mode_operatoire} onChange={(x) => setV({ ...v, mode_operatoire: x })} label={tr("Modus operandi")} templates={templates} minHeight={80} />
+      <h3>{tr("Scope")}</h3>
+      <RichEditor value={v.perimetre} onChange={(x) => setV({ ...v, perimetre: x })} label={tr("Scope")} templates={templates} minHeight={80} />
+      <h3>{tr("Post-mortem")} {t.rex_required && <span className="pill warn">{tr("obligatoire")}</span>}</h3>
+      <RichEditor value={v.rex_html} onChange={(x) => setV({ ...v, rex_html: x })} label={tr("Post-mortem")} templates={templates} onImage={onImage} minHeight={80} />
       <div className="row gap end wrap"><ActionStatus state={status} /><button type="button" className="primary" onClick={save} disabled={busy} aria-busy={busy || undefined}>{tr("Enregistrer la synthèse")}</button></div>
     </Section>
   )
 }
 
 function fmtDetail(v) {
-  if (v === null || v === undefined || v === '') return '—'
+  if (v === null || v === undefined || v === '') return '-'
   if (Array.isArray(v)) return v.map(fmtDetail).join(', ')
   if (typeof v === 'object') return Object.entries(v).map(([k, x]) => `${k} : ${fmtDetail(x)}`).join(', ')
   return String(v)
@@ -893,7 +893,7 @@ function Events({ t }) {
             <span className="mono small muted">{formatUtc(x.e.ts)}</span>
             <span className="strong">{x.e.actor}</span>
             <span>{x.e.action}{x.e.details && Object.keys(x.e.details).length > 0 && x.e.action !== 'description'
-              ? ` — ${Object.entries(x.e.details).map(([k, v]) => `${k} : ${fmtDetail(v)}`).join(' · ')}` : ''}</span>
+              ? ` - ${Object.entries(x.e.details).map(([k, v]) => `${k} : ${fmtDetail(v)}`).join(' · ')}` : ''}</span>
           </li>
         ) : x.kind === 'occurrences' ? (
           <li key={`occ-${x.ts}`} className="muted">
@@ -1053,7 +1053,7 @@ function Qualification({ t, enc, run, open, demande }) {
       <div className="grid2">
         <label>{tr("Dommages")}
           <select value={v.dommages} disabled={!open} onChange={(e) => setV({ ...v, dommages: e.target.value })}>
-            {!t.dommages && <option value="">—</option>}
+            {!t.dommages && <option value="">-</option>}
             {Object.entries(DOMMAGES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select>
         </label>
@@ -1067,14 +1067,14 @@ function Qualification({ t, enc, run, open, demande }) {
         // Gravité proposée (ADR-0028) : jamais appliquée seule ; un clic la retient, et le registre dit qu'elle venait
         // de la proposition.
         <div className="proposal" data-testid="severity-proposal">
-          <span title={tr('Dommages « {d} », d\'après la criticité initiale {c} et l\'importance de l\'équipement. À confirmer.', { d: DOMMAGES[t.proposition.dommages], c: tr(t.proposition.criticite) })}>{tr('Gravité proposée')} : <strong>{tr(t.proposition.gravite)}</strong></span>
+          <span title={tr('Dommages « {d} », d\'après la criticality initiale {c} et l\'importance de l\'équipement. À confirmer.', { d: DOMMAGES[t.proposition.dommages], c: tr(t.proposition.criticite) })}>{tr('Severity proposée')} : <strong>{tr(t.proposition.gravite)}</strong></span>
           <button type="button" className="link" disabled={busy} onClick={() => {
             setV({ ...v, dommages: t.proposition.dommages })
-            track(() => run(() => api(`/tickets/${enc}/qualification`, { method: 'POST', json: { dommages: t.proposition.dommages, from_proposal: true } }), tr('Gravité proposée retenue.')))
-          }}>{tr('Retenir cette gravité')}</button>
+            track(() => run(() => api(`/tickets/${enc}/qualification`, { method: 'POST', json: { dommages: t.proposition.dommages, from_proposal: true } }), tr('Severity proposée retenue.')))
+          }}>{tr('Retenir cette severity')}</button>
         </div>
       )}
-      <div className="row between gravity"><span className="muted">{tr("Gravité qualifiée")}</span><Severity value={t.gravite} /></div>
+      <div className="row between gravity"><span className="muted">{tr("Severity qualifiée")}</span><Severity value={t.gravite} /></div>
       <details className="pli">
         <summary>{tr('Impact, risque, marquage, classification')}</summary>
       <label>{tr("Impact constaté")}<textarea rows="2" value={v.impact} disabled={!open} onChange={(e) => setV({ ...v, impact: e.target.value })} /></label>
@@ -1095,7 +1095,7 @@ function Qualification({ t, enc, run, open, demande }) {
         </label>
       )}
       {t.severity_hint && open && (
-        <p className="muted small" data-testid="severity-hint">{tr("Selon l'importance « {imp} » de l'équipement : dommages limités → {a}, significatifs → {b}, graves → {c} (grille du client). La gravité est fixée par votre qualification.", { imp: IMPORTANCES[v.importance], a: tr(t.severity_hint.limites), b: tr(t.severity_hint.significatifs), c: tr(t.severity_hint.graves) })}</p>
+        <p className="muted small" data-testid="severity-hint">{tr("Selon l'importance « {imp} » de l'équipement : dommages limités → {a}, significatifs → {b}, graves → {c} (grille du client). La severity est fixée par votre qualification.", { imp: IMPORTANCES[v.importance], a: tr(t.severity_hint.limites), b: tr(t.severity_hint.significatifs), c: tr(t.severity_hint.graves) })}</p>
       )}
       </details>
       {open && <button type="button" className="primary wide" onClick={save} disabled={busy} aria-busy={busy || undefined}>{tr("Enregistrer")}</button>}
@@ -1152,9 +1152,9 @@ function Mitre({ t, enc, run, open }) {
 // Liens vus de ce ticket, regroupés : le parent, les enfants, les tickets liés, les doublons (dans les deux sens).
 const LINK_GROUPS = [
   ['parent', () => tr('Parent')], ['enfant', () => tr('Enfants')], ['lie', () => tr('Liés')],
-  ['doublon', () => tr('Doublon de')], ['doublon_de_celui-ci', () => tr('Doublons de ce ticket')],
+  ['doublon', () => tr('Duplicate de')], ['doublon_de_celui-ci', () => tr('Duplicates de ce ticket')],
 ]
-const OBS = { ip: () => tr('la même adresse'), compte: () => tr('le même compte'), hash: () => tr('la même empreinte'),
+const OBS = { ip: () => tr('la même adresse'), compte: () => tr('le même compte'), hash: () => tr('le même hash'),
   domaine: () => tr('le même domaine'), hote: () => tr('le même hôte') }
 
 function Links({ t, enc, open, fusionner }) {

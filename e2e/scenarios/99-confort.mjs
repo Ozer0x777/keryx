@@ -9,7 +9,7 @@ export default async ({ BASE, check, login, stack }) => {
   await m.goto(`${BASE}/tickets/${ref}`)
   await m.waitForSelector('.ticket-head')
   const hl = await eventually(async () => (await m.locator('.journal pre mark.hl-ip', { hasText: '203.0.113.9' }).count()) === 1 && (await m.locator('.journal pre mark.hl-user', { hasText: 'admin' }).count()) === 1)
-  check(hl, `journal brut : adresse et compte mis en évidence${hl ? '' : ' — ' + (await m.locator('.journal pre').evaluateAll((l) => l.map((e) => e.outerHTML.slice(0, 300)).join(' | ')))}`)
+  check(hl, `journal brut : adresse et compte mis en évidence${hl ? '' : ' - ' + (await m.locator('.journal pre').evaluateAll((l) => l.map((e) => e.outerHTML.slice(0, 300)).join(' | ')))}`)
   check(await m.locator('h1').count() === 1 && await m.locator('.ticket-sticky h1').count() === 1, 'en-tête fixe : un seul titre')
   await unfold(m, 'Commentaires')
   await m.locator('section[aria-label="Commentaires"] .rich-content').last().click()

@@ -18,25 +18,25 @@ const DEFAULT_GRID = {
 function WazuhSettings({ client, v, set }) {
   const id = `wz-${client.key}`
   const state = client.wazuh_context_enabled
-    ? tr("lecture de l'indexeur active")
+    ? tr("lecture de l'indexer active")
     : client.wazuh_link_enabled ? tr("lien vers l'alerte actif") : tr("désactivé : rien n'est réglé")
   return (
     <>
       <h3>{tr("Contexte Wazuh")} <span className="muted small">({state})</span></h3>
       <p className="muted small">{tr("Réservé aux analystes et aux managers de ce client : jamais montré au client. Laisser vide pour ne pas activer.")}</p>
-      <label>{tr("Modèle d'URL de l'alerte dans le tableau de bord Wazuh (HTTPS)")}
+      <label>{tr("Modèle d'URL de l'alerte dans le dashboard Wazuh (HTTPS)")}
         <input className="mono" value={v.dashboard} maxLength={500} spellCheck={false} aria-describedby={`${id}-vars`}
           placeholder="https://wazuh.exemple/app/…{alert_id}…" onChange={(e) => set({ dashboard: e.target.value })} />
       </label>
-      <p className="field-hint wz-hint">{tr("Pour l'obtenir : dans le tableau de bord Wazuh, rechercher une alerte par son identifiant (id:…) sur une courte période, copier l'adresse de la page, puis y remplacer l'identifiant par {alert_id} et les deux dates par {from} et {to}.")}</p>
+      <p className="field-hint wz-hint">{tr("Pour l'obtenir : dans le dashboard Wazuh, rechercher une alerte par son identifiant (id:…) sur une courte période, copier l'adresse de la page, puis y remplacer l'identifiant par {alert_id} et les deux dates par {from} et {to}.")}</p>
       <p className="field-hint wz-hint" id={`${id}-vars`}>{tr("Variables remplacées par Keryx : {alert_id} (identifiant Wazuh de l'alerte), {agent_id}, {agent_name}, {rule_id}, {timestamp}, {from} et {to} (cinq minutes avant et après l'alerte, UTC), {index_pattern}. L'index réel et l'identifiant interne du document ne sont pas connus de Keryx.")}</p>
-      <label>{tr("Modèle d'URL d'une recherche dans le tableau de bord Wazuh (HTTPS)")}
+      <label>{tr("Modèle d'URL d'une recherche dans le dashboard Wazuh (HTTPS)")}
         <input className="mono" value={v.recherche} maxLength={500} spellCheck={false} aria-describedby={`${id}-recherche`}
           placeholder="https://wazuh.exemple/app/…{valeur}…" onChange={(e) => set({ recherche: e.target.value })} />
       </label>
-      <p className="field-hint wz-hint" id={`${id}-recherche`}>{tr("Pour « Chercher cette IP dans Wazuh » de la palette Ctrl+K : rechercher une adresse dans le tableau de bord, copier l'adresse de la page, puis y remplacer la valeur cherchée par {valeur}.")}</p>
+      <p className="field-hint wz-hint" id={`${id}-recherche`}>{tr("Pour « Chercher cette IP dans Wazuh » de la palette Ctrl+K : rechercher une adresse dans le dashboard, copier l'adresse de la page, puis y remplacer la valeur cherchée par {valeur}.")}</p>
       <div className="grid2">
-        <label>{tr("Adresse de l'indexeur Wazuh (HTTPS)")}
+        <label>{tr("Adresse de l'indexer Wazuh (HTTPS)")}
           <input className="mono" value={v.indexer} maxLength={300} spellCheck={false} placeholder="https://indexeur.exemple:9200"
             aria-describedby={`${id}-url`} onChange={(e) => set({ indexer: e.target.value })} />
         </label>
@@ -46,7 +46,7 @@ function WazuhSettings({ client, v, set }) {
       </div>
       <p className="field-hint wz-hint" id={`${id}-url`}>{tr("Adresses refusées : boucle locale, lien local, services de métadonnées. Changer l'adresse efface le compte enregistré : il faut le ressaisir.")}</p>
       <div className="grid2">
-        <label>{tr("Source Wazuh dans l'indexeur : type")}
+        <label>{tr("Source Wazuh dans l'indexer : type")}
           <select value={v.sourceKind} aria-describedby={`${id}-source`} onChange={(e) => set({ sourceKind: e.target.value })}>
             <option value="manager">{tr("Manager (champ manager.name)")}</option>
             <option value="cluster">{tr("Cluster (champ cluster.name)")}</option>
@@ -58,43 +58,43 @@ function WazuhSettings({ client, v, set }) {
             aria-describedby={`${id}-source`} onChange={(e) => set({ sourceName: e.target.value })} />
         </label>
       </div>
-      <p className="field-hint wz-hint" id={`${id}-source`}>{tr("Obligatoire dès qu'un autre client lit un indexeur Wazuh avec un motif d'index qui peut recouvrir celui-ci : seuls les événements dont le champ choisi porte ce nom sont lus. Ces clients doivent utiliser le même type de source, avec des noms différents. Deux clusters laissés à leur nom par défaut, « wazuh », ne se distinguent pas : renommer l'un d'eux dans Wazuh, ou donner à chaque client un motif d'index distinct.")}</p>
+      <p className="field-hint wz-hint" id={`${id}-source`}>{tr("Obligatoire dès qu'un autre client lit un indexer Wazuh avec un motif d'index qui peut recouvrir celui-ci : seuls les événements dont le champ choisi porte ce nom sont lus. Ces clients doivent utiliser le même type de source, avec des noms différents. Deux clusters laissés à leur nom par défaut, « wazuh », ne se distinguent pas : renommer l'un d'eux dans Wazuh, ou donner à chaque client un motif d'index distinct.")}</p>
       <p className="field-hint wz-hint">{tr("Wazuh 5 : la source est le cluster (wazuh.cluster.name) ou un groupe d'agents ; une source de type manager ne borne rien. Un agent qui porte aussi le groupe d'un autre client n'est rattaché à aucun des deux.")}</p>
       <div className="grid2">
         <label>{tr("Compte en lecture seule : identifiant")}
           <input value={v.user} maxLength={128} autoComplete="off" spellCheck={false} disabled={v.dropCredentials}
             aria-describedby={`${id}-cred`} onChange={(e) => set({ user: e.target.value })} />
         </label>
-        <label>{tr("Compte en lecture seule : mot de passe")}
+        <label>{tr("Compte en lecture seule : password")}
           <input type="password" value={v.password} maxLength={256} autoComplete="new-password" disabled={v.dropCredentials}
             aria-describedby={`${id}-cred`} onChange={(e) => set({ password: e.target.value })} />
         </label>
       </div>
       <p className="field-hint wz-hint" id={`${id}-cred`}>{client.wazuh_credentials_set
         ? tr("Un compte est enregistré (chiffré) ; il n'est jamais réaffiché. Laisser ces champs vides pour le conserver.")
-        : tr("Aucun compte enregistré. Utiliser un compte de l'indexeur limité à la lecture des index de ce client.")}</p>
+        : tr("Aucun compte enregistré. Utiliser un compte de l'indexer limité à la lecture des index de ce client.")}</p>
       {client.wazuh_credentials_set && (
         <label className="check"><input type="checkbox" checked={v.dropCredentials} onChange={(e) => set({ dropCredentials: e.target.checked })} /> {tr("Effacer le compte enregistré")}</label>
       )}
-      <label className="check"><input type="checkbox" checked={v.verify} aria-describedby={`${id}-tls`} onChange={(e) => set({ verify: e.target.checked })} /> {tr("Contrôler le certificat TLS de l'indexeur (recommandé)")}</label>
+      <label className="check"><input type="checkbox" checked={v.verify} aria-describedby={`${id}-tls`} onChange={(e) => set({ verify: e.target.checked })} /> {tr("Contrôler le certificat TLS de l'indexer (recommandé)")}</label>
       <p className="field-hint wz-hint" id={`${id}-tls`}>{v.verify
         ? tr("Le certificat doit être émis par l'autorité ci-dessous ou, à défaut, par une autorité connue du système.")
         : tr("Sans contrôle, le compte de lecture peut être intercepté sur le réseau : à réserver à un essai.")}</p>
-      <label>{tr("Autorité de certification de l'indexeur (certificat PEM, facultatif)")}
+      <label>{tr("Autorité de certification de l'indexer (certificat PEM, facultatif)")}
         <textarea className="mono" rows={4} value={v.ca} maxLength={20000} spellCheck={false} placeholder="-----BEGIN CERTIFICATE-----" onChange={(e) => set({ ca: e.target.value })} />
       </label>
       <h3>{tr('Alertes de Wazuh 5')} <span className="muted small">({client.wazuh5?.active ? (client.wazuh5.erreur ? tr('lecture en échec') : client.wazuh5.lu_le ? tr('lecture active') : tr('en attente de la première lecture')) : tr('lecture coupée')})</span></h3>
       <label className="check"><input type="checkbox" checked={v.wazuh5} aria-describedby={`${id}-w5`} onChange={(e) => set({ wazuh5: e.target.checked })} />{' '}
-        {tr("Lire les alertes de Wazuh 5 (findings) de ce client dans son indexeur")}</label>
-      <p className="field-hint wz-hint" id={`${id}-w5`}>{tr("Wazuh 5 n'envoie plus ses alertes : Keryx les lit dans wazuh-findings-v5-* avec le compte de lecture ci-dessus, qui doit pouvoir lire wazuh-findings-v5-* et wazuh-events-v5-*. La lecture commence à l'activation. Sur un indexeur partagé, elle est refusée tant que chaque client n'a pas sa source (cluster ou groupe d'agents). Les alertes de Wazuh 4.x continuent d'arriver par la clé d'API du client.")}</p>
+        {tr("Lire les alertes de Wazuh 5 (findings) de ce client dans son indexer")}</label>
+      <p className="field-hint wz-hint" id={`${id}-w5`}>{tr("Wazuh 5 n'envoie plus ses alertes : Keryx les lit dans wazuh-findings-v5-* avec le compte de lecture ci-dessus, qui doit pouvoir lire wazuh-findings-v5-* et wazuh-events-v5-*. La lecture commence à l'activation. Sur un indexer partagé, elle est refusée tant que chaque client n'a pas sa source (cluster ou groupe d'agents). Les alertes de Wazuh 4.x continuent d'arriver par la clé d'API du client.")}</p>
       {client.wazuh5?.active && client.wazuh5.erreur && <p className="banner danger" role="alert">{client.wazuh5.erreur}</p>}
       {client.wazuh5?.active && !client.wazuh5.erreur && client.wazuh5.lu_le && <p className="muted small">{tr('Dernière lecture : {d}.', { d: formatUtc(client.wazuh5.lu_le) })}{client.wazuh5.en_reprise ? ` ${tr('Rattrapage en cours.')}` : ''}</p>}
       {client.rattrapage && <>
         <h3>{tr('Rattrapage des alertes de Wazuh 4')} <span className="muted small" data-testid="rattrapage-etat">({tr(rattrapageEtat(client.rattrapage))})</span></h3>
         <label className="check"><input type="checkbox" checked={v.rattrapage} aria-describedby={`${id}-w4`} onChange={(e) => set({ rattrapage: e.target.checked })} />{' '}
-          {tr("Relire dans l'indexeur les alertes de Wazuh 4.x que l'envoi n'a pas apportées")}</label>
-        <p className="field-hint wz-hint" id={`${id}-w4`}>{tr("En Wazuh 4, le manager envoie chaque alerte à Keryx ; cet envoi peut en perdre (redémarrage du manager pendant une rafale, panne longue de Keryx). Keryx relit donc aussi les alertes dans l'indexeur du client, avec le compte de lecture ci-dessus (droit de lecture sur wazuh-alerts-*), après un délai de grâce de {n} min, sans doublon. Rien d'antérieur au premier passage n'est relu. Sur un indexeur partagé, la relecture est refusée tant que chaque client n'a pas sa source.", { n: Math.round((client.rattrapage.delai_s || 0) / 60) })}</p>
-        {!v.rattrapage && <p className="banner warn" role="alert">{tr("Rattrapage coupé : une alerte que l'envoi du manager n'apporte pas à Keryx n'ouvrira pas de ticket. La coupure est inscrite au journal d'audit.")}</p>}
+          {tr("Relire dans l'indexer les alertes de Wazuh 4.x que l'envoi n'a pas apportées")}</label>
+        <p className="field-hint wz-hint" id={`${id}-w4`}>{tr("En Wazuh 4, le manager envoie chaque alerte à Keryx ; cet envoi peut en perdre (redémarrage du manager pendant un burst, panne longue de Keryx). Keryx relit donc aussi les alertes dans l'indexer du client, avec le compte de lecture ci-dessus (droit de lecture sur wazuh-alerts-*), après un délai de grâce de {n} min, sans duplicate. Rien d'antérieur au premier passage n'est relu. Sur un indexer partagé, la relecture est refusée tant que chaque client n'a pas sa source.", { n: Math.round((client.rattrapage.delai_s || 0) / 60) })}</p>
+        {!v.rattrapage && <p className="banner warn" role="alert">{tr("Rattrapage coupé : une alerte que l'envoi du manager n'apporte pas à Keryx n'ouvrira pas de ticket. La coupure est inscrite à l'audit log.")}</p>}
         {client.rattrapage.active && client.rattrapage.erreur && <p className="banner danger" role="alert">{client.rattrapage.erreur}</p>}
         {client.rattrapage.active && client.rattrapage.concerne && !client.rattrapage.erreur && client.rattrapage.lu_le && <p className="muted small">{tr('Dernier passage : {d}.', { d: formatUtc(client.rattrapage.lu_le) })}{' '}{tr('Alertes rattrapées depuis 24 h : {n}.', { n: client.rattrapage.rattrapees_24h })}{client.rattrapage.rattrapees_24h > 0 ? ` ${tr("Vérifier la chaîne d'envoi du manager Wazuh de ce client.")}` : ''}{client.rattrapage.en_reprise ? ` ${tr('Rattrapage en cours.')}` : ''}</p>}
       </>}
@@ -111,8 +111,8 @@ function WazuhApiSettings({ client, v, set }) {
     : tr("désactivé : rien n'est réglé")
   return (
     <>
-      <h3>{tr("Parc d'agents Wazuh")} <span className="muted small">({state})</span></h3>
-      <p className="muted small">{tr("État, version et disponibilité des agents de ce client, lus dans l'API du manager Wazuh. Keryx n'agit jamais sur Wazuh. Le client voit son parc sur son portail.")}</p>
+      <h3>{tr("Endpoints")} <span className="muted small">({state})</span></h3>
+      <p className="muted small">{tr("État, version et disponibilité des agents de ce client, lus dans l'API du manager Wazuh. Keryx n'agit jamais sur Wazuh. Le client voit ses endpoints sur son portail.")}</p>
       {client.wazuh_agents_error && <p className="error small" role="alert">{client.wazuh_agents_error}</p>}
       <div className="grid2">
         <label>{tr("Adresse de l'API du manager Wazuh (HTTPS)")}
@@ -130,7 +130,7 @@ function WazuhApiSettings({ client, v, set }) {
           <input value={v.apiUser} maxLength={128} autoComplete="off" spellCheck={false} disabled={v.apiDrop}
             aria-describedby={`${id}-cred`} onChange={(e) => set({ apiUser: e.target.value })} />
         </label>
-        <label>{tr("Compte de lecture de l'API : mot de passe")}
+        <label>{tr("Compte de lecture de l'API : password")}
           <input type="password" value={v.apiPassword} maxLength={256} autoComplete="new-password" disabled={v.apiDrop}
             aria-describedby={`${id}-cred`} onChange={(e) => set({ apiPassword: e.target.value })} />
         </label>
@@ -151,19 +151,19 @@ function WazuhReglesSettings({ client, v, set }) {
   const id = `wzreg-${client.key}`
   return (
     <>
-      <h3>{tr('Envoi des règles par Keryx')} <span className="muted small">({client.wazuh_regles_credentials_set ? tr('compte enregistré') : tr("désactivé : rien n'est réglé")})</span></h3>
-      <p className="muted small">{tr("Keryx dépose le fichier keryx_{cle}.xml du client sur son manager, le teste puis, sur décision d'un manager, recharge les règles. Seulement sur un manager déclaré dédié à ce client dans la Politique.", { cle: client.key })}</p>
+      <h3>{tr('Envoi des rules par Keryx')} <span className="muted small">({client.wazuh_regles_credentials_set ? tr('compte enregistré') : tr("désactivé : rien n'est réglé")})</span></h3>
+      <p className="muted small">{tr("Keryx dépose le fichier keryx_{cle}.xml du client sur son manager, le teste puis, sur décision d'un manager, recharge les rules. Seulement sur un manager déclaré dédié à ce client dans la Politique.", { cle: client.key })}</p>
       <label>{tr("Référence de l'accord écrit du client")}
         <input value={v.accord} maxLength={300} aria-describedby={`${id}-acc`} placeholder={tr('Accord du 20/12/2026, réf. …')}
           onChange={(e) => set({ accord: e.target.value })} />
       </label>
       <p className="field-hint wz-hint" id={`${id}-acc`}>{tr('Obligatoire : sans accord écrit du client, Keryx n’écrit rien dans son manager. Effacer la référence efface le compte.')}</p>
       <div className="grid2">
-        <label>{tr("Compte d'écriture des règles : identifiant")}
+        <label>{tr("Compte d'écriture des rules : identifiant")}
           <input value={v.regUser} maxLength={128} autoComplete="off" spellCheck={false} disabled={v.regDrop}
             aria-describedby={`${id}-cred`} onChange={(e) => set({ regUser: e.target.value })} />
         </label>
-        <label>{tr("Compte d'écriture des règles : mot de passe")}
+        <label>{tr("Compte d'écriture des rules : password")}
           <input type="password" value={v.regPassword} maxLength={256} autoComplete="new-password" disabled={v.regDrop}
             aria-describedby={`${id}-cred`} onChange={(e) => set({ regPassword: e.target.value })} />
         </label>
@@ -171,7 +171,7 @@ function WazuhReglesSettings({ client, v, set }) {
       <p className="field-hint wz-hint" id={`${id}-cred`}>{client.wazuh_regles_credentials_set
         ? tr("Un compte est enregistré (chiffré) ; il n'est jamais réaffiché. Laisser ces champs vides pour le conserver.")
         : tr('Compte distinct du compte de lecture. Droits : rules:read et rules:delete limités à rule:file:keryx_{cle}.xml, rules:update et logtest:run ; manager:read et manager:restart pour recharger depuis Keryx (sinon, rechargement à la main).', { cle: client.key })}</p>
-      <p className="field-hint wz-hint">{tr('Client en Wazuh 5 : ce compte est présenté à l’indexeur (API Content Manager) et Keryx modifie les règles personnalisées du client. Droits : plugin:content_manager/rule/update, promote et logtest/detection, avec les droits d’index décrits dans docs/regles-wazuh5.md.')}</p>
+      <p className="field-hint wz-hint">{tr('Client en Wazuh 5 : ce compte est présenté à l’indexer (API Content Manager) et Keryx modifie les rules personnalisées du client. Droits : plugin:content_manager/rule/update, promote et logtest/detection, avec les droits d’index décrits dans docs/regles-wazuh5.md.')}</p>
       {client.wazuh_regles_credentials_set && (
         <label className="check"><input type="checkbox" checked={v.regDrop} onChange={(e) => set({ regDrop: e.target.checked })} /> {tr("Effacer le compte enregistré")}</label>
       )}
@@ -238,22 +238,22 @@ function ClientEditor({ client, onSaved }) {
       <label>{tr("Contacts de notification (séparés par des virgules)")}<input value={emails} onChange={(e) => setEmails(e.target.value)} /></label>
       {listeContacts.length > 0 && (
         <fieldset>
-          <legend>{tr('Personnes à notifier selon la criticité du ticket (PDIS IV.2.3.d)')}</legend>
+          <legend>{tr('Personnes à notifier selon la criticality du ticket (PDIS IV.2.3.d)')}</legend>
           {listeContacts.map((e) => (
             <label key={e}>{tr('{c} : à partir de', { c: e })}
               <select value={seuils[e] || 'Faible'} onChange={(x) => setSeuils({ ...seuils, [e]: x.target.value })}>
                 {['Faible', 'Moyenne', 'Élevée', 'Critique'].map((k) => <option key={k} value={k}>{tr(k)}</option>)}
               </select></label>
           ))}
-          {sansSeuil.length > 0 && <p className="field-hint warn-text" data-testid="contacts-sans-seuil">{tr("Sans seuil, un contact reçoit un courriel pour chaque ticket, même Faible : {c}. En cas de rafale, autant de courriels que de tickets.", { c: sansSeuil.join(', ') })}</p>}
+          {sansSeuil.length > 0 && <p className="field-hint warn-text" data-testid="contacts-sans-seuil">{tr("Sans threshold, un contact reçoit un mail pour chaque ticket, même Low : {c}. En cas de burst, autant de mails que de tickets.", { c: sansSeuil.join(', ') })}</p>}
         </fieldset>
       )}
       <label className="check"><input type="checkbox" checked={conserver} onChange={(e) => setConserver(e.target.checked)} />{' '}
-        {tr("Conserver le contexte des incidents (alertes brutes) pendant toute la prestation (PDIS IV.5.3.6)")}</label>
-      <label>{tr("Rétention des alertes brutes, en mois (6 minimum, vide = durée par défaut de l'instance)")}<input type="number" min="6" max="120" value={retention} disabled={conserver} onChange={(e) => setRetention(e.target.value)} /></label>
+        {tr("Conserver le contexte des incidents (raw alerts) pendant toute la prestation (PDIS IV.5.3.6)")}</label>
+      <label>{tr("Rétention des raw alerts, en mois (6 minimum, vide = durée par défaut de l'instance)")}<input type="number" min="6" max="120" value={retention} disabled={conserver} onChange={(e) => setRetention(e.target.value)} /></label>
       {conserver && <p className="field-hint">{tr("Aucune purge pour ce client tant que cette case est cochée. Décocher seulement pour une prestation hors référentiel ; la fin de prestation passe par l'export puis la destruction des données du client.")}</p>}
       <label>{tr("Taille maximale d'une pièce, en Mo (1 à 20, vide = 20 : plafond fixé par le plan)")}<input type="number" min="1" max="20" value={maxMb} onChange={(e) => setMaxMb(e.target.value)} /></label>
-      <h3>{tr("Grille de gravité")} {grid ? tr('(propre au client)') : tr('(grille par défaut)')}</h3>
+      <h3>{tr("Grille de severity")} {grid ? tr('(propre au client)') : tr('(grille par défaut)')}</h3>
       <div className="table-wrap"><table className="grid">
         <thead><tr><th scope="col">{tr("Dommages \\ Importance")}</th>{Object.entries(IMPORTANCES).map(([k, v]) => <th key={k} scope="col">{v}</th>)}</tr></thead>
         <tbody>{Object.entries(DOMMAGES).map(([d, dl]) => (
@@ -265,7 +265,7 @@ function ClientEditor({ client, onSaved }) {
       {grid && <button type="button" className="link" onClick={() => setGrid(null)}>{tr("Revenir à la grille par défaut")}</button>}
       <h3>{tr("Délais cibles (heures)")}</h3>
       <div className="table-wrap"><table className="grid">
-        <thead><tr><th scope="col">{tr("Gravité")}</th><th scope="col">{tr("Qualification")}</th><th scope="col">{tr("Résolution")}</th></tr></thead>
+        <thead><tr><th scope="col">{tr("Severity")}</th><th scope="col">{tr("Qualification")}</th><th scope="col">{tr("Résolution")}</th></tr></thead>
         <tbody>{SEVS.map((s) => (
           <tr key={s}><th scope="row">{tr(s)}</th>{['qualification', 'resolution'].map((k) => (
             <td key={k}><input type="number" min="0" step="0.5" aria-label={`${tr(s)}, ${k === 'qualification' ? tr('Qualification') : tr('Résolution')}`} value={sla[s]?.[k] ?? ''}
@@ -305,7 +305,7 @@ export default function Clients() {
       {items?.map((c) => (
         <div key={c.key} className="client-block">
           <div className="row between wrap">
-            <div><span className="mono strong">{c.key}</span> — {c.name} <span className="muted small">({c.tickets} ticket{c.tickets > 1 ? 's' : ''})</span></div>
+            <div><span className="mono strong">{c.key}</span> - {c.name} <span className="muted small">({c.tickets} ticket{c.tickets > 1 ? 's' : ''})</span></div>
             <button type="button" className="small-btn" aria-expanded={open === c.key} onClick={() => setOpen(open === c.key ? null : c.key)}>{open === c.key ? tr('Fermer') : tr('Paramétrer')}</button>
           </div>
           {open === c.key && <ClientEditor client={c} onSaved={() => { setMsg(tr('Client enregistré.')); load() }} />}

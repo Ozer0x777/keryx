@@ -1,13 +1,15 @@
 // Accessibilité au clavier et repères (RGAA 8.5 titres de page, 12.7 lien d'évitement, 7.3 clavier, 10.7 focus visible).
+import { eventually } from '../harness.mjs'
+
 export default async ({ BASE, check, login }) => {
   const m = await login('manager')
   const titles = {}
-  for (const path of ['/tickets', '/kanban', '/pilotage', '/rapports', '/mitre', '/profil', '/tickets/ACME-1']) {
+  for (const path of ['/tickets', '/notifications', '/kanban', '/pilotage', '/rapports', '/mitre', '/profil', '/tickets/ACME-1']) {
     await m.goto(`${BASE}${path}`); await m.waitForTimeout(500)
     titles[path] = await m.title()
   }
   const distinct = new Set(Object.values(titles))
-  check(distinct.size === Object.keys(titles).length && Object.values(titles).every((t) => t.endsWith('— Keryx')), `titre de page distinct sur chaque écran (${[...distinct].slice(0, 4).join(' | ')}…)`)
+  check(distinct.size === Object.keys(titles).length && Object.values(titles).every((t) => t.endsWith('- Keryx')), `titre de page distinct sur chaque écran (${[...distinct].slice(0, 4).join(' | ')}…)`)
 
   await m.goto(`${BASE}/tickets`); await m.waitForSelector('tbody tr')
   await m.keyboard.press('Tab')
@@ -36,13 +38,12 @@ export default async ({ BASE, check, login }) => {
       seen.add(info.id)
       if (!info.visibleFocus || !info.onScreen) bad.push(info.id)
     }
-    check(bad.length === 0 && seen.size >= 15, `${path} : ${seen.size} arrêts clavier distincts, focus visible partout${bad.length ? ' — sans indicateur : ' + bad.slice(0, 4).join(', ') : ''}`)
+    check(bad.length === 0 && seen.size >= 15, `${path} : ${seen.size} arrêts clavier distincts, focus visible partout${bad.length ? ' - sans indicateur : ' + bad.slice(0, 4).join(', ') : ''}`)
   }
-  // La cloche s'ouvre et se ferme au clavier
+  // La page Notifications s'ouvre au clavier depuis le menu
   await m.goto(`${BASE}/tickets`); await m.waitForSelector('tbody tr')
-  await m.getByRole('button', { name: /Notifications/ }).focus()
-  await m.keyboard.press('Enter'); await m.waitForSelector('.bell-panel')
-  await m.keyboard.press('Escape')
-  check(await m.locator('.bell-panel').count() === 0, 'la cloche de notifications se ferme avec Échap')
+  await m.getByRole('link', { name: /Notifications/ }).focus()
+  await m.keyboard.press('Enter'); await m.waitForURL(/\/notifications$/)
+  check(await eventually(async () => await m.locator('h1').innerText() === 'Notifications'), 'la page Notifications s\'ouvre au clavier')
   await m.context().close()
 }

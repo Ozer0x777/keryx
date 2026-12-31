@@ -109,7 +109,7 @@ def incomplet(type_: str, d: Definition) -> str | None:
     if type_ == "niveau" and not d.niveau_cible:
         return "Un changement de niveau doit indiquer le niveau visé."
     if type_ == "nouvelle_regle" and not d.description:
-        return "Une nouvelle règle doit décrire le comportement à détecter."
+        return "Une nouvelle rule doit décrire le comportement à détecter."
     return None
 
 
@@ -122,29 +122,29 @@ def controle_transition(r, cible: str, user, motif: str | None, version: str | N
     retrait = r.statut in ACTIFS and cible == "valide"
     if cible == "propose":
         if len((r.motif or "").strip()) < MOTIF_MIN:
-            return f"Le motif doit compter au moins {MOTIF_MIN} caractères avant de proposer le réglage."
+            return f"Le motif doit compter au moins {MOTIF_MIN} caractères avant de proposer le tuning."
         manque = incomplet(r.type, Definition.model_validate(r.definition or {}))
         if manque:
             return manque
     elif cible == "valide" and not retrait:
         if not manager:
-            return "Seul un manager valide un réglage."
+            return "Seul un manager valide un tuning."
         if r.propose_par == user.username:
-            return "Le réglage doit être validé par un autre manager que celui qui l'a proposé."
+            return "Le tuning doit être validé par un autre manager que celui qui l'a proposé."
     elif cible in ("a_examiner", "abandonne") or retrait:
         if cible == "abandonne" and not manager and not (r.statut == "a_examiner" and r.cree_par == user.username):
-            return "Seul un manager abandonne un réglage (un analyste : le sien, avant qu'il soit proposé)."
+            return "Seul un manager abandonne un tuning (un analyste : le sien, avant qu'il soit proposé)."
         if cible != "abandonne" and not manager:
-            return "Seul un manager renvoie ou retire un réglage."
+            return "Seul un manager renvoie ou retire un tuning."
         if len((motif or "").strip()) < COMMENTAIRE_MIN:
             return f"Indiquer le motif (au moins {COMMENTAIRE_MIN} caractères)."
     elif cible == "deploye":
         if r.application == "wazuh_manuel" and not (version or "").strip():
-            return "Indiquer la version du jeu de règles déployée chez le client."
+            return "Indiquer la version du jeu de rules déployée chez le client."
         if r.application == "keryx" and not (fin_jours and 1 <= fin_jours <= FIN_MAX_J):
             return f"Indiquer la durée de mise en service, de 1 à {FIN_MAX_J} jours (renouvelable)."
     elif cible == "verifie" and not manager:
-        return "Seul un manager déclare un réglage vérifié."
+        return "Seul un manager déclare un tuning vérifié."
     return None
 
 
@@ -238,9 +238,9 @@ def examiner_seuil(db: DbSession, tenant_id: str, rule_ids: list[str] | None = N
         preuves = db.scalars(select(Ticket).where(
             Ticket.tenant_id == tenant.id, Ticket.rule_id == rid, Ticket.verdict == "faux_positif",
             Ticket.created_at >= debut).order_by(Ticket.created_at.desc()).limit(PREUVES_AUTO_MAX)).all()
-        motif = (f"Seuil franchi : {x['taux_fp']:g} % de faux positifs ({x['faux_positifs']} sur {x['qualifies']} "
-                 f"tickets qualifiés) sur {s['fenetre_j']} jours, pour un seuil de {s['taux_fp']} % sur au moins "
-                 f"{s['min_qualifies']} tickets qualifiés. Réglage ouvert par Keryx : décrire les conditions et "
+        motif = (f"Threshold franchi : {x['taux_fp']:g} % de false positives ({x['faux_positifs']} sur {x['qualifies']} "
+                 f"tickets qualifiés) sur {s['fenetre_j']} jours, pour un threshold de {s['taux_fp']} % sur au moins "
+                 f"{s['min_qualifies']} tickets qualifiés. Tuning ouvert par Keryx : décrire les conditions et "
                  "compléter le motif avant de le proposer.")
         crees.append(nouveau(db, tenant, rule_id=rid, type="exception", origine="seuil", motif=motif, definition={},
                              cree_par=ACTEUR_AUTO, tickets=list(preuves),
@@ -252,17 +252,17 @@ def examiner_seuil(db: DbSession, tenant_id: str, rule_ids: list[str] | None = N
 def balayer(session_factory) -> int:
     """Tâche de fond : repasse tous les clients (un taux peut franchir le seuil quand d'anciens vrais positifs sortent
     de la fenêtre). Un client par transaction ; une erreur sur l'un n'arrête pas les autres."""
-    with portee.session_systeme(session_factory, "seuil de faux positifs des règles") as db:
+    with portee.session_systeme(session_factory, "threshold de false positives des rules") as db:
         ids = db.scalars(select(Tenant.id)).all()
     n = 0
     for tid in ids:
-        with portee.session_systeme(session_factory, "seuil de faux positifs des règles") as db:
+        with portee.session_systeme(session_factory, "threshold de false positives des rules") as db:
             try:
                 n += len(examiner_seuil(db, tid))
                 db.commit()
             except Exception:  # pragma: no cover - journalisé, le balayage continue
                 db.rollback()
-                log.exception("Seuil de faux positifs : client %s", tid)
+                log.exception("Threshold de false positives : client %s", tid)
     return n
 
 
@@ -273,11 +273,11 @@ class PlageEpuisee(Exception):
 
 def numero_suivant(db: DbSession) -> int:
     # Plage commune à l'instance : le plus grand numéro se lit sur tous les clients, quelle que soit la portée.
-    with portee.systeme(db, "numérotation des règles Wazuh, commune à l'instance"):
+    with portee.systeme(db, "numérotation des rules Wazuh, commune à l'instance"):
         dernier = db.scalar(select(func.max(Reglage.numero_wazuh)))
     n = max(dernier or PLAGE_WAZUH[0] - 1, _planchers(db).get("wazuh", 0)) + 1
     if n > PLAGE_WAZUH[1]:
-        raise PlageEpuisee("Plage de numéros de règle réservée à Keryx épuisée (110000 à 119999).")
+        raise PlageEpuisee("Plage de numéros de rule réservée à Keryx épuisée (110000 à 119999).")
     return n
 
 
@@ -297,7 +297,7 @@ def attribuer_numero(db: DbSession, r: Reglage) -> int | None:
             return n
         except IntegrityError:
             continue
-    raise PlageEpuisee("Attribution du numéro de règle impossible pour l'instant : réessayer.")
+    raise PlageEpuisee("Attribution du numéro de rule impossible pour l'instant : réessayer.")
 
 
 def manager_partage(db: DbSession, t: Tenant) -> str | None:
@@ -306,7 +306,7 @@ def manager_partage(db: DbSession, t: Tenant) -> str | None:
     if not t.wazuh_manager_dedie:
         return "Manager Wazuh non déclaré dédié à ce client dans la Politique."
     if t.wazuh_api_group:
-        return "Un groupe d'agents est déclaré pour ce client (Parc Wazuh) : son manager sert plusieurs clients."
+        return "Un groupe d'agents est déclaré pour ce client (page Endpoints) : son manager sert plusieurs clients."
     if t.wazuh_api_url and db.scalar(select(func.count()).select_from(Tenant).where(
             Tenant.id != t.id, Tenant.wazuh_api_url == t.wazuh_api_url)):
         return "Un autre client est relevé sur la même API de manager Wazuh."

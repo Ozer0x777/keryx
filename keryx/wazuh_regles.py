@@ -68,14 +68,14 @@ class Session:
                 basic = base64.b64encode(f"{self.cfg.username}:{self.cfg.password}".encode()).decode("ascii")
                 status, data = self._call("POST", "/security/user/authenticate", {"Authorization": f"Basic {basic}"})
                 if status in (401, 403):
-                    raise wa.ApiError("L'API du manager Wazuh refuse le compte d'écriture des règles (identifiants ou droits).",
+                    raise wa.ApiError("L'API du manager Wazuh refuse le compte d'écriture des rules (identifiants ou droits).",
                                       "authentification")
                 if status != 200:
                     raise wa.ApiError(f"L'API du manager Wazuh a répondu par une erreur à l'authentification ({status}).",
                                       f"statut_{status}")
                 token = _objet(wa._json(data, "authentification").get("data")).get("token")
                 if not isinstance(token, str) or not token or len(token) > 8192 or any(c in token for c in "\r\n "):
-                    raise wa.ApiError("L'API du manager Wazuh n'a pas renvoyé de jeton utilisable.", "jeton")
+                    raise wa.ApiError("L'API du manager Wazuh n'a pas renvoyé de token utilisable.", "jeton")
                 self.bearer = {"Authorization": f"Bearer {token}"}
             headers = dict(self.bearer)
             if content_type:
@@ -96,7 +96,7 @@ class Session:
 
 def _droits(status: int, quoi: str) -> None:
     if status in (401, 403):
-        raise wa.ApiError(f"Le compte d'écriture des règles n'a pas le droit de {quoi}.", "droits")
+        raise wa.ApiError(f"Le compte d'écriture des rules n'a pas le droit de {quoi}.", "droits")
 
 
 def _objet(v) -> dict:
@@ -124,7 +124,7 @@ def _echec(doc: dict) -> str | None:
 
 def nom_valide(nom: str) -> str:
     if not _NOM.match(nom):
-        raise Refus("Keryx n'écrit que son propre fichier de règles (keryx_<CLE>.xml).")
+        raise Refus("Keryx n'écrit que son propre fichier de rules (keryx_<CLE>.xml).")
     return nom
 
 
@@ -136,7 +136,7 @@ def version(s: Session) -> str | None:
 def lire(s: Session, nom: str) -> str | None:
     """Contenu actuel du fichier, ou None s'il n'existe pas."""
     status, data = s.call("GET", f"/rules/files/{nom_valide(nom)}?raw=true")
-    _droits(status, "lire son fichier de règles (rules:read)")
+    _droits(status, "lire son fichier de rules (rules:read)")
     if status != 200:
         raise wa.ApiError(f"L'API du manager Wazuh a répondu par une erreur à la lecture du fichier ({status}).", f"statut_{status}")
     try:
@@ -156,7 +156,7 @@ def lire(s: Session, nom: str) -> str | None:
 def deposer(s: Session, nom: str, contenu: str) -> None:
     status, data = s.call("PUT", f"/rules/files/{nom_valide(nom)}?overwrite=true", contenu.encode("utf-8"),
                           "application/octet-stream")
-    _droits(status, "déposer son fichier de règles (rules:update et rules:delete)")
+    _droits(status, "déposer son fichier de rules (rules:update et rules:delete)")
     doc = wa._json(data, "dépôt") if data else {}
     refus = _echec(doc)
     if status != 200 or refus:
@@ -165,7 +165,7 @@ def deposer(s: Session, nom: str, contenu: str) -> None:
 
 def supprimer(s: Session, nom: str) -> None:
     status, data = s.call("DELETE", f"/rules/files/{nom_valide(nom)}")
-    _droits(status, "retirer son fichier de règles (rules:delete)")
+    _droits(status, "retirer son fichier de rules (rules:delete)")
     doc = wa._json(data, "suppression") if data else {}
     codes = _codes_d_echec(doc)
     if status != 200 or (_echec(doc) and 1906 not in codes):        # 1906 : déjà absent
@@ -208,7 +208,7 @@ def recharger(s: Session) -> str:
     """Recharge les règles de l'analyse ; rend le message du manager (avertissements compris)."""
     status, data = s.call("PUT", "/manager/analysisd/reload")
     if status in (401, 403):
-        raise wa.ApiError("Le compte d'écriture des règles n'a pas le droit de recharger les règles (manager:read et "
+        raise wa.ApiError("Le compte d'écriture des rules n'a pas le droit de recharger les rules (manager:read et "
                           "manager:restart) : recharger à la main sur le manager.", "droits_rechargement")
     doc = wa._json(data, "rechargement")
     refus = _echec(doc)

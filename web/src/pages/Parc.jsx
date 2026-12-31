@@ -36,7 +36,7 @@ const FILTERS = [
 
 // Durée lisible, de la seconde au jour.
 export function duration(fromIso, now = Date.now()) {
-  if (!fromIso) return '—'
+  if (!fromIso) return '-'
   const s = Math.max(0, Math.round((now - Date.parse(fromIso)) / 1000))
   if (s < 60) return tr('{n} s', { n: s })
   const m = Math.floor(s / 60)
@@ -92,7 +92,7 @@ export default function Parc() {
 
   const refresh = () => track(async () => { await api(`/parc/${p.client.key}/refresh`, { method: 'POST' }); await load() }, tr('Relevé terminé.'))
   const exportCsv = () => track(async () => {
-    downloadBlob(await api(`/parc/${p.client.key}/export.csv`), `parc-${p.client.key}.csv`)
+    downloadBlob(await api(`/parc/${p.client.key}/export.csv`), `endpoints-${p.client.key}.csv`)
   }, tr('Export téléchargé.'))
 
   if (error) return <p className="error" role="alert">{error}</p>
@@ -107,7 +107,7 @@ export default function Parc() {
     <>
       <header className="page-head">
         <div>
-          <h1>{team ? tr("Parc d'agents Wazuh") : tr("Mon parc d'agents Wazuh")}</h1>
+          <h1>{team ? tr("Endpoints") : tr("Mes endpoints")}</h1>
           <p className="muted">{team
             ? tr("État des agents de chaque client, lu en lecture seule dans l'API du manager Wazuh. Keryx n'agit jamais sur Wazuh.")
             : tr('Les machines de votre organisation surveillées par le SOC, et leur état.')}</p>
@@ -128,15 +128,15 @@ export default function Parc() {
 
       {!p.configured && p.total === 0 ? (
         <p className="banner">{team
-          ? tr("Le suivi du parc n'est pas activé pour ce client : un Admin règle l'accès à l'API du manager Wazuh (Administration, Clients).")
-          : tr("Le suivi de votre parc n'est pas activé. Votre contact au SOC peut le mettre en place.")}</p>
+          ? tr("Le suivi des endpoints n'est pas activé pour ce client : un Admin règle l'accès à l'API du manager Wazuh (Administration, Clients).")
+          : tr("Le suivi de vos endpoints n'est pas activé. Votre contact au SOC peut le mettre en place.")}</p>
       ) : (
         <>
           <section className="parc-source card" aria-label={tr('Source des données')}>
-            <span><span className="muted strong">{tr('Manager')}</span> {tr('version')} <span className="mono">{p.manager_version || '—'}</span></span>
+            <span><span className="muted strong">{tr('Manager')}</span> {tr('version')} <span className="mono">{p.manager_version || '-'}</span></span>
             <span><span className="muted strong">{tr('Dernier relevé')}</span> {p.polled_at ? tr('il y a {d}', { d: duration(p.polled_at) }) : tr('aucun')}
               {p.poll_interval_s > 0 && <span className="muted"> {tr('(toutes les {n} min)', { n: Math.round(p.poll_interval_s / 60) })}</span>}</span>
-            {team && <span><span className="muted strong">{tr('Dernier événement')}</span> {p.events_known ? tr("lu dans l'indexeur") : tr('indexeur non relié')}</span>}
+            {team && <span><span className="muted strong">{tr('Dernier événement')}</span> {p.events_known ? tr("lu dans l'indexer") : tr('indexer non relié')}</span>}
             {p.error && <span className="pill danger">{team ? p.error : tr("Le dernier relevé a échoué : l'état affiché peut être ancien.")}</span>}
           </section>
 
@@ -186,12 +186,12 @@ export default function Parc() {
                         <td><StatusPill status={a.status} /></td>
                         <td><button type="button" className="link strong nowrap" aria-label={tr('Voir le détail de {name}', { name: a.name })} onClick={() => setParam({ agent: a.id })}>{a.name}</button>
                           <div className="mono small muted nowrap">{a.id}{a.ip ? ` · ${a.ip}` : ''}</div></td>
-                        <td>{a.os || '—'}</td>
-                        <td className="nowrap"><span className="mono">{a.version || '—'}</span>{a.version_gap && <> <span className="pill warn">{tr(GAP[a.version_gap])}</span></>}</td>
-                        <td className={a.down24 ? 'danger-text strong nowrap' : 'nowrap'}>{a.status === 'disconnected' ? duration(a.status_since) : a.status === 'never_connected' ? tr('jamais connecté') : '—'}</td>
+                        <td>{a.os || '-'}</td>
+                        <td className="nowrap"><span className="mono">{a.version || '-'}</span>{a.version_gap && <> <span className="pill warn">{tr(GAP[a.version_gap])}</span></>}</td>
+                        <td className={a.down24 ? 'danger-text strong nowrap' : 'nowrap'}>{a.status === 'disconnected' ? duration(a.status_since) : a.status === 'never_connected' ? tr('jamais connecté') : '-'}</td>
                         <td className={a.silent ? 'warn-text strong nowrap' : 'nowrap'}>{p.events_known
                           ? (a.last_event_at ? tr('il y a {d}', { d: duration(a.last_event_at) }) : tr('aucun depuis 30 j'))
-                          : (a.last_keepalive ? tr('il y a {d}', { d: duration(a.last_keepalive) }) : '—')}</td>
+                          : (a.last_keepalive ? tr('il y a {d}', { d: duration(a.last_keepalive) }) : '-')}</td>
                         {team && <td className="num mono">{a.open_tickets}</td>}
                       </tr>
                     ))}
@@ -219,7 +219,7 @@ function Versions({ versions, manager }) {
   return (
     <section className="card section" aria-label={tr('Versions des agents')}>
       <h2>{tr('Versions des agents')}</h2>
-      <p className="muted small">{tr("Un agent ne doit pas être plus récent que son manager ({m}) ; plus ancien, il lui manque des correctifs et des règles de détection.", { m: manager || '—' })}</p>
+      <p className="muted small">{tr("Un agent ne doit pas être plus récent que son manager ({m}) ; plus ancien, il lui manque des patches et des rules de détection.", { m: manager || '-' })}</p>
       <ul className="parc-versions">
         {versions.map((v) => (
           <li key={v.version}>
@@ -285,9 +285,9 @@ function AgentDetail({ p, id, team, manager, onChanged }) {
         <p className="muted small">{tr('Sur 30 jours : {p}.', { p: d.availability_30d == null ? tr('non mesurée') : `${d.availability_30d} %` })}</p>
       </div>
       <dl className="kv">
-        <dt>{tr('Système')}</dt><dd>{d.os || '—'}</dd>
-        <dt>{tr('Version')}</dt><dd><span className="mono">{d.version || '—'}</span> {d.version_gap ? `(${tr(GAP[d.version_gap])} ; ${tr('manager')} ${p.manager_version})` : d.version ? tr('(à jour)') : ''}</dd>
-        <dt>{tr('Groupes')}</dt><dd className="mono small">{(d.groups || []).join(', ') || '—'}</dd>
+        <dt>{tr('Système')}</dt><dd>{d.os || '-'}</dd>
+        <dt>{tr('Version')}</dt><dd><span className="mono">{d.version || '-'}</span> {d.version_gap ? `(${tr(GAP[d.version_gap])} ; ${tr('manager')} ${p.manager_version})` : d.version ? tr('(à jour)') : ''}</dd>
+        <dt>{tr('Groupes')}</dt><dd className="mono small">{(d.groups || []).join(', ') || '-'}</dd>
         {manager ? (
           <>
             <dt><label htmlFor="parc-importance">{tr('Importance')}</label></dt>
@@ -296,13 +296,13 @@ function AgentDetail({ p, id, team, manager, onChanged }) {
                 <option value="">{d.importance_source === 'ticket' ? tr('Non réglée (dernier ticket : {i})', { i: tr(d.importance) }) : tr('Non réglée (standard)')}</option>
                 {IMPORTANCES.map((i) => <option key={i} value={i}>{tr(i)}</option>)}
               </select>
-              <p className="field-hint" id="parc-importance-aide">{tr("Réglée ici, elle sert à la gravité des prochains tickets de cet équipement et prime sur le label « importance » de l'agent Wazuh. Les tickets existants ne changent pas.")}</p>
+              <p className="field-hint" id="parc-importance-aide">{tr("Réglée ici, elle sert à la severity des prochains tickets de cet équipement et prime sur le label « importance » de l'agent Wazuh. Les tickets existants ne changent pas.")}</p>
             </dd>
           </>
         ) : d.importance && <><dt>{tr('Importance')}</dt><dd>{tr(d.importance)}{d.importance_source === 'fiche' ? ` (${tr('réglée dans Keryx')})` : ''}</dd></>}
         <dt>{tr('Dernier contact')}</dt><dd>{d.last_keepalive ? formatUtc(d.last_keepalive) : tr('jamais')}</dd>
         {p.events_known && <><dt>{tr('Dernier événement')}</dt><dd>{d.last_event_at ? formatUtc(d.last_event_at) : tr('aucun depuis 30 j')}</dd></>}
-        <dt>{tr('Enregistré le')}</dt><dd>{d.registered_at ? formatUtc(d.registered_at) : '—'}</dd>
+        <dt>{tr('Enregistré le')}</dt><dd>{d.registered_at ? formatUtc(d.registered_at) : '-'}</dd>
       </dl>
       <div>
         <h3>{tr("Changements d'état")}</h3>

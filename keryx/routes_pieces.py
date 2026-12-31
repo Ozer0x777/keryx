@@ -177,7 +177,7 @@ def register(app, ctx) -> None:
             # choix, au nom de qui ouvre le ticket (chaîne de possession, ISO/IEC 27037).
             s = _session_from_cookie(request, db)
             if not s or not x_csrf_token or not security.hmac_equal(x_csrf_token, s.csrf_token):
-                raise HTTPException(403, "Jeton CSRF manquant ou invalide.")
+                raise HTTPException(403, "Token CSRF manquant ou invalide.")
         if a.kind == "preuve_externe" or not a.storage_name or a.lifecycle != "conserve":
             raise HTTPException(410, "Contenu non disponible dans Keryx (preuve externe, restituée ou détruite).")
         quarantined = att.isole(a.scan_status)
@@ -188,7 +188,7 @@ def register(app, ctx) -> None:
                 raise HTTPException(409, "Fichier isolé (quarantaine, ou impossible à analyser par l'antivirus) : confirmer le "
                                          "téléchargement et indiquer un motif.")
         if a.kind == "fichier" and (not motif or len(motif) < 3):
-            raise HTTPException(422, "Indiquer le motif du téléchargement (chaîne de possession).")
+            raise HTTPException(422, "Indiquer le motif du téléchargement (chain of custody).")
         try:
             data = att.read(settings, a.storage_name, quarantined)
         except FileNotFoundError:

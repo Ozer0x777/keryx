@@ -15,8 +15,8 @@ import Review from './admin/Review.jsx'
 import System from './admin/System.jsx'
 import Users from './admin/Users.jsx'
 
-const TABS = [['comptes', tr('Comptes')], ['clients', tr('Clients')], ['portails', tr('Portails')], ['cles', tr("Clés d'API")], ['astreinte', tr("Canaux d'astreinte")], ['mitre', tr('MITRE')],
-  ['revue', tr('Revue des comptes')], ['audit', tr("Journal d'audit")], ['systeme', tr('État du système')]]
+const TABS = [['comptes', tr('Comptes')], ['clients', tr('Clients')], ['portails', tr('Portails')], ['cles', tr("Clés d'API")], ['astreinte', tr("Canaux on-call")], ['mitre', tr('MITRE')],
+  ['revue', tr('Revue des comptes')], ['audit', tr("Audit log")], ['systeme', tr('État du système')]]
 
 export default function Admin() {
   // Onglet actif ramené en vue quand la ligne d'onglets défile (téléphone).
@@ -29,18 +29,18 @@ export default function Admin() {
   if (me.role !== 'admin') return <p className="error">{tr("Réservé au rôle Admin.")}</p>
   const alerts = sys ? [
     sys.clamav === 'injoignable' || sys.clamav === 'réponse inattendue' ? tr("L'antivirus ClamAV est indisponible : les pièces déposées ne sont pas analysées.") : null,
-    sys.notifications_failed_24h > 0 ? tr('{n} notification(s) par courriel en échec ces 24 dernières heures.', { n: sys.notifications_failed_24h }) : null,
+    sys.notifications_failed_24h > 0 ? tr('{n} notification(s) par mail en échec ces 24 dernières heures.', { n: sys.notifications_failed_24h }) : null,
     sys.notifications_en_souffrance > 0 ? tr("{n} notification(s) en attente d'envoi depuis plus de 10 minutes : la tâche de relance ou la synchronisation des portails est peut-être arrêtée.", { n: sys.notifications_en_souffrance }) : null,
     sys.silent_sources > 0 ? tr('{n} source(s) Wazuh muette(s) depuis plus de 24 h.', { n: sys.silent_sources }) : null,
     sys.secours_a_essayer?.length > 0 ? tr('Moyen secondaire de notification à essayer (six mois au plus, PDIS IV.2.3.b) : {c}.', { c: sys.secours_a_essayer.join(', ') }) : null,
-    sys.battements_manquants?.length > 0 ? tr('Battement de cœur manquant : la chaîne Wazuh vers Keryx est peut-être coupée pour {c}.', { c: sys.battements_manquants.join(', ') }) : null,
-    sys.audit_controle?.etat === CONTROLE_ROMPU ? tr("JOURNAL D'AUDIT ROMPU à l'entrée {seq} : la vérification automatique a trouvé une entrée modifiée, manquante ou un point de contrôle qui ne correspond plus. Prévenir le RSSI (voir État du système).", { seq: sys.audit_controle.seq_defaut }) : null,
-    sys.audit_controle?.etat === CONTROLE_EN_RETARD ? tr("Le contrôle automatique du journal d'audit n'a pas eu lieu à l'échéance : la tâche est peut-être arrêtée (voir État du système).") : null,
-    sys.audit_controle?.portails_rompus?.length > 0 ? tr("Journal d'audit d'un portail rompu : {c} (voir Portails).", { c: sys.audit_controle.portails_rompus.map((p) => p.client).join(', ') }) : null,
+    sys.battements_manquants?.length > 0 ? tr('Heartbeat manquant : la chaîne Wazuh vers Keryx est peut-être coupée pour {c}.', { c: sys.battements_manquants.join(', ') }) : null,
+    sys.audit_controle?.etat === CONTROLE_ROMPU ? tr("AUDIT LOG ROMPU à l'entrée {seq} : la vérification automatique a trouvé une entrée modifiée, manquante ou un point de contrôle qui ne correspond plus. Prévenir le RSSI (voir État du système).", { seq: sys.audit_controle.seq_defaut }) : null,
+    sys.audit_controle?.etat === CONTROLE_EN_RETARD ? tr("Le contrôle automatique de l'audit log n'a pas eu lieu à l'échéance : la tâche est peut-être arrêtée (voir État du système).") : null,
+    sys.audit_controle?.portails_rompus?.length > 0 ? tr("Audit log d'un portail rompu : {c} (voir Portails).", { c: sys.audit_controle.portails_rompus.map((p) => p.client).join(', ') }) : null,
     sys.audit_controle?.portails_revenus?.some((p) => p.a_examiner) ? tr('Portail revenu en arrière plusieurs fois en moins d’une heure, tous ses comptes sont à réactiver, à examiner : {c} (voir Portails).', { c: sys.audit_controle.portails_revenus.filter((p) => p.a_examiner).map((p) => p.client).join(', ') }) : null,
     sys.audit_controle?.portails_revenus?.some((p) => !p.a_examiner && p.comptes > 0) ? tr('Comptes clients à réactiver après le retour en arrière ou la réinitialisation d’un portail : {c} (voir Portails).', { c: sys.audit_controle.portails_revenus.filter((p) => !p.a_examiner && p.comptes > 0).map((p) => p.client).join(', ') }) : null,
-    sys.syslog === EXPORT_EN_ECHEC ? tr("L'export syslog du journal d'audit est en échec : la copie externe du journal n'est plus alimentée (voir État du système).") : null,
-    sys.syslog === EXPORT_EN_RETARD ? tr("L'export syslog du journal d'audit est en retard : {n} entrée(s) attendent leur envoi (voir État du système).", { n: sys.audit_export?.retard ?? 0 }) : null,
+    sys.syslog === EXPORT_EN_ECHEC ? tr("L'export syslog de l'audit log est en échec : la copie externe du journal n'est plus alimentée (voir État du système).") : null,
+    sys.syslog === EXPORT_EN_RETARD ? tr("L'export syslog de l'audit log est en retard : {n} entrée(s) attendent leur envoi (voir État du système).", { n: sys.audit_export?.retard ?? 0 }) : null,
     sys.storage?.includes('injoignable') ? tr('Le stockage objet des pièces est injoignable.') : null,
     sys.disk_free_mb != null && sys.disk_free_mb < 500 ? tr('Espace disque faible pour les pièces : {n} Mo libres.', { n: sys.disk_free_mb }) : null,
   ].filter(Boolean) : []

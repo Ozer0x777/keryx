@@ -63,7 +63,7 @@ def txt(value) -> str:
 def fmt_date(value: str | None) -> str:
     """Date RFC 3339 de l'API en « 28/11/2026 14:05 UTC » (les rapports restent en UTC, comme l'interface de l'équipe)."""
     if not value:
-        return "—"
+        return "-"
     try:
         d = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
@@ -217,7 +217,7 @@ class Pdf:
     def kv(self, pairs):
         rows = []
         for k, v in pairs:
-            valeur = self._cellule(txt(v if v not in (None, "") else "—").replace("\n", "<br/>"),
+            valeur = self._cellule(txt(v if v not in (None, "") else "-").replace("\n", "<br/>"),
                                    LARGEUR_UTILE - LARGEUR_CLE - MARGES_CELLULE)
             rows.append([Paragraph(txt(k), self.st["cellb"]), valeur[0]])
             rows += [[Paragraph(txt(k) + " (suite)", self.st["cellb"]), suite] for suite in valeur[1:]]
@@ -235,7 +235,7 @@ class Pdf:
         widths = widths or [1] * len(headers)       # des paragraphes en cellule exigent des largeurs connues
         w = [LARGEUR_UTILE * x / sum(widths) for x in widths]
         for r in rows:
-            cellules = [self._cellule(txt(c if c not in (None, "") else "—"), w[min(j, len(w) - 1)]) for j, c in enumerate(r)]
+            cellules = [self._cellule(txt(c if c not in (None, "") else "-"), w[min(j, len(w) - 1)]) for j, c in enumerate(r)]
             for i in range(max(len(c) for c in cellules) if cellules else 0):
                 data.append([c[i] if i < len(c) else Paragraph("", self.st["cell"]) for c in cellules])
         t = Table(data, colWidths=w, repeatRows=1, hAlign="LEFT")

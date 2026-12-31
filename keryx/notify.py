@@ -95,7 +95,7 @@ def _envoyer(session_factory, settings: Settings, notification_id: str, depuis: 
     """Envoie un courriel de la boîte d'envoi (keryx/boite_envoi.py) : prise atomique, envoi sans transaction ouverte
     ni verrou du journal d'audit, puis résultat. Faux : une autre tâche l'a pris ou traité."""
     if not settings.smtp_host:
-        db = portee.session_systeme(session_factory, "notifications par courriel")
+        db = portee.session_systeme(session_factory, "notifications par mail")
         try:
             cond = [Notification.id == notification_id, Notification.status == depuis, Notification.canal_id.is_(None)]
             if essais_vus is not None:
@@ -120,7 +120,7 @@ def _envoyer(session_factory, settings: Settings, notification_id: str, depuis: 
         statut, erreur = "envoye", None
     except Exception as exc:  # noqa: BLE001 - toute erreur d'envoi doit finir en « echec », jamais en suspens
         statut, erreur = "echec", type(exc).__name__
-    db = portee.session_systeme(session_factory, "notifications par courriel")
+    db = portee.session_systeme(session_factory, "notifications par mail")
     try:
         if boite_envoi.rendre(db, prise, statut):
             if erreur:
@@ -141,7 +141,7 @@ def _envoyer(session_factory, settings: Settings, notification_id: str, depuis: 
 
 def _secours(session_factory, settings: Settings, notification_ids: list[str]) -> None:
     """Moyen secondaire pour les courriels de la liste qui n'ont pas pu partir (PDIS IV.2.3.b)."""
-    db = portee.session_systeme(session_factory, "notifications par courriel")
+    db = portee.session_systeme(session_factory, "notifications par mail")
     try:
         echecs = db.scalars(select(Notification).where(Notification.id.in_(notification_ids), Notification.canal_id.is_(None),
                                                        Notification.status.in_(ECHECS_NOMINAL))).all()
@@ -238,7 +238,7 @@ def retry_failed(session_factory, settings: Settings, now=None) -> int:
     inscrite au registre des notifications [PDIS IV.2.3.h, j]. Renvoie le nombre de courriels relancés ou repris."""
     from datetime import timedelta
     now = now or utcnow()
-    db = portee.session_systeme(session_factory, "notifications par courriel")
+    db = portee.session_systeme(session_factory, "notifications par mail")
     try:
         relances = []
         if settings.smtp_host:

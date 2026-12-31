@@ -30,7 +30,7 @@ function completude(t, r, c, s) {
     ...['objectifs', 'criteres', 'perimetre_prestation', 'modalites', 'dates_lieux', 'documents', 'synthese_manageriale',
       'risques_critiques', 'endiguement_recommande', 'reserves', 'ioc_recherches', 'elements_collectes', 'resultats']
       .map((k) => [label('rapport', k), plein(r[k])]),
-    [tr('Compromission initiale'), plein(s.compromission_initiale)], [tr('Niveau de menace estimé'), plein(c.niveau_menace)],
+    [tr('Initial compromise'), plein(s.compromission_initiale)], [tr('Niveau de menace estimé'), plein(c.niveau_menace)],
     [tr("Objectifs supposés de l'attaquant"), plein(c.objectifs_attaquant)], [tr("L'attaquant est-il toujours présent ?"), plein(c.attaquant_present)],
     [tr("Niveau de discrétion vis-à-vis de l'attaquant"), plein((t.pris?.posture || {}).discretion)], [tr('Chronologie détaillée'), plein(s.chronologie)],
     [label('comprehension', 'vecteur_initial'), plein(c.vecteur_initial)], [tr('Personnes avec qui le prestataire a interagi'), plein(r.interlocuteurs)],
@@ -86,7 +86,7 @@ export default function RapportAnalyse() {
       </div>
       <Completude t={t} enc={enc} r={r} c={c} s={s} />
       <article className="report card section" aria-label={tr("Rapport d'analyse")}>
-        <h1>{tr("Rapport d'analyse")} — {t.ref}</h1>
+        <h1>{tr("Rapport d'analyse")} - {t.ref}</h1>
         <p className="muted">{t.title} · {t.client} · {t.tlp} · {tr(t.niveau_classification || 'Non protégé')} · {tr('généré le {d}', { d: formatUtc(new Date().toISOString()) })}</p>
 
         <h2>{tr('1. Qualification de la prestation')}</h2>
@@ -107,7 +107,7 @@ export default function RapportAnalyse() {
         <h2>{tr('3. Synthèse managériale')}</h2>
         <Texte v={r.synthese_manageriale} />
         <dl className="kv">
-          <dt>{tr('Compromission initiale')}</dt><dd>{s.compromission_initiale ? formatUtc(s.compromission_initiale) : vide}</dd>
+          <dt>{tr('Initial compromise')}</dt><dd>{s.compromission_initiale ? formatUtc(s.compromission_initiale) : vide}</dd>
           <dt>{tr('Niveau de menace estimé')}</dt><dd>{MENACE[c.niveau_menace] || vide}</dd>
           <dt>{tr("Objectifs supposés de l'attaquant")}</dt><dd>{c.objectifs_attaquant || vide}</dd>
         </dl>
@@ -122,18 +122,18 @@ export default function RapportAnalyse() {
           <dt>{tr("Niveau de discrétion vis-à-vis de l'attaquant")}</dt><dd>{DISCRETION[(p.posture || {}).discretion] || vide}</dd>
         </dl>
         {s.chronologie ? <><h3>{tr('Chronologie détaillée')}</h3><Html html={s.chronologie} /></> : null}
-        <h3>{tr('Mode opératoire')}</h3>
+        <h3>{tr('Modus operandi')}</h3>
         <dl className="kv">{CHAMPS.comprehension.filter(([k]) => k.startsWith('mo_')).map(([k, l]) => <div key={k}><dt>{l.replace(/^.*: /, '')}</dt><dd className="prewrap">{c[k] || vide}</dd></div>)}</dl>
         {s.mode_operatoire && <Html html={s.mode_operatoire} />}
         <h3>{tr("Caractérisation de l'attaquant")}</h3>
         <dl className="kv"><dt>{tr("Potentiel d'attaque estimé")}</dt><dd className="prewrap">{c.potentiel_attaque || vide}</dd></dl>
-        <h3>{tr("Périmètre de l'incident")}</h3>
+        <h3>{tr("Scope de l'incident")}</h3>
         <dl className="kv">{['vecteur_initial', 'privileges_obtenus', 'ressources_compromises', 'comptes_compromis'].map((k) => <div key={k}><dt>{label('comprehension', k)}</dt><dd className="prewrap">{c[k] || vide}</dd></div>)}</dl>
         {s.perimetre && <Html html={s.perimetre} />}
-        <h3>{tr("Mesures d'endiguement proposées")}</h3>
+        <h3>{tr("Mesures de containment proposées")}</h3>
         {(t.mesures || []).length === 0 ? <p>{vide}</p> : (
           <table className="grid"><thead><tr><th scope="col">{tr('Mesure')}</th><th scope="col">{tr('État')}</th><th scope="col">{tr('Décision')}</th></tr></thead>
-            <tbody>{t.mesures.map((m) => <tr key={m.id}><td>{m.libelle}{m.type === 'urgence' ? ` (${tr('bouton rouge')})` : ''}</td><td>{ETATS_MESURE[m.etat]}</td><td>{m.decision_par || '—'}</td></tr>)}</tbody></table>)}
+            <tbody>{t.mesures.map((m) => <tr key={m.id}><td>{m.libelle}{m.type === 'urgence' ? ` (${tr('bouton rouge')})` : ''}</td><td>{ETATS_MESURE[m.etat]}</td><td>{m.decision_par || '-'}</td></tr>)}</tbody></table>)}
         <h3>{tr('Personnes avec qui le prestataire a interagi')}</h3>
         {(r.interlocuteurs || []).length === 0 ? <p>{vide}</p> : (
           <table className="grid"><thead><tr><th scope="col">{tr('Nom')}</th><th scope="col">{tr('Fonction')}</th><th scope="col">{tr('Entité')}</th></tr></thead>
@@ -151,16 +151,16 @@ export default function RapportAnalyse() {
         {crise.items.length > 0 && <>
           <h3>{tr("Plan d'action de gestion de crise")}</h3>
           <ul>{crit('objectif').map((o) => (
-            <li key={o.id}><strong>{o.body}</strong>{o.valide_par ? ` — ${tr('validé par {who}', { who: o.valide_par })}` : ''}
-              <ul>{crise.items.filter((a) => a.kind === 'action' && a.parent_id === o.id).map((a) => <li key={a.id}>{a.body}{a.owner ? ` — ${a.owner}` : ''}{a.due_at ? ` — ${formatUtc(a.due_at)}` : ''}{a.done ? ` (${tr('fait')})` : ''}</li>)}</ul></li>))}
+            <li key={o.id}><strong>{o.body}</strong>{o.valide_par ? ` - ${tr('validé par {who}', { who: o.valide_par })}` : ''}
+              <ul>{crise.items.filter((a) => a.kind === 'action' && a.parent_id === o.id).map((a) => <li key={a.id}>{a.body}{a.owner ? ` - ${a.owner}` : ''}{a.due_at ? ` - ${formatUtc(a.due_at)}` : ''}{a.done ? ` (${tr('fait')})` : ''}</li>)}</ul></li>))}
             {crise.items.filter((a) => a.kind === 'action' && !a.parent_id).map((a) => <li key={a.id}>{a.body}{a.done ? ` (${tr('fait')})` : ''}</li>)}</ul>
           <h3>{tr('Registre des actions de gestion de crise')}</h3>
           <table className="grid"><thead><tr><th scope="col">{tr('Date')}</th><th scope="col">{tr('Type')}</th><th scope="col">{tr('Description')}</th><th scope="col">{tr('Arbitrage')}</th></tr></thead>
-            <tbody>{crise.items.map((e) => <tr key={e.id}><td className="mono small">{formatUtc(e.created_at)}</td><td>{e.kind}</td><td>{e.body}{e.risque ? ` — ${tr('risque : {x}', { x: e.risque })}` : ''}</td><td>{e.entite || (e.decision_id ? crise.items.find((y) => y.id === e.decision_id)?.body : '') || '—'}</td></tr>)}</tbody></table>
+            <tbody>{crise.items.map((e) => <tr key={e.id}><td className="mono small">{formatUtc(e.created_at)}</td><td>{e.kind}</td><td>{e.body}{e.risque ? ` - ${tr('risque : {x}', { x: e.risque })}` : ''}</td><td>{e.entite || (e.decision_id ? crise.items.find((y) => y.id === e.decision_id)?.body : '') || '-'}</td></tr>)}</tbody></table>
           <h3>{tr('Critères de sortie de crise')}</h3>
-          {crit('critere_sortie').length === 0 ? <p>{vide}</p> : <ul>{crit('critere_sortie').map((e) => <li key={e.id}>{e.body} — {e.done ? tr('atteint') : tr('non atteint')}</li>)}</ul>}
+          {crit('critere_sortie').length === 0 ? <p>{vide}</p> : <ul>{crit('critere_sortie').map((e) => <li key={e.id}>{e.body} - {e.done ? tr('atteint') : tr('non atteint')}</li>)}</ul>}
         </>}
-        <h3>{tr("Retour d'expérience")}</h3>
+        <h3>{tr("Post-mortem")}</h3>
         {s.rex_html ? <Html html={s.rex_html} /> : <p>{vide}</p>}
       </article>
     </>

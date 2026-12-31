@@ -18,8 +18,8 @@ export default function ChaineBanner() {
   return (
     <div className="banner danger" role="alert" data-testid="chaine-muette">
       <strong>{tr('Chaîne d\u2019alerte muette :')}</strong>{' '}
-      {muets.map((x) => tr('{c} (dernier battement : {d})', { c: x.name, d: x.dernier ? formatUtc(x.dernier) : tr('aucun') })).join(' · ')}.{' '}
-      {tr('Des alertes Wazuh peuvent ne plus arriver dans Keryx : vérifier le manager, la règle, l\u2019intégration et le réseau.')}
+      {muets.map((x) => tr('{c} (dernier heartbeat : {d})', { c: x.name, d: x.dernier ? formatUtc(x.dernier) : tr('aucun') })).join(' · ')}.{' '}
+      {tr('Des alertes Wazuh peuvent ne plus arriver dans Keryx : vérifier le manager, la rule, l\u2019intégration et le réseau.')}
     </div>
   )
 }

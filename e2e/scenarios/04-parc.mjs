@@ -26,9 +26,9 @@ export default async ({ stack, BASE, check, login }) => {
   }
 
   const m = await login('manager')
-  await m.goto(`${BASE}/parc?client=ACME`)
+  await m.goto(`${BASE}/endpoints?client=ACME`)
   await m.waitForSelector('.parc-layout')
-  check((await m.locator('nav').innerText()).includes('Parc Wazuh'), 'menu : entrée « Parc Wazuh » pour l\'équipe')
+  check((await m.locator('nav').innerText()).includes('Endpoints'), 'menu : entrée « Endpoints » pour l\'équipe')
   const banner = await m.locator('.banner.danger').innerText()
   check(banner.includes('1 agent(s) hors ligne depuis plus de 24 h'), 'alerte : un agent hors ligne depuis plus de 24 h')
   const card = (label) => m.locator('.stat-filter', { hasText: label })
@@ -53,9 +53,9 @@ export default async ({ stack, BASE, check, login }) => {
   await m.context().close()
 
   const c = await login('client')
-  await c.goto(`${BASE}/parc`)
+  await c.goto(`${BASE}/endpoints`)
   await c.waitForSelector('.parc-layout')
-  check((await c.locator('nav').innerText()).includes('Mon parc'), 'portail client : entrée « Mon parc »')
+  check((await c.locator('nav').innerText()).includes('Mes endpoints'), 'portail client : entrée « Mes endpoints »')
   check(await c.locator('tbody tr').count() === 5, 'portail client : ses cinq agents')
   check(await c.getByRole('button', { name: 'Relever maintenant' }).count() === 0 && await c.getByRole('button', { name: 'Exporter (CSV)' }).count() === 0, 'portail client : ni relevé ni export')
   await c.getByRole('button', { name: 'Voir le détail de srv-web-02' }).click()

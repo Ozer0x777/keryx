@@ -47,13 +47,13 @@ export default async ({ stack, BASE, check, login }) => {
   await m.getByRole('button', { name: 'Déposer', exact: true }).click()
   const row = m.locator(`${proofs} tbody tr`, { hasText: 'e2e-vt-piece.zip' })
   await row.waitFor()
-  const pieceBtn = row.getByRole('button', { name: /Chercher l'empreinte de « e2e-vt-piece.zip » sur VirusTotal/ })
+  const pieceBtn = row.getByRole('button', { name: /Chercher le hash de « e2e-vt-piece.zip » sur VirusTotal/ })
   await pieceBtn.click()
   await row.locator('.error[role=alert]').waitFor()
   check((await row.locator('.error[role=alert]').innerText()).includes("Aucune clé d'API VirusTotal") && await row.locator('.error[role=alert] a[href="/profil"]').count() === 1, 'sans clé : le bouton d\'une pièce renvoie au profil (role=alert, lien)')
   await unfold(m, 'VirusTotal')
   const sec = m.locator(section)
-  check((await sec.innerText()).includes("Seule l'empreinte est envoyée, jamais le fichier.") && await sec.locator('a[href="/profil"]').count() === 1 && await sec.locator('input').count() === 0, 'sans clé : le panneau l\'explique, renvoie au profil et ne propose aucune recherche')
+  check((await sec.innerText()).includes("Seul le hash est envoyé, jamais le fichier.") && await sec.locator('a[href="/profil"]').count() === 1 && await sec.locator('input').count() === 0, 'sans clé : le panneau l\'explique, renvoie au profil et ne propose aucune recherche')
   const before = (await (await m.request.get(`${BASE}/api/v1/tickets/${ref}`)).json()).virustotal
   check(before.lookups.length === 0, 'sans clé : aucune recherche enregistrée')
 
@@ -62,7 +62,7 @@ export default async ({ stack, BASE, check, login }) => {
   const key = m.locator('section[aria-label="VirusTotal"]')
   await key.locator('[data-testid=vt-key-state]').waitFor()
   check((await key.locator('[data-testid=vt-key-state]').innerText()).startsWith('Aucune clé enregistrée'), 'profil : état « aucune clé enregistrée »')
-  check((await key.innerText()).includes("Seule l'empreinte est envoyée, jamais le fichier."), 'profil : phrase « seule l\'empreinte est envoyée, jamais le fichier »')
+  check((await key.innerText()).includes("Seul le hash est envoyé, jamais le fichier."), 'profil : phrase « seul le hash est envoyé, jamais le fichier »')
   const input = key.getByLabel("Clé d'API VirusTotal")
   check(await input.getAttribute('type') === 'password' && await input.getAttribute('autocomplete') === 'off', 'profil : champ de type mot de passe, sans saisie automatique')
   const saveBtn = key.getByRole('button', { name: 'Enregistrer la clé' })
@@ -105,7 +105,7 @@ export default async ({ stack, BASE, check, login }) => {
 
   // 4. Panneau : saisie manuelle, alertes, fichier inconnu
   await unfold(m, 'VirusTotal')
-  const field = sec.getByLabel('Empreinte SHA-256 ou SHA-1')
+  const field = sec.getByLabel('Hash SHA-256 ou SHA-1')
   const go = sec.getByRole('button', { name: 'Chercher sur VirusTotal' })
   await sec.locator('.vt-cands li').first().waitFor()
   const cands = await sec.locator('.vt-cands li').allInnerTexts()
@@ -160,7 +160,7 @@ export default async ({ stack, BASE, check, login }) => {
   await unfold(m, 'VirusTotal')
   await sec.locator('.vt-cands li').first().waitFor()
   const labels = await sec.evaluate((e) => { const c = e.cloneNode(true); c.querySelectorAll('.vt-hash, .vt-detail dd, .vt-meta > span:last-child').forEach((x) => x.remove()); return c.innerText })
-  check(!/[àâçéèêëîïôûùüœÀÂÇÉÈÊËÎÏÔÛÙÜŒ]/.test(labels) && labels.includes('Only the hash is sent, never the file.') && labels.includes('Unknown to VirusTotal') && labels.includes('Look up on VirusTotal') && labels.includes('Manual entry'), `traduction anglaise du panneau « VirusTotal »${/[àâçéèêëîïôûùüœ]/i.test(labels) ? ' — reste : ' + labels.split('\n').filter((l) => /[àâçéèêëîïôûùüœ]/i.test(l)).slice(0, 3).join(' | ') : ''}`)
+  check(!/[àâçéèêëîïôûùüœÀÂÇÉÈÊËÎÏÔÛÙÜŒ]/.test(labels) && labels.includes('Only the hash is sent, never the file.') && labels.includes('Unknown to VirusTotal') && labels.includes('Look up on VirusTotal') && labels.includes('Manual entry'), `traduction anglaise du panneau « VirusTotal »${/[àâçéèêëîïôûùüœ]/i.test(labels) ? ' - reste : ' + labels.split('\n').filter((l) => /[àâçéèêëîïôûùüœ]/i.test(l)).slice(0, 3).join(' | ') : ''}`)
   await m.evaluate(() => localStorage.setItem('keryx_lang', 'fr'))
   await m.reload()
   await m.waitForSelector(section, { state: 'attached' })

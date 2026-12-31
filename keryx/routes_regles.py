@@ -39,7 +39,7 @@ from .models import AlerteEcartee, EnvoiRegles, RawAlert, Reglage, ReglageEvent,
 REGLE = r"^[A-Za-z0-9_.-]{1,32}$"     # même forme que la criticité imposée par règle (routes_politique.py)
 MAX_TICKETS_DETAIL = 50
 REF_TICKET = r"^[A-Z0-9]{1,16}-[0-9]{1,9}$"
-KERYX_EXCEPTION = "Keryx n'applique que des exceptions ciblées : choisir « Dans Wazuh, à la main » pour ce type de réglage."
+KERYX_EXCEPTION = "Keryx n'applique que des exceptions ciblées : choisir « Dans Wazuh, à la main » pour ce type de tuning."
 ECARTEES_PAGE = 50
 
 
@@ -132,7 +132,7 @@ def register(app, ctx) -> None:
         recents = db.scalars(select(Ticket).where(Ticket.tenant_id == tid, Ticket.rule_id == rule_id)
                              .order_by(Ticket.created_at.desc()).limit(MAX_TICKETS_DETAIL)).all()
         if r is None and not recents:
-            raise HTTPException(404, "Règle inconnue pour ce client.")
+            raise HTTPException(404, "Rule inconnue pour ce client.")
         agents: dict[str, dict] = {}
         for nom, verdict in db.execute(select(Ticket.agent_name, Ticket.verdict).where(
                 Ticket.tenant_id == tid, Ticket.rule_id == rule_id, Ticket.created_at >= start, Ticket.created_at < end)):
@@ -154,7 +154,7 @@ def register(app, ctx) -> None:
         siens = {t.id: t for t in user.tenants}
         r = db.scalars(select(Reglage).where(Reglage.ref == ref.upper())).first()
         if r is None or r.tenant_id not in siens:
-            raise HTTPException(404, "Réglage inconnu.")
+            raise HTTPException(404, "Tuning inconnu.")
         if verrou:
             r = verrouiller_ligne(db, Reglage, r.id)
         return r, siens[r.tenant_id]
@@ -168,7 +168,7 @@ def register(app, ctx) -> None:
             raise HTTPException(422, f"Tickets inconnus pour ce client : {', '.join(manquants[:10])}.")
         autres = [t.ref for t in tickets if rule_id and t.rule_id != rule_id]
         if autres:
-            raise HTTPException(422, f"Ces tickets ne viennent pas de la règle {rule_id} : {', '.join(autres[:10])}.")
+            raise HTTPException(422, f"Ces tickets ne viennent pas de la rule {rule_id} : {', '.join(autres[:10])}.")
         return tickets
 
     evenement = reglages.evenement
@@ -223,14 +223,14 @@ def register(app, ctx) -> None:
         partage = reglages.manager_partage(db, t)
         if partage:
             out.append(wazuh_xml.message("Manager tenu pour partagé : {raison} Keryx n'écrit que sur un manager dédié au "
-                                         "client (un compte qui écrit des règles agit sur tous les clients du manager).",
+                                         "client (un compte qui écrit des rules agit sur tous les clients du manager).",
                                          raison=partage))
         if not t.wazuh_api_url:
             out.append(wazuh_xml.message("Adresse de l'API du manager Wazuh non configurée (Administration)."))
         if not t.wazuh_regles_accord:
             out.append(wazuh_xml.message("Accord écrit du client non enregistré (Administration)."))
         if not (t.wazuh_regles_user and t.wazuh_regles_password):
-            out.append(wazuh_xml.message("Compte d'écriture des règles non configuré (Administration)."))
+            out.append(wazuh_xml.message("Compte d'écriture des rules non configuré (Administration)."))
         return out
 
     def config_ecriture(t: Tenant) -> wa.ApiConfig:
@@ -240,12 +240,12 @@ def register(app, ctx) -> None:
         if not t.wazuh_api_url:
             raise HTTPException(409, "Adresse de l'API du manager Wazuh non configurée (Administration).")
         if not (t.wazuh_regles_user and t.wazuh_regles_password):
-            raise HTTPException(409, "Compte d'écriture des règles non configuré (Administration).")
+            raise HTTPException(409, "Compte d'écriture des rules non configuré (Administration).")
         try:
             endpoint = wz.parse_indexer_url(t.wazuh_api_url, settings.wazuh_allow_loopback)
         except wz.ConfigError as exc:
             raise HTTPException(409, "Adresse de l'API du manager Wazuh refusée, à corriger dans l'Administration "
-                                     "(le message parle de l'indexeur, la règle est la même) : " + str(exc)) from exc
+                                     "(le message parle de l'indexer, la rule est la même) : " + str(exc)) from exc
         return wa.ApiConfig(endpoint=endpoint,
                             username=ctx.box.decrypt(t.wazuh_regles_user, f"wazuh_regles_user:{t.id}"),
                             password=ctx.box.decrypt(t.wazuh_regles_password, f"wazuh_regles_password:{t.id}"),
@@ -281,7 +281,7 @@ def register(app, ctx) -> None:
             db.commit()
         except IntegrityError as exc:
             db.rollback()
-            raise HTTPException(409, "Une opération sur le fichier de règles de ce client est déjà en cours.") from exc
+            raise HTTPException(409, "Une opération sur le fichier de rules de ce client est déjà en cours.") from exc
 
     def echantillons(db: DbSession, t: Tenant, refs: list[str]) -> list[tuple]:
         """Alertes conservées à rejouer : pour chaque réglage du fichier, jusqu'à 5 alertes qu'il vise et 5 autres de la
@@ -370,7 +370,7 @@ def register(app, ctx) -> None:
             e.version_wazuh = wazuh_regles.version(s)
             if (wazuh_xml.version_majeure(e.version_wazuh) or 0) != 4:
                 raise wazuh_regles.Refus(f"Manager Wazuh {e.version_wazuh or 'de version inconnue'} : Keryx n'envoie de "
-                                         "règles qu'à un manager Wazuh 4.x.")
+                                         "rules qu'à un manager Wazuh 4.x.")
             e.precedent = wazuh_regles.lire(s, e.fichier)
             e.precedent_sha256 = hashlib.sha256(e.precedent.encode()).hexdigest() if e.precedent is not None else None
             if e.contenu:
@@ -382,7 +382,7 @@ def register(app, ctx) -> None:
             if e.essai["ko"]:
                 wazuh_regles.remettre(s, e.fichier, e.precedent)
                 remis = True
-                e.statut, e.message = "refuse", ("Essai refusé : la règle de Keryx s'applique à une alerte qu'elle ne vise "
+                e.statut, e.message = "refuse", ("Essai refusé : la rule de Keryx s'applique à une alerte qu'elle ne vise "
                                                  "pas, ou pas à une alerte visée. Le fichier précédent a été remis.")
             else:
                 e.statut = "depose"
@@ -535,7 +535,7 @@ def register(app, ctx) -> None:
         now = utcnow()
         t = db.get(Tenant, t.id)
         retour_reglages(db, t, e, user.username, now, etait_recharge,
-                        "Retour arrière de l'envoi des règles : fichier précédent remis sur le manager Wazuh.")
+                        "Retour arrière de l'envoi des rules : fichier précédent remis sur le manager Wazuh.")
         e.statut, e.annule_par, e.annule_at, e.message = "annule", user.username, now, avertissement or e.message
         e.verrou, e.updated_at = None, now
         audit.record(db, user.username, "reglage.retour_wazuh", "tenant", t.key, t.id,
@@ -741,7 +741,7 @@ def register(app, ctx) -> None:
                 "provisoire": r.numero_wazuh is None, "xml": None, "avertissements": [], "partage": None}
         if r.application != "wazuh_manuel":
             return {**base, "dans_fichier": False, "disponible": False, "generable": False,
-                    **raison(wazuh_xml.message("Exception appliquée par Keryx à l'ingestion : aucune règle Wazuh."))}
+                    **raison(wazuh_xml.message("Exception appliquée par Keryx à l'ingestion : aucune rule Wazuh."))}
         partage = reglages.manager_partage(db, t)
         numero = r.numero_wazuh
         if numero is None:
@@ -810,7 +810,7 @@ def register(app, ctx) -> None:
         require_role(user, "analyst", "manager")
         t, vue, _ = construire(db, user, client)
         if vue["format"] == wazuh_sigma.FORMAT and not vue["contenu"]:
-            raise HTTPException(409, "Aucune règle à modifier dans Wazuh pour ce client : il n'y a pas de fichier.")
+            raise HTTPException(409, "Aucune rule à modifier dans Wazuh pour ce client : il n'y a pas de fichier.")
         audit.record(db, user.username, "reglage.export_wazuh", "tenant", t.key, t.id,
                      {"fichier": vue["nom"], "format": vue["format"], "sha256": vue["sha256"], "reglages": [x["ref"] for x in vue["inclus"]],
                       "exclus": [x["ref"] for x in vue["exclus"]], "partage": vue["partage"] is not None})
@@ -855,12 +855,12 @@ def register(app, ctx) -> None:
         (tid, tenant), = perimetre(user, body.client).items()
         if body.type != "nouvelle_regle":
             if not body.rule_id:
-                raise HTTPException(422, "Indiquer la règle à régler.")
+                raise HTTPException(422, "Indiquer la rule à régler.")
             if db.scalars(select(RegleClient.id).where(RegleClient.tenant_id == tid,
                                                        RegleClient.rule_id == body.rule_id)).first() is None \
                     and not (v5.est(db.get(Tenant, tid)) and v5.regle_connue(db.get(Tenant, tid), body.rule_id)):
                 # Client en Wazuh 5 : une règle de son indexeur est connue même sans ticket (complément du 23/12/2026).
-                raise HTTPException(422, "Règle inconnue pour ce client : elle doit avoir déjà produit une alerte.")
+                raise HTTPException(422, "Rule inconnue pour ce client : elle doit avoir déjà produit une alerte.")
         if body.application == "keryx" and body.type != "exception":
             raise HTTPException(422, KERYX_EXCEPTION)
         tickets = preuves_valides(db, tenant, body.rule_id, body.tickets)
@@ -885,7 +885,7 @@ def register(app, ctx) -> None:
         require_role(user, "analyst", "manager")
         r, tenant = charger(user, ref, db, verrou=True)
         if r.statut != "a_examiner":
-            raise HTTPException(409, "Seul un réglage « à examiner » se modifie ; un réglage proposé doit d'abord être renvoyé.")
+            raise HTTPException(409, "Seul un tuning « à examiner » se modifie ; un tuning proposé doit d'abord être renvoyé.")
         changes = {}
         if (body.application or r.application) == "keryx" and (body.type or r.type) != "exception":
             raise HTTPException(422, KERYX_EXCEPTION)
@@ -966,7 +966,7 @@ def register(app, ctx) -> None:
         require_role(user, "analyst", "manager")
         r, tenant = charger(user, ref, db, verrou=True)
         if r.statut in reglages.TERMINAUX:
-            raise HTTPException(409, "Réglage clos : les preuves ne changent plus.")
+            raise HTTPException(409, "Tuning clos : les preuves ne changent plus.")
         deja = set(db.scalars(select(ReglagePreuve.ticket_id).where(ReglagePreuve.reglage_id == r.id)))
         nouveaux = [t for t in preuves_valides(db, tenant, r.rule_id, body.tickets) if t.id not in deja]
         for t in nouveaux:
@@ -983,11 +983,11 @@ def register(app, ctx) -> None:
         require_role(user, "analyst", "manager")
         r, tenant = charger(user, ref, db, verrou=True)
         if r.statut in reglages.TERMINAUX:
-            raise HTTPException(409, "Réglage clos : les preuves ne changent plus.")
+            raise HTTPException(409, "Tuning clos : les preuves ne changent plus.")
         p = db.execute(select(ReglagePreuve).join(Ticket, Ticket.id == ReglagePreuve.ticket_id).where(
             ReglagePreuve.reglage_id == r.id, Ticket.ref == ticket)).scalars().first()
         if p is None:
-            raise HTTPException(404, "Ce ticket n'est pas une preuve de ce réglage.")
+            raise HTTPException(404, "Ce ticket n'est pas une preuve de ce tuning.")
         db.delete(p)
         r.updated_at = utcnow()
         evenement(db, r, user.username, "preuve_retrait", {"ticket": ticket})

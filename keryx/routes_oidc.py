@@ -117,7 +117,7 @@ def register(app, ctx) -> None:
                 # Avant toute liaison : ce fournisseur n'a pas autorité sur les comptes de ce rôle.
                 return fail(db, "liaison refusée : rôle non admis pour ce fournisseur", "inconnu", name, ip, uname)
             if not (verified and cand.email and cand.email.lower() == email):
-                return fail(db, "liaison refusée : courriel vérifié différent ou absent", "liaison", name, ip, uname)
+                return fail(db, "liaison refusée : mail vérifié différent ou absent", "liaison", name, ip, uname)
             cand.oidc_issuer, cand.oidc_sub = issuer, sub
             user = cand
             audit.record(db, user.username, "auth.sso_linked", "user", user.id, None, {"provider": name})

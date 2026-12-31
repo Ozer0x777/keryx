@@ -395,7 +395,7 @@ def test_taches_de_fond_en_portee_systeme(app, db, world, monkeypatch):
     routes_parc.poll_all(fabrique, reglage, SecretBox(reglage.secret_key))
     analyse_llm.traiter_suivante(fabrique, reglage)
     notify.send_pending(fabrique, reglage, [n.id for n in db.scalars(select(M.Notification))])
-    assert {"notifications par courriel", "astreinte", "seuil de faux positifs des règles", "relevé du parc d'agents",
+    assert {"notifications par mail", "astreinte", "threshold de false positives des rules", "relevé du parc d'agents",
             "analyse par le modèle local", "boîte d'envoi des notifications"} <= set(motifs)
     # Les notifications des deux clients ont été traitées : la tâche n'est bornée à aucun client.
     db.rollback()

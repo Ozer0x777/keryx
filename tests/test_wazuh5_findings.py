@@ -151,7 +151,7 @@ def test_criticite_imposee_et_mitre_sur_l_identifiant_de_regle_wazuh5(app, db, w
 def test_activation_reservee_a_l_admin_tracee_et_refusee_sans_indexeur(wapp, db, world, indexer):
     adm = login(wapp, db, "admin")
     r = adm.patch("/api/v1/admin/clients/ACME", json={"wazuh5_ingestion": True})
-    assert r.status_code == 422 and "indexeur" in r.json()["detail"]
+    assert r.status_code == 422 and "indexer" in r.json()["detail"]
     for qui in ("manager", "analyst_acme", "client_acme"):
         assert login(wapp, db, qui).patch("/api/v1/admin/clients/ACME", json={"wazuh5_ingestion": True}).status_code == 403
     regler(wapp, db, indexer)

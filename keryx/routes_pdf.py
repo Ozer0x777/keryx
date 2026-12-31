@@ -16,15 +16,16 @@ from sqlalchemy.orm import Session as DbSession
 from . import audit
 from .ids import utcnow
 from .models import User
+from .severity import niveau
 from .pdf import MiseEnPageImpossible, Pdf, fmt_date
 
 log = logging.getLogger("keryx.pdf")
 
 STATUTS = {"nouveau": "Nouveau", "en_evaluation": "En évaluation", "en_reponse": "En réponse", "cloture": "Clôturé",
-           "faux_positif": "Faux positif", "retour_experience": "Retour d'expérience"}
-VERDICTS = {"vrai_positif_avere": "Vrai positif, incident avéré", "vrai_positif_non_avere": "Vrai positif, non avéré",
-            "faux_positif": "Faux positif"}
-DISCRETION = {"eleve": "Élevée", "moyen": "Moyenne", "faible": "Faible"}
+           "faux_positif": "False positive", "retour_experience": "Post-mortem"}
+VERDICTS = {"vrai_positif_avere": "True positive, incident avéré", "vrai_positif_non_avere": "True positive, non avéré",
+            "faux_positif": "False positive"}
+DISCRETION = {"eleve": "High", "moyen": "Medium", "faible": "Low"}
 MENACE = {"strategique": "Stratégique", "systemique": "Systémique", "hacktiviste": "Hacktiviste", "isolee": "Isolée",
           "indeterminee": "Indéterminée"}
 PRESENCE = {"oui": "Oui", "non": "Non", "inconnu": "Inconnu"}
@@ -34,15 +35,15 @@ ROLES_EQUIPE = {"responsable_equipe": "Responsable d'équipe", "pilote_investiga
                 "analyste_reseau": "Analyste réseau", "analyste_systeme": "Analyste système", "analyste_codes": "Analyste de codes",
                 "expert_pci": "Expert de la gestion de crise", "autre": "Autre"}
 # Rapport d'analyse (PRIS v3.2, VI.7) : libellés des rubriques, dans l'ordre de la page de l'interface.
-CADRE = [("objectifs", "Objectifs"), ("criteres", "Critères"), ("perimetre_prestation", "Périmètre de la prestation"),
+CADRE = [("objectifs", "Objectifs"), ("criteres", "Critères"), ("perimetre_prestation", "Scope de la prestation"),
          ("modalites", "Modalités particulières"), ("dates_lieux", "Dates et lieux de la prestation"),
          ("documents", "Documents de référence (référence, version, date)")]
-SYNTHESE = [("risques_critiques", "Risques critiques"), ("endiguement_recommande", "Principales mesures d'endiguement recommandées"),
+SYNTHESE = [("risques_critiques", "Risques critiques"), ("endiguement_recommande", "Principales mesures de containment recommandées"),
             ("reserves", "Réserves sur les résultats")]
 CRISE = [("actions_a_poursuivre", "Actions à initier ou à poursuivre"), ("points_amelioration", "Points positifs et à améliorer")]
-RESULTATS = [("ioc_recherches", "Indicateurs de compromission recherchés"), ("elements_collectes", "Éléments collectés et analysés"),
+RESULTATS = [("ioc_recherches", "Indicators of compromise recherchés"), ("elements_collectes", "Éléments collectés et analysés"),
              ("resultats", "Résultats des activités de réponse")]
-MODE_OPERATOIRE = [("mo_compromission_initiale", "Compromission initiale"), ("mo_maintien", "Maintien dans le SI"),
+MODE_OPERATOIRE = [("mo_compromission_initiale", "Initial compromise"), ("mo_maintien", "Maintien dans le SI"),
                    ("mo_dissimulation", "Dissimulation"), ("mo_cartographie", "Cartographie du SI"),
                    ("mo_elevation_privileges", "Élévation de privilèges"), ("mo_controle", "Contrôle des ressources compromises"),
                    ("mo_collecte", "Collecte d'informations"), ("mo_exfiltration", "Exfiltration d'informations")]
@@ -98,26 +99,26 @@ def register(app, ctx) -> None:
         pairs = [("Incidents créés", tot["created"]), ("Incidents clos", tot["closed"]), ("Ouverts à ce jour", tot["open"])]
         if "sla" in r:
             sla = r["sla"]
-            pairs.append(("Échéances tenues", "—" if sla["rate_percent"] is None else
+            pairs.append(("Échéances tenues", "-" if sla["rate_percent"] is None else
                           f"{sla['rate_percent']} % ({sla['resolution_within_target']} sur {sla['closed']})"))
-        pairs.append(("Délai moyen de résolution", "—" if dl["resolution_hours_avg"] is None else f"{dl['resolution_hours_avg']} h"))
+        pairs.append(("Délai moyen de résolution", "-" if dl["resolution_hours_avg"] is None else f"{dl['resolution_hours_avg']} h"))
         doc.kv(pairs)
         if r.get("acquittement"):
-            doc.h2("Délai d'acquittement")
-            doc.p("De la détection à la première action de l'équipe, par criticité.", muted=True)
-            doc.table(["Criticité", "Moyenne (min)", "90e centile (min)", "Acquittés", "Non acquittés"],
+            doc.h2("Délai d'acknowledgement")
+            doc.p("De la détection à la première action de l'équipe, par criticality.", muted=True)
+            doc.table(["Criticality", "Moyenne (min)", "90e centile (min)", "Acknowledged", "Non acquittés"],
                       [[c, v["moyenne_min"], v["p90_min"], v["acquittes"], v["non_acquittes"]] for c, v in r["acquittement"].items()],
                       widths=[3, 2, 2, 2, 2])
         doc.h2("Incidents de la période")
-        doc.table(["Réf.", "Titre", "Détecté", "Criticité", "Gravité", "Statut", "MITRE"],
-                  [[i["ref"], i["title"], fmt_date(i["detected_at"]), i["criticite_initiale"], i["gravite"],
+        doc.table(["Réf.", "Titre", "Détecté", "Criticality", "Severity", "Statut", "MITRE"],
+                  [[i["ref"], i["title"], fmt_date(i["detected_at"]), niveau(i["criticite_initiale"]), niveau(i["gravite"]),
                     STATUTS.get(i["status"], i["status"]), ", ".join(i["mitre"])] for i in r["incidents"]],
                   widths=[2, 6, 3, 2, 2, 2.5, 2.5], vide="Aucun incident sur la période.")
         parc = r.get("parc") or {}
         if parc.get("agents"):
-            doc.h2("Parc d'agents Wazuh")
+            doc.h2("Endpoints")
             doc.kv([("Agents", parc["agents"]),
-                    ("Disponibilité moyenne", "—" if parc.get("availability_percent") is None else f"{parc['availability_percent']} %"),
+                    ("Disponibilité moyenne", "-" if parc.get("availability_percent") is None else f"{parc['availability_percent']} %"),
                     ("Agents à mettre à jour", parc.get("outdated"))])
         contenu = rendu(doc)
         trace(db, user, "periode", None, None, {"client": r["client"]["key"], "from": r["period"]["from"], "to": r["period"]["to"]})
@@ -133,10 +134,10 @@ def register(app, ctx) -> None:
                   t["tlp"], fmt_date(utcnow().isoformat()))
         rule = t["rule"]
         doc.kv([("Détecté le", fmt_date(t["detected_at"])), ("Niveau de classification", t.get("niveau_classification")),
-                ("Règle Wazuh", f"{rule['id']} (niveau {rule['level']}) : {rule['description']}"),
+                ("Rule Wazuh", f"{rule['id']} (niveau {rule['level']}) : {rule['description']}"),
                 ("Équipement", f"{t['agent']['name'] or ''} {t['agent']['ip'] or ''}".strip()),
-                ("Collecteur", t.get("collecteur")), ("Criticité initiale", t.get("criticite_initiale")),
-                ("Gravité qualifiée", t.get("gravite")), ("Verdict", VERDICTS.get(t.get("verdict"), "À qualifier")),
+                ("Collecteur", t.get("collecteur")), ("Criticality initiale", niveau(t.get("criticite_initiale"))),
+                ("Severity qualifiée", niveau(t.get("gravite"))), ("Verdict", VERDICTS.get(t.get("verdict"), "À qualifier")),
                 ("MITRE ATT&CK", ", ".join(f"{m['id']} {m.get('technique') or ''}".strip() for m in t.get("mitre_detail") or [])),
                 ("Occurrences", t.get("occurrences"))])
         for k, titre in (("impact", "Impact constaté"), ("risque", "Risque induit")):
@@ -145,8 +146,8 @@ def register(app, ctx) -> None:
                 doc.p(t[k])
         doc.h2("Description")
         doc.html(t.get("body_html"))
-        for k, titre in (("chronologie", "Chronologie"), ("mode_operatoire", "Mode opératoire"), ("perimetre", "Périmètre"),
-                         ("rex_html", "Retour d'expérience")):
+        for k, titre in (("chronologie", "Chronologie"), ("mode_operatoire", "Modus operandi"), ("perimetre", "Scope"),
+                         ("rex_html", "Post-mortem")):
             if s.get(k):
                 doc.h2(titre)
                 doc.html(s[k])
@@ -176,7 +177,7 @@ def register(app, ctx) -> None:
         doc.kv([("L'attaquant est-il toujours présent ?", PRESENCE.get(p["comprehension"].get("attaquant_present"))),
                 ("Niveau de menace estimé", MENACE.get(p["comprehension"].get("niveau_menace"))),
                 ("Niveau de discrétion vis-à-vis de l'attaquant", DISCRETION.get(p["posture"].get("discretion")))])
-        doc.h2("Mesures d'endiguement")
+        doc.h2("Mesures de containment")
         if p["mesures"]:
             doc.bullets([f"{m['libelle']} : {ETATS_MESURE.get(m['etat'], m['etat'])}" for m in p["mesures"]])
         else:
@@ -220,7 +221,7 @@ def register(app, ctx) -> None:
             doc.p(r.get(k))
         doc.h2("3. Synthèse managériale")
         doc.p(r.get("synthese_manageriale"))
-        doc.kv([("Compromission initiale", fmt_date(s.get("compromission_initiale")) if s.get("compromission_initiale") else None),
+        doc.kv([("Initial compromise", fmt_date(s.get("compromission_initiale")) if s.get("compromission_initiale") else None),
                 ("Niveau de menace estimé", MENACE.get(c.get("niveau_menace"))),
                 ("Objectifs supposés de l'attaquant", c.get("objectifs_attaquant"))])
         for k, titre in SYNTHESE + ([] if not (r.get("actions_a_poursuivre") or r.get("points_amelioration")) else CRISE):
@@ -236,17 +237,17 @@ def register(app, ctx) -> None:
         if s.get("chronologie"):
             doc.h3("Chronologie détaillée")
             doc.html(s["chronologie"])
-        doc.h3("Mode opératoire")
+        doc.h3("Modus operandi")
         doc.kv([(titre, c.get(k)) for k, titre in MODE_OPERATOIRE])
         if s.get("mode_operatoire"):
             doc.html(s["mode_operatoire"])
         doc.h3("Caractérisation de l'attaquant")
         doc.kv([("Potentiel d'attaque estimé", c.get("potentiel_attaque"))])
-        doc.h3("Périmètre de l'incident")
+        doc.h3("Scope de l'incident")
         doc.kv([(titre, c.get(k)) for k, titre in PERIMETRE])
         if s.get("perimetre"):
             doc.html(s["perimetre"])
-        doc.h3("Mesures d'endiguement proposées")
+        doc.h3("Mesures de containment proposées")
         doc.table(["Mesure", "État", "Décision"],
                   [[m["libelle"] + (" (bouton rouge)" if m.get("type") == "urgence" else ""), ETATS_MESURE.get(m["etat"], m["etat"]),
                     m.get("decision_par")] for m in t.get("mesures") or []], widths=[6, 3, 3], vide="Non renseigné.")
@@ -277,7 +278,7 @@ def register(app, ctx) -> None:
                 doc.bullets([f"{e['body']} : {'atteint' if e.get('done') else 'non atteint'}" for e in sorties])
             else:
                 doc.p(None)
-        doc.h3("Retour d'expérience")
+        doc.h3("Post-mortem")
         doc.html(s.get("rex_html"))
         contenu = rendu(doc)
         trace(db, user, "analyse", t["ref"], None)

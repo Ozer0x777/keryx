@@ -61,7 +61,7 @@ export default async ({ stack, BASE, check, login }) => {
   check((await m.locator('.ticket-head .status').innerText()).includes('En évaluation'), 'étape : annuler ne change pas le statut')
 
   // Faux positif : motif obligatoire, 10 caractères au moins
-  await m.getByRole('button', { name: /→ Faux positif/ }).click()
+  await m.getByRole('button', { name: /→ False positive/ }).click()
   const f = await answerDialog(m, { reason: 'court' }, { stays: true })
   check((await f.locator('.field-error').innerText()).includes('au moins 10'), 'faux positif : motif trop court refusé sous le champ')
   await f.locator('button[data-cancel]').click(); await f.waitFor({ state: 'detached' })

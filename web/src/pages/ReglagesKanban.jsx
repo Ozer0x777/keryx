@@ -49,8 +49,8 @@ export default function ReglagesKanban() {
     <>
       <header className="page-head">
         <div>
-          <h1>{tr('Réglages des règles')}</h1>
-          <p className="muted">{tr('Du bruit repéré au réglage vérifié. Un manager autre que l\'auteur valide ; le déploiement dans Wazuh est déclaré par l\'équipe.')}</p>
+          <h1>{tr('Tunings des rules')}</h1>
+          <p className="muted">{tr('Du bruit repéré au tuning vérifié. Un manager autre que l\'auteur valide ; le déploiement dans Wazuh est déclaré par l\'équipe.')}</p>
         </div>
         <ReglesOnglets actif="reglages" />
       </header>
@@ -74,7 +74,7 @@ export default function ReglagesKanban() {
           <>
             <div className="kcard-top"><span className="mono ref">{r.ref}</span><span className="pill">{TYPES[r.type]}</span></div>
             <Link to={`/regles/reglages/${encodeURIComponent(r.ref)}`} className="kcard-title">
-              {r.rule_id ? `${r.rule_id} · ${r.regle_description || ''}` : tr('Nouvelle règle')}
+              {r.rule_id ? `${r.rule_id} · ${r.regle_description || ''}` : tr('Nouvelle rule')}
             </Link>
             <div className="kcard-meta"><span>{r.client}</span><span>{(r.propose_par || r.cree_par) === 'keryx' ? 'Keryx' : (r.propose_par || r.cree_par)}</span></div>
             <div className="kcard-tags">
@@ -84,7 +84,7 @@ export default function ReglagesKanban() {
             </div>
           </>
         )}
-        footer={(c) => c.total !== null && c.total > c.cards.length && <p className="muted small more">{tr('{n} autres réglages non affichés.', { n: c.total - c.cards.length })}</p>}
+        footer={(c) => c.total !== null && c.total > c.cards.length && <p className="muted small more">{tr('{n} autres tunings non affichés.', { n: c.total - c.cards.length })}</p>}
       />
     </>
   )

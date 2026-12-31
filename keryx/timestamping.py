@@ -42,15 +42,15 @@ def message_for(object_type: str, object_id: str, digest: str) -> bytes:
 def load_authorities(pem_path: str | None) -> tuple[list[x509.Certificate], list[x509.Certificate]]:
     """Renvoie (racines, intermédiaires) lus dans un fichier PEM : un certificat auto-signé est une racine."""
     if not pem_path:
-        raise TimestampError("Certificats de l'autorité d'horodatage non configurés (KERYX_TSA_CA_FILE).")
+        raise TimestampError("Certificats de l'autorité de timestamp non configurés (KERYX_TSA_CA_FILE).")
     try:
         with open(pem_path, "rb") as f:
             certs = x509.load_pem_x509_certificates(f.read())
     except (OSError, ValueError) as exc:
-        raise TimestampError("Certificats de l'autorité d'horodatage illisibles.") from exc
+        raise TimestampError("Certificats de l'autorité de timestamp illisibles.") from exc
     roots = [c for c in certs if c.issuer == c.subject]
     if not roots:
-        raise TimestampError("Aucun certificat racine dans le fichier de l'autorité d'horodatage.")
+        raise TimestampError("Aucun certificat racine dans le fichier de l'autorité de timestamp.")
     return roots, [c for c in certs if c.issuer != c.subject]
 
 
@@ -89,7 +89,7 @@ def _decimal_serial(text: str) -> str:
 def _openssl(*args: str) -> subprocess.CompletedProcess:
     exe = shutil.which("openssl")
     if not exe:
-        raise TimestampError("Réponse non décodable par le décodeur strict et OpenSSL introuvable (installer le paquet openssl).")
+        raise TimestampError("Réponse non décodable par le decoder strict et OpenSSL introuvable (installer le paquet openssl).")
     return subprocess.run([exe, *args], capture_output=True, text=True, timeout=30)
 
 
@@ -100,7 +100,7 @@ def _openssl_verify(token: bytes, message: bytes | None, request: bytes | None, 
         text = _openssl("ts", "-reply", "-in", tok, "-text")
         m = _TIME.search(text.stdout)
         if text.returncode != 0 or not m:
-            raise TimestampError("Réponse de l'autorité d'horodatage illisible.")
+            raise TimestampError("Réponse de l'autorité de timestamp illisible.")
         when = dt.datetime.strptime(" ".join(m.groups()), "%b %d %H:%M:%S %Y").replace(tzinfo=dt.timezone.utc)
         serial = _decimal_serial(text.stdout)
         policy_found = (re.search(r"Policy OID:\s+(\S+)", text.stdout) or [None, ""])[1]
@@ -118,14 +118,14 @@ def _openssl_verify(token: bytes, message: bytes | None, request: bytes | None, 
             # sinon on refuse plutôt que de supposer).
             found = (re.search(r"Policy OID:\s+(\S+)", text.stdout) or [None, ""])[1]
             if not re.fullmatch(r"\d+(\.\d+)+", found):
-                raise TimestampError("Politique d'horodatage non vérifiable (identifiant non numérique dans la réponse).")
+                raise TimestampError("Politique de timestamp non vérifiable (identifiant non numérique dans la réponse).")
             if found != policy_oid:
-                raise TimestampError(f"Politique d'horodatage inattendue : {found} (attendu : {policy_oid}).")
+                raise TimestampError(f"Politique de timestamp inattendue : {found} (attendu : {policy_oid}).")
         v = _openssl(*args)
         if "Verification: OK" not in v.stdout + v.stderr:
             # Le détail d'OpenSSL (qui peut citer des chemins de fichiers du serveur) va au journal, pas à l'utilisateur.
-            log.warning("openssl ts -verify a refusé le jeton : %s", (v.stderr.strip().splitlines() or ["sans détail"])[-1][:300])
-            raise TimestampError("Réponse de l'autorité d'horodatage non valide : vérification refusée par OpenSSL.")
+            log.warning("openssl ts -verify a refusé le token : %s", (v.stderr.strip().splitlines() or ["sans détail"])[-1][:300])
+            raise TimestampError("Réponse de l'autorité de timestamp non valide : vérification refusée par OpenSSL.")
     return {"gen_time": when, "serial": serial, "policy": policy_found}
 
 
@@ -167,7 +167,7 @@ def _contexte_tls(settings=None) -> ssl.SSLContext:
             certificat_client=settings.tsa_client_cert if settings is not None else None,
             cle_client=settings.tsa_client_key if settings is not None else None)
     except (OSError, ssl.SSLError) as exc:
-        raise TimestampError("Certificat client de l'horodatage illisible (KERYX_TSA_CLIENT_CERT, "
+        raise TimestampError("Certificat client du timestamp illisible (KERYX_TSA_CLIENT_CERT, "
                              "KERYX_TSA_CLIENT_KEY).") from exc
 
 
@@ -204,18 +204,18 @@ def stamp(tsa_url: str, message: bytes, ca_file: str | None, http: sortie_http.C
     except sortie_http.RedirectionRefusee as exc:     # jamais suivie : les identifiants ne vont qu'à l'adresse réglée
         statut, corps = exc.statut, b""
     except sortie_http.ReponseTropGrande:
-        raise TimestampError("La réponse de l'autorité d'horodatage dépasse la taille admise.") from None
+        raise TimestampError("La réponse de l'autorité de timestamp dépasse la taille admise.") from None
     except sortie_http.DelaiDepasse:
-        raise TimestampError("L'autorité d'horodatage n'a pas répondu dans le délai imparti.") from None
+        raise TimestampError("L'autorité de timestamp n'a pas répondu dans le délai imparti.") from None
     except sortie_http.ErreurSortie as exc:
-        raise TimestampError("L'autorité d'horodatage est injoignable.") from exc
+        raise TimestampError("L'autorité de timestamp est injoignable.") from exc
     finally:
         if http is None:  # client créé ici : fermé ici ; un client fourni est fermé par l'appelant
             client.close()
     if statut in (401, 403):
-        raise TimestampError("L'autorité d'horodatage refuse l'authentification (vérifier KERYX_TSA_USER / _PASSWORD / _BEARER / certificat client).")
+        raise TimestampError("L'autorité de timestamp refuse l'authentification (vérifier KERYX_TSA_USER / _PASSWORD / _BEARER / certificat client).")
     if statut != 200:
-        raise TimestampError(f"L'autorité d'horodatage a répondu {statut}.")
+        raise TimestampError(f"L'autorité de timestamp a répondu {statut}.")
     try:
         response = decode_timestamp_response(corps)
     except ValueError:
@@ -223,11 +223,11 @@ def stamp(tsa_url: str, message: bytes, ca_file: str | None, http: sortie_http.C
         v = _openssl_verify(corps, None, request.as_bytes(), ca_file, policy_oid)
         return {"token": corps, "gen_time": v["gen_time"], "serial": v["serial"], "policy": v["policy"]}
     if response.status not in (PKIStatus.GRANTED, PKIStatus.GRANTED_WITH_MODS):
-        raise TimestampError("L'autorité d'horodatage a refusé la demande.")
+        raise TimestampError("L'autorité de timestamp a refusé la demande.")
     try:
         _verifier(request, roots, inter, policy_oid).verify_message(response, message)
     except (VerificationError, ValueError) as exc:
-        raise TimestampError(f"Réponse de l'autorité d'horodatage non valide : {exc}") from exc
+        raise TimestampError(f"Réponse de l'autorité de timestamp non valide : {exc}") from exc
     info = response.tst_info
     gen = info.gen_time if info.gen_time.tzinfo else info.gen_time.replace(tzinfo=dt.timezone.utc)
     return {"token": response.as_bytes(), "gen_time": gen, "serial": str(info.serial_number), "policy": str(info.policy)}
@@ -243,6 +243,6 @@ def verify(token: bytes, message: bytes, ca_file: str | None, policy_oid: str | 
     try:
         _verifier(None, roots, inter, policy_oid).verify_message(response, message)
     except (VerificationError, ValueError) as exc:
-        raise TimestampError(f"Jeton d'horodatage non valide : {exc}") from exc
+        raise TimestampError(f"Token de timestamp non valide : {exc}") from exc
     t = response.tst_info.gen_time
     return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)

@@ -253,7 +253,7 @@ def test_nom_qui_resout_vers_une_adresse_interdite(wapp, db, world, ticket, monk
     monkeypatch.setattr(wz.socket, "create_connection", lambda *a, **kw: connections.append(a) or (_ for _ in ()).throw(OSError("interdit")))
     a = login(wapp, db, "analyst_acme")
     r = fetch(a)
-    assert r.status_code == 502 and "règle de sortie" in r.json()["detail"] and "lien local" in r.json()["detail"]
+    assert r.status_code == 502 and "rule de sortie" in r.json()["detail"] and "lien local" in r.json()["detail"]
     assert connections == []                                    # une seule adresse refusée suffit : aucune connexion
     assert audit_rows(db, "ticket.wazuh_context_failed")[-1].details["erreur"] == "adresse_refusee"
     resolved["indexeur.exemple"] = ["127.0.0.1"]                # boucle locale : acceptée ici (dérogation de test)…
@@ -332,7 +332,7 @@ def test_contexte_du_meme_agent_autour_de_l_alerte(wapp, db, world, ticket, inde
     assert doc["after"][0]["timestamp"] == "2026-11-20T14:41:12.118Z" and doc["after"][-1]["full_log"] == "sshd[2211]: après 10 srv-web-01"
     assert all(e["timestamp"].endswith("Z") for e in entries)
     # l'alerte d'origine : affichée à part (copie conservée par Keryx), jamais répétée dans la liste
-    assert doc["alert"] == {"id": ALERT_ID, "timestamp": "2026-11-20T14:41:02.118Z", "origin": "alerte brute conservée"}
+    assert doc["alert"] == {"id": ALERT_ID, "timestamp": "2026-11-20T14:41:02.118Z", "origin": "raw alert conservée"}
     assert doc["alert_entry"]["id"] == ALERT_ID and "Failed password" in doc["alert_entry"]["full_log"]
     assert ALERT_ID not in [e["id"] for e in entries]
     assert doc["requested"] == {"before": 5, "after": 10} and doc["fetched_by"] == "analyst_acme" and doc["ticket"] == "ACME-1"
@@ -540,7 +540,7 @@ def test_identifiants_jamais_exposes_ni_journalises(wapp, db, world, ticket, ind
     fresh(db)
     texts.append(json.dumps([[e.action, e.object_id, e.details] for e in db.scalars(select(AuditEntry))]))
     texts.append(caplog.text)
-    assert "Contexte Wazuh : lecture de l'indexeur du client ACME en échec" in caplog.text    # l'échec est journalisé, sobrement
+    assert "Contexte Wazuh : lecture de l'indexer du client ACME en échec" in caplog.text    # l'échec est journalisé, sobrement
     for text in texts:
         assert not any(s in text for s in SECRETS), text[:300]
     assert USER not in caplog.text and "Authorization" not in caplog.text
@@ -582,7 +582,7 @@ def test_conserver_comme_preuve(wapp, db, world, ticket, indexer, settings):
     fresh(db)
     assert [c.action for c in db.scalars(select(CustodyEvent).order_by(CustodyEvent.ts))] == ["depot", "telechargement"]
     events = a.get("/api/v1/tickets/ACME-1").json()["events"]
-    assert any(e["action"] == "piece_jointe" and e["details"]["origine"] == "indexeur Wazuh" and e["details"]["sha256"] == out["sha256"] for e in events)
+    assert any(e["action"] == "piece_jointe" and e["details"]["origine"] == "indexer Wazuh" and e["details"]["sha256"] == out["sha256"] for e in events)
     row = audit_rows(db, "ticket.wazuh_context_keep")[-1]
     assert row.details == {"piece": piece["id"], "sha256": out["sha256"], "before": 5, "after": 10, "resultats": 15}
     assert row.actor == "analyst_acme" and row.tenant_id == world["tenants"]["ACME"].id
@@ -654,7 +654,7 @@ def test_sensibilite_choisie_et_alerte_brute_non_conservee(wapp, db, world, tick
     assert w == {"alert_url": None, "context": True}             # plus d'identifiant d'alerte : pas de lien
     out = fetch(a).json()
     doc = out["document"]
-    assert doc["alert"] == {"id": "", "timestamp": "2026-11-20T14:41:02.118Z", "origin": "ticket (alerte brute non conservée)"}
+    assert doc["alert"] == {"id": "", "timestamp": "2026-11-20T14:41:02.118Z", "origin": "ticket (raw alert non conservée)"}
     assert doc["alert_entry"]["rule_id"] == "5712" and doc["alert_entry"]["timestamp"] == "2026-11-20T14:41:02.118Z"
     assert len(doc["before"]) == 5 and len(doc["after"]) == 5    # sans identifiant, l'alerte indexée compte parmi les « après »
     r = keep(a, out, sensitivity="TLP:RED")

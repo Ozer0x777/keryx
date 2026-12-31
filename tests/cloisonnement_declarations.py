@@ -135,6 +135,8 @@ collection("POST /api/v1/templates",
 collection("GET /api/v1/notifications")
 collection("GET /api/v1/notifications/count")
 collection("POST /api/v1/notifications/read", {})
+collection("POST /api/v1/notifications/delete", {"lues": True})
+collection("POST /api/v1/notifications/restore", {"ids": []})
 collection("GET /api/v1/dashboard")
 collection("GET /api/v1/reports/period")
 collection("GET /api/v1/reports/period.pdf")

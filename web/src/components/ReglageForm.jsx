@@ -42,7 +42,7 @@ export default function ReglageForm({ initial = {}, agentsConnus = [], preuvesPo
 
   return (
     <form className="form-grid reglage-form" onSubmit={envoyer}>
-      <label>{tr('Type de réglage')}<select value={type} onChange={(e) => setType(e.target.value)}>
+      <label>{tr('Type de tuning')}<select value={type} onChange={(e) => setType(e.target.value)}>
         {Object.keys(TYPES).map((k) => <option key={k} value={k}>{TYPES[k]}</option>)}</select></label>
       <label>{tr('Origine')}<select value={origine} onChange={(e) => setOrigine(e.target.value)}>
         {Object.keys(ORIGINES).filter((k) => k !== 'seuil' || origine === 'seuil').map((k) => <option key={k} value={k}>{ORIGINES[k]}</option>)}</select></label>
@@ -51,13 +51,13 @@ export default function ReglageForm({ initial = {}, agentsConnus = [], preuvesPo
           <label>{tr('Application')}<select value={application} onChange={(e) => setApplication(e.target.value)} aria-describedby="application-aide">
             {Object.keys(APPLICATIONS).map((k) => <option key={k} value={k}>{APPLICATIONS[k]}</option>)}</select></label>
           <span id="application-aide" className="muted small">{application === 'keryx'
-            ? tr('Pansement en attendant le réglage dans Wazuh : les alertes visées ne créent plus de ticket mais sont gardées sur la fiche du réglage, jamais pour une criticité Élevée ou Critique, et pour {n} jours au plus.', { n: 90 })
-            : tr('Keryx génère la règle Wazuh à déposer sur le manager.')}</span>
+            ? tr('Pansement en attendant le tuning dans Wazuh : les alertes visées ne créent plus de ticket mais sont gardées sur la fiche du tuning, jamais pour une criticality High ou Critical, et pour {n} jours au plus.', { n: 90 })
+            : tr('Keryx génère la rule Wazuh à déposer sur le manager.')}</span>
         </div>
       )}
       <div className="wide">
         <label>{tr('Motif')}<textarea rows={4} value={motif} maxLength={5000} onChange={(e) => setMotif(e.target.value)} aria-describedby="motif-aide" /></label>
-        <span id="motif-aide" className="muted small">{tr('Ce qui a été constaté et pourquoi le réglage est sans risque pour la détection. Au moins {n} caractères pour proposer le réglage.', { n: MOTIF_MIN })}</span>
+        <span id="motif-aide" className="muted small">{tr('Ce qui a été constaté et pourquoi le tuning est sans risque pour la détection. Au moins {n} caractères pour proposer le tuning.', { n: MOTIF_MIN })}</span>
       </div>
       {type === 'exception' && (
         <fieldset className="wide">
@@ -75,12 +75,12 @@ export default function ReglageForm({ initial = {}, agentsConnus = [], preuvesPo
       {type === 'niveau' && <label>{tr('Niveau visé')}<select value={niveau} onChange={(e) => setNiveau(e.target.value)}>
         {NIVEAUX.map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
       {type === 'nouvelle_regle' && <label className="wide">{tr('Comportement à détecter')}<textarea rows={3} maxLength={500} value={description} onChange={(e) => setDescription(e.target.value)} /></label>}
-      {type === 'desactivation' && <p className="wide muted small">{tr("La désactivation retire la règle pour tout le manager : à réserver à un manager dédié au client.")}</p>}
+      {type === 'desactivation' && <p className="wide muted small">{tr("La désactivation retire la rule pour tout le manager : à réserver à un manager dédié au client.")}</p>}
       {preuvesPossibles && preuvesPossibles.length > 0 && (
         <fieldset className="wide">
           <legend>{tr('Tickets cités en preuve')}</legend>
           <div className="row wrap gap">
-            {preuvesPossibles.map((p) => <label key={p.ref} className="check"><input type="checkbox" checked={preuves.has(p.ref)} onChange={() => basculer(preuves, setPreuves, p.ref)} /> <span className="mono">{p.ref}</span> <span className="muted small">{p.verdict === 'faux_positif' ? tr('Faux positif') : p.verdict ? tr('Vrai positif') : tr('non qualifié')}</span></label>)}
+            {preuvesPossibles.map((p) => <label key={p.ref} className="check"><input type="checkbox" checked={preuves.has(p.ref)} onChange={() => basculer(preuves, setPreuves, p.ref)} /> <span className="mono">{p.ref}</span> <span className="muted small">{p.verdict === 'faux_positif' ? tr('False positive') : p.verdict ? tr('True positive') : tr('non qualifié')}</span></label>)}
           </div>
         </fieldset>
       )}

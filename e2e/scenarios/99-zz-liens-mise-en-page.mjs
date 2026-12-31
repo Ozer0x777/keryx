@@ -59,7 +59,7 @@ export default async ({ BASE, check, login }) => {
     const { pb, visites } = await explorer(p, BASE, role)
     if (process.env.E2E_SHOTS) (await import('node:fs')).writeFileSync(`${process.env.E2E_SHOTS}/liens-${role}.txt`, visites.join('\n') + '\n\n' + pb.join('\n') + '\n')
     check(visites.length > 5, `${role} : ${visites.length} pages atteintes en suivant les liens`)
-    check(pb.length === 0, `${role} : tous les liens mènent à une page saine${pb.length ? ' — ' + pb.slice(0, 8).join(' ;; ') : ''}`)
+    check(pb.length === 0, `${role} : tous les liens mènent à une page saine${pb.length ? ' - ' + pb.slice(0, 8).join(' ;; ') : ''}`)
     await p.context().close()
   }
 
@@ -84,7 +84,7 @@ export default async ({ BASE, check, login }) => {
       if (over.x > 1 || over.wide.length) bad.push(`${path} (+${over.x}px ${over.wide.join(',')})`)
       if (process.env.E2E_SHOTS && [1400, 390].includes(width)) await m.screenshot({ path: `${process.env.E2E_SHOTS}/regles-${width}-${PAGES.indexOf(path)}.png`, fullPage: true })
     }
-    check(bad.length === 0, `règles à ${width}px : aucun débordement${bad.length ? ' — ' + bad.join(' ; ') : ''}`)
+    check(bad.length === 0, `règles à ${width}px : aucun débordement${bad.length ? ' - ' + bad.join(' ; ') : ''}`)
   }
   await m.setViewportSize({ width: 1400, height: 900 })
   for (const theme of ['clair', 'sombre']) {
@@ -105,7 +105,7 @@ export default async ({ BASE, check, login }) => {
     const text = await m.locator('main').first().evaluate((el) => { const h = [...el.querySelectorAll('[translate="no"]')]; h.forEach((n) => { n.style.display = 'none' }); const t = el.innerText; h.forEach((n) => { n.style.display = '' }); return t })
     for (const l of text.split('\n').map((x) => x.trim()).filter(Boolean)) if (FR.test(l) && !/E2E|e2e-|Tâche planifiée|Acme|ACME/.test(l)) fuites.push(`${path} : ${l.slice(0, 80)}`)
   }
-  check(fuites.length === 0, `pages des règles traduites en anglais${fuites.length ? ' — ' + [...new Set(fuites)].slice(0, 6).join(' ;; ') : ''}`)
+  check(fuites.length === 0, `pages des règles traduites en anglais${fuites.length ? ' - ' + [...new Set(fuites)].slice(0, 6).join(' ;; ') : ''}`)
   await m.evaluate(() => localStorage.setItem('keryx_lang', 'fr'))
   check(m.errors.length === 0, `aucune erreur JavaScript (${m.errors.join(' ; ')})`)
   await m.context().close()

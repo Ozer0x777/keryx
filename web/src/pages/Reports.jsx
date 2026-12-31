@@ -62,24 +62,24 @@ export default function Reports() {
       {error && <p className="error" role="alert">{error}</p>}
       {r && (
         <article className="report card section" aria-label={tr("Rapport périodique")}>
-          <h1>{tr("Rapport d'incidents")} — {r.client.name}</h1>
+          <h1>{tr("Rapport d'incidents")} - {r.client.name}</h1>
           <p className="muted">{tr('Période du {from} au {to} · généré le {when} · TLP:AMBER', { from: r.period.from, to: r.period.to, when: formatUtc(r.generated_at) })}</p>
           <h2>{tr("Synthèse")}</h2>
           <dl className="kv"><dt>{tr("Incidents créés")}</dt><dd>{r.totals.created}</dd><dt>{tr("Incidents clos")}</dt><dd>{r.totals.closed}</dd>
             <dt>{tr("Ouverts à ce jour")}</dt><dd>{r.totals.open}</dd>
-            {r.sla && <><dt>{tr("Échéances tenues")}</dt><dd>{r.sla.rate_percent == null ? '—' : tr('{p} % ({a} sur {b})', { p: r.sla.rate_percent, a: r.sla.resolution_within_target, b: r.sla.closed })}</dd></>}
-            <dt>{tr("Délai moyen de résolution")}</dt><dd>{r.delays.resolution_hours_avg == null ? '—' : `${r.delays.resolution_hours_avg} h`}</dd></dl>
+            {r.sla && <><dt>{tr("Échéances tenues")}</dt><dd>{r.sla.rate_percent == null ? '-' : tr('{p} % ({a} sur {b})', { p: r.sla.rate_percent, a: r.sla.resolution_within_target, b: r.sla.closed })}</dd></>}
+            <dt>{tr("Délai moyen de résolution")}</dt><dd>{r.delays.resolution_hours_avg == null ? '-' : `${r.delays.resolution_hours_avg} h`}</dd></dl>
           {r.acquittement && <>
-            <h2>{tr("Délai d'acquittement")}</h2>
-            <p className="muted small">{tr("De la détection à la première action de l'équipe, par criticité.")}</p>
-            <AcquittementTable data={r.acquittement} caption={tr("Délai d'acquittement par criticité")} />
+            <h2>{tr("Délai d'acknowledgement")}</h2>
+            <p className="muted small">{tr("De la détection à la première action de l'équipe, par criticality.")}</p>
+            <AcquittementTable data={r.acquittement} caption={tr("Délai d'acknowledgement par criticality")} />
           </>}
           <h2>{tr("Incidents de la période")}</h2>
           <div className="table-wrap"><table className="grid">
-            <thead><tr><th scope="col">{tr("Réf.")}</th><th scope="col">{tr("Titre")}</th><th scope="col">{tr("Détecté")}</th><th scope="col">{tr("Criticité")}</th><th scope="col">{tr("Gravité")}</th><th scope="col">{tr("Statut")}</th><th scope="col">{tr("MITRE")}</th></tr></thead>
+            <thead><tr><th scope="col">{tr("Réf.")}</th><th scope="col">{tr("Titre")}</th><th scope="col">{tr("Détecté")}</th><th scope="col">{tr("Criticality")}</th><th scope="col">{tr("Severity")}</th><th scope="col">{tr("Statut")}</th><th scope="col">{tr("MITRE")}</th></tr></thead>
             <tbody>
               {r.incidents.length === 0 && <tr><td colSpan="7" className="muted">{tr("Aucun incident sur la période.")}</td></tr>}
-              {r.incidents.map((i) => <tr key={i.ref}><td className="mono">{i.ref}</td><td>{i.title}</td><td className="mono small">{formatUtc(i.detected_at)}</td><td><Severity value={i.criticite_initiale} /></td><td><Severity value={i.gravite} /></td><td><Status value={i.status} /></td><td className="mono small">{i.mitre.join(', ') || '—'}</td></tr>)}
+              {r.incidents.map((i) => <tr key={i.ref}><td className="mono">{i.ref}</td><td>{i.title}</td><td className="mono small">{formatUtc(i.detected_at)}</td><td><Severity value={i.criticite_initiale} /></td><td><Severity value={i.gravite} /></td><td><Status value={i.status} /></td><td className="mono small">{i.mitre.join(', ') || '-'}</td></tr>)}
             </tbody></table></div>
           <ParcSummary parc={r.parc} links={false} />
         </article>

@@ -275,9 +275,9 @@ def test_empreinte_d_une_piece_prise_par_le_serveur(vapp, db, world, ticket, ana
     digest = hashlib.sha256(data).hexdigest()
     fake.files[digest] = attributes(digest, malicious=9, name="suspect.bin")
     piece = upload(analyst, data)
-    # le navigateur ne choisit pas l'empreinte d'une pièce
+    # le navigateur ne choisit pas le hash d'une pièce
     r = lookup(analyst, source="piece", attachment_id=piece["id"], hash=EICAR_SHA256)
-    assert r.status_code == 422 and "prise par le serveur" in r.json()["detail"] and fake.requests == []
+    assert r.status_code == 422 and "pris par le serveur" in r.json()["detail"] and fake.requests == []
     assert lookup(analyst, source="piece").status_code == 422
     assert lookup(analyst, source="piece", attachment_id="pas-un-identifiant").status_code == 422
     assert lookup(analyst, source="piece", attachment_id="01a2002b-ff98-72b1-b221-3b55cda07ffc").status_code == 404
@@ -354,7 +354,7 @@ def test_piece_en_quarantaine_et_preuve_externe(settings, db, world, alert, fake
     listed = a.get("/api/v1/tickets/ACME-1/virustotal/hashes").json()["pieces"]
     assert [(p["source"], p["origin"], p["quarantine"]) for p in listed] == [("piece", "piece", True), ("preuve_externe", "declaree", False)]
     custody = a.get(f"/api/v1/attachments/{ext['id']}/custody").json()["items"]
-    assert [c["action"] for c in custody] == ["declaration", "analyse_virustotal"] and "empreinte déclarée" in custody[1]["reason"]
+    assert [c["action"] for c in custody] == ["declaration", "analyse_virustotal"] and "hash déclaré" in custody[1]["reason"]
     assert not any(req["method"] != "GET" for req in fake.requests)          # jamais un envoi de fichier
     clamd.close()
 
@@ -404,7 +404,7 @@ def test_empreintes_des_alertes_du_ticket(vapp, db, world, analyst, fake, alert)
     assert r.json()["summary"]["sha256"] == EICAR_SHA256 and r.json()["url"] == f"https://www.virustotal.com/gui/file/{EICAR_SHA1}"
     # une empreinte que les alertes du ticket ne contiennent pas n'est pas une « empreinte d'alerte »
     r = lookup(analyst, "ACME-2", source="alerte", hash=UNKNOWN_SHA256)
-    assert r.status_code == 422 and "aucune alerte brute" in r.json()["detail"]
+    assert r.status_code == 422 and "aucune raw alert" in r.json()["detail"]
     assert lookup(analyst, "ACME-1", source="alerte", hash=EICAR_SHA1).status_code == 422       # ni celles d'un autre ticket
     assert len(fake.requests) == 1
 

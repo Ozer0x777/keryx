@@ -21,7 +21,7 @@ def register(app, ctx) -> None:
 
     def enabled() -> None:
         if not settings.tsa_url:
-            raise HTTPException(409, "L'horodatage de confiance n'est pas configuré (KERYX_TSA_URL).")
+            raise HTTPException(409, "Le timestamp de confiance n'est pas configuré (KERYX_TSA_URL).")
 
     def view(t: Timestamp) -> dict:
         return {"id": t.id, "object_type": t.object_type, "object_id": t.object_id, "gen_time": rfc3339(t.gen_time),
@@ -62,7 +62,7 @@ def register(app, ctx) -> None:
     def readable(db: DbSession, user: User, tid: str) -> Timestamp:
         row = db.get(Timestamp, tid[:36])
         if row is None:
-            raise HTTPException(404, "Jeton introuvable.")
+            raise HTTPException(404, "Token introuvable.")
         if row.object_type == "audit":
             require_role(user, "admin")
         elif row.object_type == "attachment":
@@ -70,9 +70,9 @@ def register(app, ctx) -> None:
             try:
                 ctx.load_attachment(db, user, row.object_id)
             except HTTPException:
-                raise HTTPException(404, "Jeton introuvable.") from None
+                raise HTTPException(404, "Token introuvable.") from None
         elif row.tenant_id not in ctx.visible_tenant_ids(user):
-            raise HTTPException(404, "Jeton introuvable.")
+            raise HTTPException(404, "Token introuvable.")
         return row
 
     def trace(db: DbSession, user: User, row: Timestamp, what: str, extra: dict | None = None) -> None:
@@ -109,7 +109,7 @@ def register(app, ctx) -> None:
         enabled()
         seq, seal = audit.head(db)
         if seq == 0:
-            raise HTTPException(409, "Le journal d'audit est vide.")
+            raise HTTPException(409, "L'audit log est vide.")
         row = issue(db, user, "audit", str(seq), seal, None)
         audit.record(db, user.username, "audit.checkpoint_timestamped", None, None, None, {"seq": seq, "serial": row.serial})
         commit(db)

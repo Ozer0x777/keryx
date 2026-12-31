@@ -14,7 +14,7 @@ export default async ({ stack, BASE, check, login }) => {
   await m.waitForSelector('.crisis-text')
   check((await m.locator('.crisis-text').first().innerText()).includes('<script>'), 'texte de crise affiché tel quel, non interprété')
   await m.selectOption('.crisis select', 'action')
-  await m.fill('textarea[name=body]', 'Réinitialiser les mots de passe'); await m.fill('input[name=owner]', 'analyste')
+  await m.fill('textarea[name=body]', 'Réinitialiser les passwords'); await m.fill('input[name=owner]', 'analyste')
   await m.getByRole('button', { name: 'Ajouter au registre' }).click()
   await m.waitForSelector('.crisis-list input[type=checkbox]')
   await m.click('.crisis-list input[type=checkbox]')
@@ -24,7 +24,7 @@ export default async ({ stack, BASE, check, login }) => {
   await m.waitForSelector('tbody .pill >> text=CRISE')
   check(await m.locator('.pill', { hasText: 'CRISE' }).count() === 1, 'ticket marqué CRISE dans la liste')
   // journal d'audit du manager
-  await m.getByRole('link', { name: "Journal d'audit" }).click()
+  await m.getByRole('link', { name: "Audit log" }).click()
   await m.waitForSelector('text=ticket.crise_ouverte')
   check(true, 'le manager consulte le journal de ses clients')
   check(m.errors.length === 0, 'aucune erreur JavaScript (manager)')
@@ -32,7 +32,7 @@ export default async ({ stack, BASE, check, login }) => {
 
   // l'admin voit le journal mais pas le contenu des tickets
   const a = await login('admin')
-  await a.getByRole('link', { name: "Journal d'audit" }).click()
+  await a.getByRole('link', { name: "Audit log" }).click()
   await a.waitForSelector('text=Consulter le journal')
   await a.fill('input[placeholder="ex. ticket."]', 'ticket.'); await a.getByRole('button', { name: 'Filtrer' }).click()
   await a.waitForSelector('.pill >> text=masqué')

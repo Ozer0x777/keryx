@@ -3765,6 +3765,7 @@
    "/api/v1/notifications": {
     "get": {
      "summary": "Inbox List",
+     "description": "Notifications du compte, de la plus récente à la plus ancienne. Le titre et l'état viennent du ticket au moment\nde la lecture, si le compte peut encore l'ouvrir : ils ne sont pas enregistrés avec la notification.",
      "operationId": "inbox_list_api_v1_notifications_get",
      "parameters": [
       {
@@ -3863,6 +3864,7 @@
    "/api/v1/notifications/read": {
     "post": {
      "summary": "Inbox Read",
+     "description": "Marque lues les notifications désignées, toutes sans corps ; `lu` à faux les remet non lues.",
      "operationId": "inbox_read_api_v1_notifications_read_post",
      "parameters": [
       {
@@ -3895,6 +3897,116 @@
           }
          ],
          "title": "Body"
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "Successful Response",
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       }
+      },
+      "422": {
+       "description": "Validation Error",
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "/api/v1/notifications/delete": {
+    "post": {
+     "summary": "Inbox Delete",
+     "description": "Supprime les notifications désignées, ou toutes les lues. Renvoie leurs identifiants, pour annuler.",
+     "operationId": "inbox_delete_api_v1_notifications_delete_post",
+     "parameters": [
+      {
+       "name": "x-csrf-token",
+       "in": "header",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "X-Csrf-Token"
+       }
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SuppressionIn"
+        }
+       }
+      }
+     },
+     "responses": {
+      "200": {
+       "description": "Successful Response",
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       }
+      },
+      "422": {
+       "description": "Validation Error",
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "/api/v1/notifications/restore": {
+    "post": {
+     "summary": "Inbox Restore",
+     "description": "Annule une suppression.",
+     "operationId": "inbox_restore_api_v1_notifications_restore_post",
+     "parameters": [
+      {
+       "name": "x-csrf-token",
+       "in": "header",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "X-Csrf-Token"
+       }
+      }
+     ],
+     "requestBody": {
+      "required": true,
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AnnulationIn"
         }
        }
       }
@@ -11006,6 +11118,23 @@
      ],
      "title": "ActionMajIn"
     },
+    "AnnulationIn": {
+     "properties": {
+      "ids": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array",
+       "maxItems": 10000,
+       "title": "Ids"
+      }
+     },
+     "type": "object",
+     "required": [
+      "ids"
+     ],
+     "title": "AnnulationIn"
+    },
     "ApiKeyCreateIn": {
      "properties": {
       "client": {
@@ -13009,6 +13138,11 @@
         }
        ],
        "title": "Ids"
+      },
+      "lu": {
+       "type": "boolean",
+       "title": "Lu",
+       "default": true
       }
      },
      "type": "object",
@@ -13430,6 +13564,32 @@
       "statut"
      ],
      "title": "StatutIn"
+    },
+    "SuppressionIn": {
+     "properties": {
+      "ids": {
+       "anyOf": [
+        {
+         "items": {
+          "type": "string"
+         },
+         "type": "array",
+         "maxItems": 200
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Ids"
+      },
+      "lues": {
+       "type": "boolean",
+       "title": "Lues",
+       "default": false
+      }
+     },
+     "type": "object",
+     "title": "SuppressionIn"
     },
     "SyntheseIn": {
      "properties": {
@@ -15634,6 +15794,56 @@
     "POST"
    ],
    "fonction": "inbox_read",
+   "code": null,
+   "dans_openapi": true,
+   "reponse": "JSONResponse",
+   "dependances": [
+    {
+     "appel": "current_user",
+     "dependances": [
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
+     "appel": "get_db"
+    }
+   ]
+  },
+  {
+   "type": "APIRoute",
+   "chemin": "/api/v1/notifications/delete",
+   "nom": "inbox_delete",
+   "methodes": [
+    "POST"
+   ],
+   "fonction": "inbox_delete",
+   "code": null,
+   "dans_openapi": true,
+   "reponse": "JSONResponse",
+   "dependances": [
+    {
+     "appel": "current_user",
+     "dependances": [
+      {
+       "appel": "get_db"
+      }
+     ]
+    },
+    {
+     "appel": "get_db"
+    }
+   ]
+  },
+  {
+   "type": "APIRoute",
+   "chemin": "/api/v1/notifications/restore",
+   "nom": "inbox_restore",
+   "methodes": [
+    "POST"
+   ],
+   "fonction": "inbox_restore",
    "code": null,
    "dans_openapi": true,
    "reponse": "JSONResponse",
@@ -18859,7 +19069,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "0d14b86fed2a9d3c36cb4119e38605d8dca2cc5e64d3261dc8210e10b57b9642",
+   "openapi_et_routes_sha256": "e6a06214a1be2da971d02c736a5f4c8635de0c79997cc661b8c07d74a74e2cd6",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -18933,7 +19143,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "0d14b86fed2a9d3c36cb4119e38605d8dca2cc5e64d3261dc8210e10b57b9642",
+   "openapi_et_routes_sha256": "e6a06214a1be2da971d02c736a5f4c8635de0c79997cc661b8c07d74a74e2cd6",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

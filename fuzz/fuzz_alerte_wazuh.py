@@ -73,7 +73,7 @@ def verifier(donnees: bytes) -> None:
     if any(c < " " or "\x7f" <= c < "\xa0" or "\u202a" <= c <= "\u202e" or "\u2066" <= c <= "\u2069"
            or "\ud800" <= c <= "\udfff" for c in titre):
         raise Defaut(f"caractère de contrôle dans le titre : {titre[:80]!r}")
-    if len(titre) > TITLE_MAX + 1 + len(" — ") + 200:
+    if len(titre) > TITLE_MAX + 1 + len(" - ") + 200:
         raise Defaut(f"titre trop long : {len(titre)} caractères")
     classes = a.classification
     if len(classes) > 50 * 7 or any(len(c) > 140 or "\x00" in c for c in classes):

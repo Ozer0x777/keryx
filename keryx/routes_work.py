@@ -14,9 +14,9 @@ from sqlalchemy.orm import Session as DbSession
 from . import audit, observables, recherche, sla, wazuh_context
 from .db import verrouiller_ligne
 from .ids import rfc3339, utcnow
-from .inbox import prevenir
-from .models import (INBOX_KINDS_CLIENT, INBOX_KINDS_EQUIPE, LINK_KINDS, InboxItem, RawAlert, SavedFilter, Template, Ticket, TicketEvent,
-                     TicketLink, User, Comment)
+from .inbox import ROLES_EQUIPE
+from .models import (INBOX_KINDS_A_FAIRE, INBOX_KINDS_CLIENT, INBOX_KINDS_EQUIPE, LINK_KINDS, TERMINAL_STATUSES, Comment, InboxItem,
+                     RawAlert, SavedFilter, Template, Ticket, TicketEvent, TicketLink, User)
 from .sanitize import clean_html
 
 
@@ -51,6 +51,16 @@ class BulkAssignIn(BaseModel):
 
 class ReadIn(BaseModel):
     ids: list[str] | None = Field(default=None, max_length=200)
+    lu: bool = True
+
+
+class SuppressionIn(BaseModel):
+    ids: list[str] | None = Field(default=None, max_length=200)
+    lues: bool = False
+
+
+class AnnulationIn(BaseModel):
+    ids: list[str] = Field(max_length=10000)
 
 
 class PrefsIn(BaseModel):
@@ -337,47 +347,81 @@ def register(app, ctx) -> None:
         return {"status": "ok"}
 
     # ---------------------------------------------------------------- notifications dans l'interface
-    def refresh_deadlines(db: DbSession, user: User) -> None:
-        """Dépose une alerte d'échéance, une seule fois par échéance, pour les tickets qu'on vous a affectés, parmi ceux
-        de vos clients seulement : un ticket resté affecté à un compte retiré du client ne lui est plus signalé
-        [PDIS IV.3.8.g]."""
-        if user.role not in ("analyst", "manager"):
-            return
+    def affichees(user: User):
+        """Notifications du compte qu'il n'a pas supprimées. Les échéances dépassées n'en sont plus (ADR-0054) : la page
+        les compte sur un bandeau ; celles déposées par une version antérieure ne sont plus montrées."""
+        return (InboxItem.user_id == user.id, InboxItem.supprimee_at.is_(None), InboxItem.kind != "echeance")
+
+    def non_lues(db: DbSession, user: User) -> int:
+        return db.scalar(select(func.count()).select_from(InboxItem)
+                         .where(*affichees(user), InboxItem.read_at.is_(None))) or 0
+
+    def en_retard(db: DbSession, user: User) -> int:
+        """Tickets ouverts affectés au compte, chez ses clients seulement, dont l'échéance est dépassée [PDIS IV.3.8.g]."""
+        if user.role not in ROLES_EQUIPE or (user.notif_prefs or {}).get("echeance") is False:
+            return 0
         tenants = {t.id: t for t in user.tenants}
-        if not tenants:
-            return
         rows = db.scalars(select(Ticket).where(Ticket.assignee_id == user.id, Ticket.tenant_id.in_(list(tenants)),
-                                               Ticket.status.in_(("nouveau", "en_evaluation", "en_reponse"))).limit(300))
-        for t in rows:
-            s = sla.state(t, tenants.get(t.tenant_id))
-            if s["overdue"]:
-                prevenir(db, user, t, "echeance", dedup_key=f"echeance:{t.ref}:{s['due_resolution'] or s['due_qualification']}")
+                                               Ticket.status.not_in(TERMINAL_STATUSES)))
+        return sum(1 for t in rows if sla.state(t, tenants[t.tenant_id])["overdue"])
 
     @app.get("/api/v1/notifications")
     def inbox_list(limit: int = 30, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        refresh_deadlines(db, user)
-        db.commit()
-        limit = max(1, min(limit, 100))
-        rows = db.scalars(select(InboxItem).where(InboxItem.user_id == user.id)
-                          .order_by(InboxItem.ts.desc()).limit(limit)).all()
-        unread = db.scalar(select(func.count()).select_from(InboxItem)
-                           .where(InboxItem.user_id == user.id, InboxItem.read_at.is_(None))) or 0
-        return {"unread": unread, "items": [{"id": n.id, "kind": n.kind, "ref": n.ticket_ref, "actor": n.actor,
-                                             "ts": rfc3339(n.ts), "read": n.read_at is not None} for n in rows]}
+        """Notifications du compte, de la plus récente à la plus ancienne. Le titre et l'état viennent du ticket au moment
+        de la lecture, si le compte peut encore l'ouvrir : ils ne sont pas enregistrés avec la notification."""
+        rows = db.scalars(select(InboxItem).where(*affichees(user))
+                          .order_by(InboxItem.ts.desc(), InboxItem.id).limit(max(1, min(limit, 200)))).all()
+        lisibles = {t.ref: t for t in db.scalars(select(Ticket).where(
+            Ticket.ref.in_({n.ticket_ref for n in rows}), Ticket.tenant_id.in_([t.id for t in user.tenants])))}
+
+        def vue(n: InboxItem) -> dict:
+            t = lisibles.get(n.ticket_ref)
+            titre = (t.titre_client or t.title if user.role == "client" else t.title) if t else None
+            return {"id": n.id, "kind": n.kind, "ref": n.ticket_ref, "actor": n.actor, "ts": rfc3339(n.ts),
+                    "read": n.read_at is not None, "titre": titre,
+                    "a_faire": bool(t and n.kind in INBOX_KINDS_A_FAIRE and t.status not in TERMINAL_STATUSES)}
+
+        total = db.scalar(select(func.count()).select_from(InboxItem).where(*affichees(user))) or 0
+        return {"unread": non_lues(db, user), "total": total, "en_retard": en_retard(db, user), "items": [vue(n) for n in rows]}
 
     @app.get("/api/v1/notifications/count")
     def inbox_count(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        refresh_deadlines(db, user)
-        db.commit()
-        return {"unread": db.scalar(select(func.count()).select_from(InboxItem)
-                                    .where(InboxItem.user_id == user.id, InboxItem.read_at.is_(None))) or 0}
+        return {"unread": non_lues(db, user)}
+
+    def les_miennes(user: User, ids: list[str]):
+        return InboxItem.user_id == user.id, InboxItem.id.in_([i[:36] for i in ids])
 
     @app.post("/api/v1/notifications/read")
     def inbox_read(body: ReadIn | None = None, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        q = update(InboxItem).where(InboxItem.user_id == user.id, InboxItem.read_at.is_(None))
-        if body and body.ids:
-            q = q.where(InboxItem.id.in_([i[:36] for i in body.ids[:200]]))
-        db.execute(q.values(read_at=utcnow()))
+        """Marque lues les notifications désignées, toutes sans corps ; `lu` à faux les remet non lues."""
+        lu = body is None or body.lu
+        if not lu and not (body and body.ids):
+            raise HTTPException(422, "Indiquer les notifications à remettre non lues.")
+        q = update(InboxItem).where(*(les_miennes(user, body.ids) if body and body.ids is not None else affichees(user)))
+        if lu:
+            q = q.where(InboxItem.read_at.is_(None))
+        db.execute(q.values(read_at=utcnow() if lu else None))
+        db.commit()
+        return {"status": "ok"}
+
+    @app.post("/api/v1/notifications/delete")
+    def inbox_delete(body: SuppressionIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Supprime les notifications désignées, ou toutes les lues. Renvoie leurs identifiants, pour annuler."""
+        if (body.ids is None) != body.lues:
+            raise HTTPException(422, "Indiquer soit des notifications, soit toutes les lues.")
+        q = select(InboxItem.id).where(*affichees(user))
+        q = q.where(InboxItem.read_at.is_not(None)) if body.lues else q.where(InboxItem.id.in_([i[:36] for i in body.ids]))
+        ids = list(db.scalars(q))
+        for i in range(0, len(ids), 500):
+            db.execute(update(InboxItem).where(*les_miennes(user, ids[i:i + 500])).values(supprimee_at=utcnow()))
+        db.commit()
+        return {"ids": ids}
+
+    @app.post("/api/v1/notifications/restore")
+    def inbox_restore(body: AnnulationIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+        """Annule une suppression."""
+        for i in range(0, len(body.ids), 500):
+            db.execute(update(InboxItem).where(*les_miennes(user, body.ids[i:i + 500])).values(supprimee_at=None))
         db.commit()
         return {"status": "ok"}
 

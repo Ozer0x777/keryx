@@ -72,7 +72,7 @@ def test_demande_du_client_puis_reouverture_par_l_equipe(app, db, world, alert):
     assert r.status_code == 200 and r.json()["status"] == "en_evaluation"
     t = _ticket(db, ref)
     assert t.status == "en_evaluation" and t.closed_at is None and t.demande_client is None
-    assert t.acquitted_at == acquitte_le                                # l'acquittement d'origine n'est pas réécrit
+    assert t.acquitted_at == acquitte_le                                # l'acknowledgement d'origine n'est pas réécrit
     assert t.verdict is None and t.qualified_at is None                 # requalification à refaire
     # l'ancien verdict ne suffit plus à reclore : sans requalification, aucune sortie de l'évaluation
     r = a.post(f"/api/v1/tickets/{ref}/status", json={"status": "faux_positif", "reason": "Alerte sans risque, vérifiée."})

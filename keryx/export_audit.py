@@ -78,7 +78,7 @@ def verifier_reglage(settings: Settings) -> None:
             "KERYX_SYSLOG_DETAILS=complets n'est admis qu'avec KERYX_SYSLOG_TRANSPORT=tls : les détails du journal "
             f"d'audit contiennent du contenu de tickets et ne partent pas en clair (transport réglé : "
             f"{settings.syslog_transport}). Passer en tls, ou revenir à KERYX_SYSLOG_DETAILS=masques (valeur par "
-            "défaut : numéro, acteur, action, objet, sceau et empreinte SHA-256 des détails).")
+            "défaut : numéro, acteur, action, objet, sceau et hash SHA-256 des détails).")
     if settings.syslog_ca:
         if settings.syslog_transport != "tls":
             raise ReglageExportRefuse("KERYX_SYSLOG_CA ne sert qu'avec KERYX_SYSLOG_TRANSPORT=tls.")
@@ -333,7 +333,7 @@ class Exportateur:
         try:
             ok = self.cycle(portails=portails)
         except Exception:
-            log.exception("Export syslog du journal d'audit")
+            log.exception("Export syslog de l'audit log")
             ok = False
         if portails:
             self._releve = time.monotonic()
@@ -357,7 +357,7 @@ class Exportateur:
         """Envoie tout ce qui attend. Renvoie False si un envoi a échoué (le curseur reste alors sur la dernière
         entrée acceptée). Ne lève jamais d'erreur de réseau : l'échec est compté, daté, journalisé et gardé en base."""
         with self._cycle:
-            db = portee.session_systeme(self.SessionLocal, "export du journal d'audit")
+            db = portee.session_systeme(self.SessionLocal, "export de l'audit log")
             try:
                 if self.transport.coupee():
                     self._noter_coupure()
@@ -490,7 +490,7 @@ class Exportateur:
             if retabli:
                 self._journal_at = None
         if retabli:
-            log.info("Export syslog du journal d'audit vers %s : envoi de nouveau accepté, rattrapage fait.",
+            log.info("Export syslog de l'audit log vers %s : envoi de nouveau accepté, rattrapage fait.",
                      self.destination)
 
     def _echec(self, db, exc: Exception) -> None:
@@ -510,10 +510,10 @@ class Exportateur:
             db.commit()
         except SQLAlchemyError:
             db.rollback()
-            log.exception("Export syslog du journal d'audit : état de l'échec non enregistré")
+            log.exception("Export syslog de l'audit log : état de l'échec non enregistré")
         if journaliser:  # [ASVS 5.0 16.3.4] l'échec d'un contrôle de sécurité est journalisé, sans inonder
             log.warning(
-                "Export syslog du journal d'audit vers %s (%s) en échec (%s) : %d essai(s) en échec depuis le dernier "
+                "Export syslog de l'audit log vers %s (%s) en échec (%s) : %d essai(s) en échec depuis le dernier "
                 "message, %d depuis le démarrage. Les entrées restent en base et seront envoyées au retour du "
                 "récepteur.", self.destination, self.transport.PROTOCOLE, texte, nombre, total)
 

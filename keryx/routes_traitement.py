@@ -154,7 +154,7 @@ def register(app, ctx) -> None:
                 commit(db)
             except Exception:
                 db.rollback()
-                log.exception("Seuil de faux positifs après qualification de %s", out["ref"])
+                log.exception("Threshold de false positives après qualification de %s", out["ref"])
         return out
 
     @app.post("/api/v1/tickets/{ref}/status")
@@ -167,7 +167,7 @@ def register(app, ctx) -> None:
             raise HTTPException(409, str(exc))
         reason = (body.reason or "").strip()
         if body.status == "faux_positif" and len(reason) < MIN_REASON:
-            raise HTTPException(422, f"Un motif d'au moins {MIN_REASON} caractères est obligatoire pour clore en faux positif.")
+            raise HTTPException(422, f"Un motif d'au moins {MIN_REASON} caractères est obligatoire pour clore en false positive.")
         # Réouverture d'un ticket clos (ADR-0027, décision 6) : réservée à l'équipe, motif obligatoire.
         reouverture = est_reouverture(t.status, body.status)
         if reouverture and len(reason) < MIN_REASON:
@@ -334,7 +334,7 @@ def register(app, ctx) -> None:
                 # des dossiers incomplets (ADR-0025). Une image seule reste un contenu.
                 setattr(t, f, v if (_visible_text(v) or "<img" in v) else None)
         if "compromission_initiale" in sent:
-            t.compromission_initiale = input_date(body.compromission_initiale, "Date de compromission initiale")
+            t.compromission_initiale = input_date(body.compromission_initiale, "Date d'initial compromise")
         t.updated_at = utcnow()
         event(db, t, user, "synthese", {"champs": sorted(sent)})
         commit(db)

@@ -7,8 +7,8 @@ import { getAssertion, webauthnSupported } from '../webauthn.js'
 
 const SSO_ERRORS = {
   inconnu: "Aucun compte Keryx n'est lié à cette identité : contactez votre administrateur.",
-  liaison: "Liaison refusée : l'adresse courriel vérifiée du fournisseur doit correspondre à celle de votre compte Keryx.",
-  etat: 'La demande de connexion a expiré : recommencez.', jeton: "Le jeton d'identité a été refusé.",
+  liaison: "Liaison refusée : l'adresse mail vérifiée du fournisseur doit correspondre à celle de votre compte Keryx.",
+  etat: 'La demande de connexion a expiré : recommencez.', jeton: "Le token d'identité a été refusé.",
   refuse: 'Connexion refusée par le fournisseur d\'identité.', indisponible: "Le fournisseur d'identité est indisponible.",
   verrouille: 'Compte verrouillé temporairement.',
 }
@@ -27,7 +27,7 @@ export default function Login({ onDone }) {
   const [newPwd, setNewPwd] = useState('')
   const [newPwd2, setNewPwd2] = useState('')
   const [codes, setCodes] = useState(null)
-  useEffect(() => { document.title = `${t('Connexion')} — Keryx` }, [])
+  useEffect(() => { document.title = `${t('Connexion')} - Keryx` }, [])
   const [providers, setProviders] = useState({ items: [], local_login_enabled: true })
   const ssoError = new URLSearchParams(window.location.search).get('sso_error')
   useEffect(() => { api('/auth/providers').then(setProviders).catch(() => {}) }, [])
@@ -79,7 +79,7 @@ export default function Login({ onDone }) {
   const submitEnroll = async (e) => {
     e.preventDefault()
     setError('')
-    if (newPwd !== newPwd2) { setError(t('Les deux mots de passe ne correspondent pas.')); return }
+    if (newPwd !== newPwd2) { setError(t('Les deux passwords ne correspondent pas.')); return }
     setBusy(true)
     try {
       const r = await api('/auth/enroll/finish', { method: 'POST', json: { code, new_password: newPwd } })
@@ -116,12 +116,12 @@ export default function Login({ onDone }) {
                 <p className="muted">{tr("1. Ajoutez ce compte dans votre application d'authentification (FreeOTP, Aegis, Google Authenticator…) avec la clé ci-dessous.")}</p>
                 <p className="mono small" style={{ wordBreak: 'break-all' }} data-testid="totp-secret">{enroll?.totp_secret}</p>
                 <details><summary className="small">{tr("Adresse de configuration (otpauth)")}</summary><p className="mono small" style={{ wordBreak: 'break-all' }}>{enroll?.totp_uri}</p></details>
-                <p className="muted">{tr("2. Saisissez le code à 6 chiffres affiché, puis choisissez votre mot de passe personnel.")}</p>
+                <p className="muted">{tr("2. Saisissez le code à 6 chiffres affiché, puis choisissez votre password personnel.")}</p>
                 <label htmlFor="ecode">{tr("Code TOTP")}</label>
                 <input id="ecode" className="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.trim())} required />
-                <label htmlFor="np">{t('Nouveau mot de passe (12 caractères minimum)')}</label>
+                <label htmlFor="np">{t('Nouveau password (12 caractères minimum)')}</label>
                 <input id="np" type="password" autoComplete="new-password" minLength={12} value={newPwd} onChange={(e) => setNewPwd(e.target.value)} required />
-                <label htmlFor="np2">{t('Confirmer le mot de passe')}</label>
+                <label htmlFor="np2">{t('Confirmer le password')}</label>
                 <input id="np2" type="password" autoComplete="new-password" minLength={12} value={newPwd2} onChange={(e) => setNewPwd2(e.target.value)} required />
                 {error && <p className="error" role="alert">{error}</p>}
                 <button className="primary wide" disabled={busy}>{t('Activer mon compte')}</button>
@@ -131,7 +131,7 @@ export default function Login({ onDone }) {
             <form onSubmit={submitActivation}>
               <span className="eyebrow">{tr("Première connexion")}</span>
               <h1>{t("Code d'activation")}</h1>
-              <p className="muted">{tr("Saisissez le code d'activation qui vous a été remis (par courriel ou par votre administrateur).")}</p>
+              <p className="muted">{tr("Saisissez le code d'activation qui vous a été remis (par mail ou par votre administrateur).")}</p>
               <label htmlFor="act">{t("Code d'activation")}</label>
               <input id="act" autoComplete="off" value={activation} onChange={(e) => setActivation(e.target.value)} required />
               {error && <p className="error" role="alert">{error}</p>}
@@ -143,7 +143,7 @@ export default function Login({ onDone }) {
               <h1>{t('Connexion')}</h1>
               <label htmlFor="u">{t('Identifiant')}</label>
               <input id="u" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required />
-              <label htmlFor="p">{t('Mot de passe')}</label>
+              <label htmlFor="p">{t('Password')}</label>
               <input id="p" type="password" autoComplete="current-password" value={password}
                 onChange={(e) => setPassword(e.target.value)} required />
               {error && <p className="error" role="alert">{error}</p>}

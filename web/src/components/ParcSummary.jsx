@@ -7,15 +7,15 @@ export default function ParcSummary({ parc, links = true }) {
   if (!parc) return null
   const s = parc.by_status
   return (
-    <section className="card section" aria-label={tr("Parc d'agents Wazuh")}>
-      <h2>{tr("Parc d'agents Wazuh")}</h2>
+    <section className="card section" aria-label={tr("Endpoints")}>
+      <h2>{tr("Endpoints")}</h2>
       <dl className="kv">
         <dt>{tr('Agents')}</dt><dd>{parc.agents}</dd>
         <dt>{tr('Actifs')}</dt><dd>{s.active || 0}</dd>
         <dt>{tr('Déconnectés')}</dt><dd>{s.disconnected || 0}{parc.down24 ? <> <span className="pill danger">{tr('{n} depuis plus de 24 h', { n: parc.down24 })}</span></> : null}</dd>
         <dt>{tr('Jamais connectés ou en attente')}</dt><dd>{(s.never_connected || 0) + (s.pending || 0)}</dd>
         <dt>{tr('Versions en retard')}</dt><dd>{parc.outdated}</dd>
-        <dt>{tr('Disponibilité moyenne sur la période')}</dt><dd>{parc.availability_percent == null ? '—' : `${parc.availability_percent} %`}</dd>
+        <dt>{tr('Disponibilité moyenne sur la période')}</dt><dd>{parc.availability_percent == null ? '-' : `${parc.availability_percent} %`}</dd>
       </dl>
       {parc.least_available.length > 0 && (
         <>
@@ -23,7 +23,7 @@ export default function ParcSummary({ parc, links = true }) {
           <ul className="plain-list">
             {parc.least_available.map((a) => (
               <li key={`${a.client}-${a.agent}`}>
-                {links ? <Link to={`/parc?client=${encodeURIComponent(a.client)}&agent=${encodeURIComponent(a.agent)}`}>{a.name}</Link> : a.name}
+                {links ? <Link to={`/endpoints?client=${encodeURIComponent(a.client)}&agent=${encodeURIComponent(a.agent)}`}>{a.name}</Link> : a.name}
                 {' '}<span className="muted small mono">{a.client} · {a.agent}</span> : {a.availability} %
               </li>
             ))}

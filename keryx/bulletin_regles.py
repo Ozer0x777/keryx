@@ -61,9 +61,9 @@ def verification(db: DbSession, r: Reglage, now: datetime) -> dict:
     écoulé). Les alertes « visées » sont celles qui répondent aux conditions de l'exception : après un réglage réussi,
     elles ne créent plus de ticket (règle Wazuh) ou sont écartées (exception de Keryx)."""
     if r.statut not in ACTIFS or r.deploye_at is None:
-        return {"applicable": False, "raison": "Le réglage n'est pas en service."}
+        return {"applicable": False, "raison": "Le tuning n'est pas en service."}
     if not r.rule_id:
-        return {"applicable": False, "raison": "Nouvelle règle : rien à comparer avant son déploiement."}
+        return {"applicable": False, "raison": "Nouvelle rule : rien à comparer avant son déploiement."}
     d = as_utc(r.deploye_at)
     fin = min(d + timedelta(days=VERIF_J), now)
     apres = _fenetre(db, r, d, fin)
@@ -247,9 +247,9 @@ def indicateurs(db: DbSession, tenants: dict[str, Tenant], mois: list[tuple[str,
 
 # ---------------------------------------------------------------- bulletin en PDF
 TYPES = {"exception": "Exception ciblée", "niveau": "Changement de niveau", "desactivation": "Désactivation",
-         "nouvelle_regle": "Nouvelle règle"}
-ORIGINES = {"faux_positifs": "Faux positifs", "demande_client": "Demande du client", "veille": "Veille",
-            "seuil": "Seuil de faux positifs", "autre": "Autre"}
+         "nouvelle_regle": "Nouvelle rule"}
+ORIGINES = {"faux_positifs": "False positives", "demande_client": "Demande du client", "veille": "Veille",
+            "seuil": "Threshold de false positives", "autre": "Autre"}
 EFFETS = {"creee": "Créée", "modifiee": "Modifiée", "retiree": "Retirée", "retablie": "Rétablie"}
 EVENEMENTS = {"mise_en_service": "Mise en service", "retrait": "Retrait", "expiration": "Fin de l'exception"}
 STATUTS = {"a_examiner": "À examiner", "propose": "Proposé", "valide": "Validé", "deploye": "Déployé",
@@ -261,42 +261,42 @@ def pdf(b: dict) -> bytes:
     from .pdf import Pdf, fmt_date
     debut = datetime.fromisoformat(b["periode"]["debut"].replace("Z", "+00:00")).strftime("%d/%m/%Y")
     fin = (datetime.fromisoformat(b["periode"]["fin"].replace("Z", "+00:00")) - timedelta(days=1)).strftime("%d/%m/%Y")
-    doc = Pdf(f"Bulletin d'état des règles : {b['client']['name']}", f"Période du {debut} au {fin}", "TLP:AMBER",
+    doc = Pdf(f"Bulletin d'état des rules : {b['client']['name']}", f"Période du {debut} au {fin}", "TLP:AMBER",
               fmt_date(b["genere_le"]))
     s = b["resume"]
     doc.h2("Synthèse")
-    doc.kv([("Règles de détection connues", s["regles_connues"]), ("Règles déclenchées sur la période", s["regles_vues"]),
-            ("Règles créées", s["creees"]), ("Règles modifiées", s["modifiees"]), ("Règles retirées", s["retirees"]),
-            ("Règles vues pour la première fois", s["nouvelles_regles"]),
-            ("Réglages en service", s["reglages_en_service"]), ("Réglages en cours d'examen", s["reglages_en_cours"]),
+    doc.kv([("Rules de détection connues", s["regles_connues"]), ("Rules déclenchées sur la période", s["regles_vues"]),
+            ("Rules créées", s["creees"]), ("Rules modifiées", s["modifiees"]), ("Rules retirées", s["retirees"]),
+            ("Rules vues pour la première fois", s["nouvelles_regles"]),
+            ("Tunings en service", s["reglages_en_service"]), ("Tunings en cours d'examen", s["reglages_en_cours"]),
             ("Délai moyen après une demande du client",
-             "—" if s["delai_demande_client_j"] is None else f"{s['delai_demande_client_j']} j"),
-            ("Version du jeu de règles", b.get("version_regles") or "—")])
+             "-" if s["delai_demande_client_j"] is None else f"{s['delai_demande_client_j']} j"),
+            ("Version du jeu de rules", b.get("version_regles") or "-")])
     if s["par_origine"]:
         doc.table(["Origine", "Créées", "Modifiées", "Retirées"],
                   [[ORIGINES.get(k, k), v["creees"], v["modifiees"], v["retirees"]] for k, v in s["par_origine"].items()],
                   widths=[4, 2, 2, 2])
-    doc.h2("Règles créées, modifiées ou retirées")
-    doc.table(["Date", "Règle", "Effet", "Réglage", "Type", "Origine", "Motif"],
-              [[fmt_date(x["date"]), f"{x['regle'] or '—'} {x['description'] or ''}".strip(), EFFETS[x["effet"]],
+    doc.h2("Rules créées, modifiées ou retirées")
+    doc.table(["Date", "Rule", "Effet", "Tuning", "Type", "Origine", "Motif"],
+              [[fmt_date(x["date"]), f"{x['regle'] or '-'} {x['description'] or ''}".strip(), EFFETS[x["effet"]],
                 f"{x['reglage']} · {EVENEMENTS[x['evenement']]}", TYPES.get(x["type"], x["type"]),
                 ORIGINES.get(x["origine"], x["origine"]), x["motif"]] for x in b["changements"]],
-              widths=[2.6, 3.4, 1.9, 2.5, 2.1, 1.9, 4.6], vide="Aucune règle créée, modifiée ou retirée sur la période.")
-    doc.h2("Règles vues pour la première fois")
-    doc.table(["Règle", "Description", "Niveau", "Première alerte"],
+              widths=[2.6, 3.4, 1.9, 2.5, 2.1, 1.9, 4.6], vide="Aucune rule créée, modifiée ou retirée sur la période.")
+    doc.h2("Rules vues pour la première fois")
+    doc.table(["Rule", "Description", "Niveau", "Première alerte"],
               [[n["regle"], n["description"], n["niveau"], fmt_date(n["premiere_vue_at"])] for n in b["nouvelles_regles"]],
               widths=[2, 7, 1.5, 3], vide="Aucune.")
-    doc.h2("Réglages en service")
-    doc.table(["Réglage", "Règle", "Type", "Application", "Depuis", "Fin", "Écartées"],
+    doc.h2("Tunings en service")
+    doc.table(["Tuning", "Rule", "Type", "Application", "Depuis", "Fin", "Écartées"],
               [[x["reglage"], x["regle"], TYPES.get(x["type"], x["type"]), APPLICATIONS.get(x["application"], x["application"]),
-                fmt_date(x["depuis"]), fmt_date(x["fin"]) if x["fin"] else "—", x["alertes_ecartees"]] for x in b["en_service"]],
+                fmt_date(x["depuis"]), fmt_date(x["fin"]) if x["fin"] else "-", x["alertes_ecartees"]] for x in b["en_service"]],
               widths=[2, 1.8, 2.6, 2.6, 2.6, 2.6, 1.8], vide="Aucun.")
-    doc.h2("Réglages en cours d'examen")
-    doc.table(["Réglage", "Règle", "Type", "État", "Origine", "Ouvert le"],
+    doc.h2("Tunings en cours d'examen")
+    doc.table(["Tuning", "Rule", "Type", "État", "Origine", "Ouvert le"],
               [[x["reglage"], x["regle"], TYPES.get(x["type"], x["type"]), STATUTS.get(x["statut"], x["statut"]),
                 ORIGINES.get(x["origine"], x["origine"]), fmt_date(x["cree_le"])] for x in b["en_cours"]],
               widths=[2, 2, 2.5, 2, 2.5, 3], vide="Aucun.")
-    doc.h2("Les 20 règles les plus déclenchées")
-    doc.table(["Règle", "Description", "Alertes"], [[x["regle"], x["description"], x["alertes"]] for x in b["plus_declenchees"]],
+    doc.h2("Les 20 rules les plus déclenchées")
+    doc.table(["Rule", "Description", "Alertes"], [[x["regle"], x["description"], x["alertes"]] for x in b["plus_declenchees"]],
               widths=[2, 9, 2], vide="Aucune alerte sur la période.")
     return doc.render()

@@ -56,7 +56,7 @@ def configuration(db, settings: Settings, box, t: Tenant) -> wz.IndexerConfig:
     """Accès à l'indexeur du client pour relire ses alertes 4.x, ou Refus. Refusé quand un autre client peut lire les
     mêmes index sans source distincte pour chacun, ou quand la source ne borne rien en Wazuh 4 [PDIS IV.3.8.g]."""
     if not wz.context_configured(t):
-        raise Refus("L'indexeur Wazuh de ce client n'est pas réglé (adresse et compte de lecture).", "non_configure")
+        raise Refus("L'indexer Wazuh de ce client n'est pas réglé (adresse et compte de lecture).", "non_configure")
     if wz.source_conflict(db, t) is not None:
         raise Refus("Un autre client peut lire les mêmes index sans source Wazuh distincte pour chacun : le rattrapage "
                     "des alertes est refusé tant qu'un Admin n'a pas réglé la source (manager ou cluster) de ces "
@@ -66,7 +66,7 @@ def configuration(db, settings: Settings, box, t: Tenant) -> wz.IndexerConfig:
                                               index_pattern=t.wazuh_index_pattern or wz.DEFAULT_INDEX_PATTERN)
         return wz.pour_version(cfg, "4")
     except wz.ConfigError as exc:
-        raise Refus(f"Réglage de l'indexeur refusé : {exc}", "reglage_refuse") from None
+        raise Refus(f"Réglage de l'indexer refusé : {exc}", "reglage_refuse") from None
 
 
 def _heure(quand: datetime) -> str:

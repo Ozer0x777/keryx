@@ -16,15 +16,15 @@ export default function Stamps({ attachmentId, canStamp }) {
   const verify = async (id) => {
     try {
       const r = await api(`/timestamps/${id}/verify`, { method: 'POST' })
-      if (r.valid) setMsg(tr('Jeton valide : heure attestée {when}.', { when: formatUtc(r.gen_time) }))
-      else setMsg(tr('Jeton NON valide : {err}', { err: r.error }), true)
+      if (r.valid) setMsg(tr('Token valide : heure attestée {when}.', { when: formatUtc(r.gen_time) }))
+      else setMsg(tr('Token NON valide : {err}', { err: r.error }), true)
     } catch (e) { setMsg(e.message, true) }
   }
   const token = async (t) => { try { downloadBlob(await api(`/timestamps/${t.id}/token`), `keryx-${t.serial}.tsr`) } catch (e) { setMsg(e.message, true) } }
   return (
     <div className="stamps small">
       {data.items.map((t) => (
-        <div key={t.id}><span className="pill ok">{tr("Horodaté")}</span> {formatUtc(t.gen_time)} <button type="button" className="link" onClick={() => verify(t.id)}>{tr("Vérifier")}</button> · <button type="button" className="link" onClick={() => token(t)}>{tr("Jeton .tsr")}</button></div>
+        <div key={t.id}><span className="pill ok">{tr("Horodaté")}</span> {formatUtc(t.gen_time)} <button type="button" className="link" onClick={() => verify(t.id)}>{tr("Vérifier")}</button> · <button type="button" className="link" onClick={() => token(t)}>{tr("Token .tsr")}</button></div>
       ))}
       {canStamp && data.enabled && <button type="button" className="small-btn" onClick={stamp}>{data.items.length ? tr('Horodater de nouveau') : tr('Horodater (RFC 3161)')}</button>}
       {msg && <div role="status" className={bad ? 'error' : 'muted'}>{msg}</div>}

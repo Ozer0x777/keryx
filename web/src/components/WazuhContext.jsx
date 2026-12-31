@@ -14,7 +14,7 @@ import Section from './Section.jsx'
 const COUNTS = [5, 10, 15]
 
 // Date d'un événement, à la milliseconde, en UTC (les événements d'un agent se suivent à quelques secondes).
-const stamp = (e) => (e.timestamp ? `${e.timestamp.replace('T', ' ').replace('Z', '')} UTC` : e.timestamp_brut || '—')
+const stamp = (e) => (e.timestamp ? `${e.timestamp.replace('T', ' ').replace('Z', '')} UTC` : e.timestamp_brut || '-')
 const dataText = (e) => Object.entries(e.data || {}).map(([k, v]) => `${k}=${v}`).join('  ')
 
 function Line({ e, alert }) {
@@ -23,10 +23,10 @@ function Line({ e, alert }) {
       <div className="wz-meta">
         <time className="mono" dateTime={e.timestamp || undefined}>{stamp(e)}</time>
         {alert && <strong className="pill warn">{tr("Alerte du ticket")}</strong>}
-        {e.rule_id && <span className="mono">{tr('règle {id} · niveau {level}', { id: e.rule_id, level: e.rule_level || '?' })}</span>}
+        {e.rule_id && <span className="mono">{tr('rule {id} · niveau {level}', { id: e.rule_id, level: e.rule_level || '?' })}</span>}
         <span>{e.rule_description}</span>
       </div>
-      <p className="wz-log">{e.full_log || dataText(e) || '—'}</p>
+      <p className="wz-log">{e.full_log || dataText(e) || '-'}</p>
     </li>
   )
 }
@@ -52,8 +52,8 @@ export default function WazuhContext({ t, enc, run, open }) {
     const r = await ask({
       title: tr('Conserver ces {n} événements comme preuve de {ref} ?', { n: count, ref: t.ref }),
       body: <>
-        <p>{tr("Le jeu affiché est enregistré tel quel au registre des preuves : pièce interne, jamais visible du client, méthode « Extraction indexeur Wazuh », collectée le {when}.", { when: stamp({ timestamp: doc.fetched_at }) })}</p>
-        <p>{tr("Empreinte SHA-256 :")} <span className="mono small wz-hash">{set.sha256}</span></p>
+        <p>{tr("Le jeu affiché est enregistré tel quel au registre des preuves : pièce interne, jamais visible du client, méthode « Extraction indexer Wazuh », collectée le {when}.", { when: stamp({ timestamp: doc.fetched_at }) })}</p>
+        <p>{tr("Hash SHA-256 :")} <span className="mono small wz-hash">{set.sha256}</span></p>
         <p>{tr("Elle suit ensuite le même cycle de vie que les autres pièces (téléchargement motivé, restitution, destruction).")}</p>
       </>,
       fields: [{ name: 'description', label: tr('Description (registre de collecte)'), minLength: 3, maxLength: 500,
@@ -68,7 +68,7 @@ export default function WazuhContext({ t, enc, run, open }) {
 
   return (
     <Section id="contexte-wazuh" title={tr("Contexte Wazuh")} summary={doc ? tr('{b} avant · {a} après', { b: doc.before.length, a: doc.after.length }) : null}>
-      <p className="muted small">{tr("Événements du même agent ({agent}) autour de l'alerte d'origine, lus dans l'indexeur Wazuh. Rien n'est enregistré tant que vous ne conservez pas le jeu comme preuve.", { agent: [t.agent.id, t.agent.name].filter(Boolean).join(' · ') })}</p>
+      <p className="muted small">{tr("Événements du même agent ({agent}) autour de l'alerte d'origine, lus dans l'indexer Wazuh. Rien n'est enregistré tant que vous ne conservez pas le jeu comme preuve.", { agent: [t.agent.id, t.agent.name].filter(Boolean).join(' · ') })}</p>
       <form className="wz-controls" onSubmit={fetchContext}>
         <label>{tr("Événements avant l'alerte")}
           <select value={before} onChange={(e) => setBefore(Number(e.target.value))}>{COUNTS.map((n) => <option key={n} value={n}>{n}</option>)}</select>
@@ -80,7 +80,7 @@ export default function WazuhContext({ t, enc, run, open }) {
       </form>
       {/* Zone live toujours présente : l'état de la lecture est annoncé sans déplacer le focus. */}
       <p className="live" role="status">{loading
-        ? tr("Lecture de l'indexeur Wazuh en cours…")
+        ? tr("Lecture de l'indexer Wazuh en cours…")
         : doc ? tr("{b} événement(s) avant et {a} après l'alerte, lus à {h}.", { b: doc.before.length, a: doc.after.length, h: utcClock(new Date(doc.fetched_at)) }) : ''}</p>
       {error && <p className="error" role="alert">{error}</p>}
       {doc && (
@@ -90,7 +90,7 @@ export default function WazuhContext({ t, enc, run, open }) {
             <Line e={doc.alert_entry} alert />
             {doc.after.map((e, i) => <Line key={`a${i}`} e={e} />)}
           </ol>
-          {count === 0 && <p className="muted">{tr("L'indexeur ne contient aucun autre événement de cet agent autour de l'alerte.")}</p>}
+          {count === 0 && <p className="muted">{tr("L'indexer ne contient aucun autre événement de cet agent autour de l'alerte.")}</p>}
           <div className="row gap wrap end">
             <ActionStatus state={kept} />
             {open

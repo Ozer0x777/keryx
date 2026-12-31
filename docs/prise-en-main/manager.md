@@ -6,8 +6,8 @@ Le manager fait tout ce que fait l'analyste (voir [`analyste.md`](analyste.md)),
 
 - **Pilotage** : tickets par statut et par gravité, charge par analyste, respect des échéances sur la période.
 - **Parc d'agents** : le pilotage et le rapport périodique donnent l'état du parc et la disponibilité moyenne sur la
-  période ; l'export CSV de la page « Parc Wazuh » sert aux revues avec le client.
-- **Importance des équipements** : sur la fiche d'un agent de « Parc Wazuh », régler standard, sensible ou vital
+  période ; l'export CSV de la page « Endpoints » sert aux revues avec le client.
+- **Importance des équipements** : sur la fiche d'un agent de « Endpoints », régler standard, sensible ou vital
   avec le client. Elle sert à la gravité des prochains tickets de cet équipement et prime sur le label de l'agent
   Wazuh 4.x ; en Wazuh 5, c'est le seul moyen.
 - **Version de Wazuh d'un client** : « Politique des clients » la détecte seule (manager, puis format des alertes) ;

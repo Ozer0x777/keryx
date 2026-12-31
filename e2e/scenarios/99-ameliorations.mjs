@@ -29,7 +29,7 @@ export default async ({ BASE, check, login, stack }) => {
   await picker.waitFor()
   check((await mg.locator('main section[aria-label]').filter({ has: mg.locator('.save-bar') }).count()) === 1, 'politique : un seul client affiché')
   const premier = mg.locator('main section').filter({ has: mg.locator('.save-bar') })
-  await premier.getByLabel('Version du jeu de règles de détection en service').fill('modif-non-enregistree')
+  await premier.getByLabel('Version du jeu de rules de détection en service').fill('modif-non-enregistree')
   check(await eventually(async () => (await premier.locator('.save-bar.dirty').count()) === 1), 'politique : barre d\'enregistrement signale la modification')
   await picker.getByRole('button').nth(1).click()
   check(await eventually(async () => (await mg.locator('dialog[open]', { hasText: 'Quitter sans enregistrer' }).count()) === 1), 'politique : changer de client demande confirmation')

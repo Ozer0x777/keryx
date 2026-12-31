@@ -31,7 +31,7 @@ export default function Review() {
                 {list.rows?.map((u) => (
                   <tr key={u.username}>
                     <td className="mono">{u.username}</td><td>{u.display_name}</td><td>{ROLES[u.role]}</td>
-                    <td className="mono small">{u.clients.join(', ') || '—'}</td>
+                    <td className="mono small">{u.clients.join(', ') || '-'}</td>
                     <td className="mono small">{formatUtc(u.last_login_at)}</td>
                     <td className="num">{u.recovery_codes_left}</td>
                     <td>{!u.active ? tr('Désactivé') : u.locked ? <span className="pill danger">{tr("Verrouillé")}</span> : tr('Actif')}</td>

@@ -5,14 +5,14 @@
 export const TACHE_LIBELLES = {
   'notifications-envoi': "Envoi des notifications (boîte d'envoi)",
   'notifications-relance': 'Relance et reprise des notifications',
-  'astreinte': 'Astreinte : escalade et relance',
-  'reglages-seuils': 'Seuils de faux positifs des règles',
-  'parc-wazuh': "Relevé du parc d'agents Wazuh",
+  'astreinte': 'On-call : escalation et relance',
+  'reglages-seuils': 'Thresholds de false positives des rules',
+  'parc-wazuh': "Relevé des endpoints Wazuh",
   'findings-wazuh5': 'Lecture des alertes de Wazuh 5',
   'rattrapage-wazuh4': 'Rattrapage des alertes de Wazuh 4',
   'analyse-llm': 'Analyse par le modèle de langage',
   'synchro-portails': 'Synchronisation des portails',
-  'export-audit': "Export syslog du journal d'audit",
+  'export-audit': "Export syslog de l'audit log",
   'demandes-api': "Actions confiées au worker par l'API",
 }
 

@@ -22,7 +22,7 @@ export default function Contexte() {
       <header className="page-head">
         <div>
           <h1>{tr('Contexte client')}</h1>
-          <p className="muted">{tr("Consignes, périmètre et contacts, montrés à l'équipe sur chaque ticket du client. Interne au SOC : le client ne le voit jamais.")}</p>
+          <p className="muted">{tr("Consignes, scope et contacts, montrés à l'équipe sur chaque ticket du client. Interne au SOC : le client ne le voit jamais.")}</p>
         </div>
         {me.clients.length > 1 && <label>{tr('Client')}
           <select value={client} onChange={(e) => navigate(`/contexte/${encodeURIComponent(e.target.value)}`)}>
@@ -84,8 +84,8 @@ function Editeur({ client }) {
         <section className="card section" aria-label={tr('Texte')}>
           <header className="section-head"><h2><label htmlFor="contexte-saisie">{tr('Texte (Markdown)')}</label></h2><UnsavedBadge show={modifie} /></header>
           <textarea id="contexte-saisie" className="mono" rows={22} maxLength={TAILLE_MAX} value={texte} onChange={(e) => setTexte(e.target.value)}
-            aria-describedby="contexte-aide" placeholder={tr('## Consignes\n- Ne jamais isoler dc-01 sans accord du RSSI.\n\n## Périmètre\n\n## Contact')} />
-          <p className="field-hint" id="contexte-aide">{tr('## Titre · - liste · - [ ] à faire · **gras** · *italique* · `code` · [lien](https://…) · | tableau |. Ne pas y écrire de mot de passe : toute l’équipe de ce client le lit et les versions sont conservées.')}</p>
+            aria-describedby="contexte-aide" placeholder={tr('## Consignes\n- Ne jamais isoler dc-01 sans accord du RSSI.\n\n## Scope\n\n## Contact')} />
+          <p className="field-hint" id="contexte-aide">{tr('## Titre · - liste · - [ ] à faire · **gras** · *italique* · `code` · [lien](https://…) · | tableau |. Ne pas y écrire de password : toute l’équipe de ce client le lit et les versions sont conservées.')}</p>
           <div className="row gap end wrap"><ActionStatus state={status} />
             <button className="primary" disabled={busy || !modifie} aria-busy={busy || undefined}>{tr('Enregistrer')}</button></div>
         </section>

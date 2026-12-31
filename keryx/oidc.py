@@ -186,7 +186,7 @@ def verify_id_token(token: str, get_keys, issuer: str, client_id: str, nonce: st
     try:
         header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as exc:
-        raise OidcError("Jeton d'identité illisible.") from exc
+        raise OidcError("Token d'identité illisible.") from exc
     alg = header.get("alg")
     if alg not in ALLOWED_ALGS:  # refuse « none » et les algorithmes symétriques (confusion de clé)
         raise OidcError("Algorithme de signature refusé.")
@@ -202,14 +202,14 @@ def verify_id_token(token: str, get_keys, issuer: str, client_id: str, nonce: st
         claims = jwt.decode(token, _public_key(jwk), algorithms=[alg], audience=client_id, issuer=issuer, leeway=60,
                             options={"require": ["exp", "iat", "iss", "aud", "sub"]})
     except jwt.ExpiredSignatureError as exc:
-        raise OidcError("Jeton d'identité expiré.") from exc
+        raise OidcError("Token d'identité expiré.") from exc
     except jwt.PyJWTError as exc:
-        raise OidcError("Jeton d'identité invalide.") from exc
+        raise OidcError("Token d'identité invalide.") from exc
     if now is not None and claims["exp"] < now:
-        raise OidcError("Jeton d'identité expiré.")
+        raise OidcError("Token d'identité expiré.")
     aud = claims["aud"]
     if isinstance(aud, list) and len(aud) > 1 and claims.get("azp") != client_id:
-        raise OidcError("Jeton d'identité destiné à plusieurs clients sans « azp » valide.")
+        raise OidcError("Token d'identité destiné à plusieurs clients sans « azp » valide.")
     if not secrets.compare_digest(str(claims.get("nonce", "")), nonce):
         raise OidcError("Nonce invalide.")
     if required_acr and str(claims.get("acr", "")) != required_acr:
@@ -227,7 +227,7 @@ def verify_logout_token(token: str, get_keys, issuer: str, client_id: str, now: 
     try:
         header = jwt.get_unverified_header(token)
     except jwt.PyJWTError as exc:
-        raise OidcError("Jeton de déconnexion illisible.") from exc
+        raise OidcError("Token de déconnexion illisible.") from exc
     alg = header.get("alg")
     if alg not in ALLOWED_ALGS:
         raise OidcError("Algorithme de signature refusé.")
@@ -243,17 +243,17 @@ def verify_logout_token(token: str, get_keys, issuer: str, client_id: str, now: 
         claims = jwt.decode(token, _public_key(jwk), algorithms=[alg], audience=client_id, issuer=issuer, leeway=60,
                             options={"require": ["iat", "iss", "aud", "jti"], "verify_exp": True})
     except jwt.PyJWTError as exc:
-        raise OidcError("Jeton de déconnexion invalide.") from exc
+        raise OidcError("Token de déconnexion invalide.") from exc
     if now is not None and "exp" in claims and claims["exp"] < now:
-        raise OidcError("Jeton de déconnexion expiré.")
+        raise OidcError("Token de déconnexion expiré.")
     if now is not None and claims["iat"] > now + 60:
-        raise OidcError("Jeton de déconnexion émis dans le futur.")
+        raise OidcError("Token de déconnexion émis dans le futur.")
     events = claims.get("events")
     if not isinstance(events, dict) or not isinstance(events.get(BACKCHANNEL_EVENT), dict):
         raise OidcError("Événement de déconnexion absent.")
     if "nonce" in claims:
-        raise OidcError("Un jeton de déconnexion ne porte pas de nonce.")
+        raise OidcError("Un token de déconnexion ne porte pas de nonce.")
     sid, sub = claims.get("sid"), claims.get("sub")
     if not (isinstance(sid, str) and sid) and not (isinstance(sub, str) and sub):
-        raise OidcError("Ni « sid » ni « sub » dans le jeton de déconnexion.")
+        raise OidcError("Ni « sid » ni « sub » dans le token de déconnexion.")
     return claims

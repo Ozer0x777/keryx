@@ -11,7 +11,7 @@ import { APPLICATIONS, demanderTransition, FIN_MAX_J, libelleTransition, ORIGINE
 
 // Fiche d'un réglage (ADR-0040) : intention, conditions, preuves, historique et actions permises par son état.
 const ACTIONS = { create: 'Création', update: 'Modification', statut: "Changement d'état", preuve_ajout: 'Preuves ajoutées', preuve_retrait: 'Preuve retirée',
-  numero_wazuh: 'Numéro de règle attribué', prolongation: 'Prolongation', alerte_ticket: 'Ticket ouvert depuis une alerte écartée' }
+  numero_wazuh: 'Numéro de rule attribué', prolongation: 'Prolongation', alerte_ticket: 'Ticket ouvert depuis une alerte écartée' }
 
 // Vérification avant et après (lot 7) : 14 jours avant la mise en service, et ce qui est écoulé depuis (14 jours au plus).
 function Verification({ r }) {
@@ -22,10 +22,10 @@ function Verification({ r }) {
   if (!v) return <p className="muted">{tr('Chargement…')}</p>
   if (!v.applicable) return <p className="muted">{tr(v.raison)}</p>
   const lignes = [
-    [tr('Alertes de la règle'), 'alertes'],
+    [tr('Alertes de la rule'), 'alertes'],
     ...(r.type === 'exception' ? [[tr('dont visées par l’exception'), 'alertes_visees']] : []),
     ...(r.application === 'keryx' ? [[tr('Alertes écartées par Keryx'), 'alertes_ecartees']] : []),
-    [tr('Tickets'), 'tickets'], [tr('Faux positifs'), 'faux_positifs'], [tr('Vrais positifs'), 'vrais_positifs'],
+    [tr('Tickets'), 'tickets'], [tr('False positives'), 'faux_positifs'], [tr('True positives'), 'vrais_positifs'],
     [tr('Non qualifiés'), 'non_qualifies'], [tr('Tickets par jour'), 'tickets_par_jour'],
   ]
   return (
@@ -35,7 +35,7 @@ function Verification({ r }) {
       <div className="table-wrap" tabIndex={0} role="region" aria-label={tr('Comparaison avant et après')}>
         <table className="grid">
           <thead><tr><th scope="col">{tr('Indicateur')}</th><th scope="col">{tr('{n} jours avant', { n: v.jours })}</th><th scope="col">{tr('Après ({n} j)', { n: v.apres.jours })}</th></tr></thead>
-          <tbody>{lignes.map(([l, k]) => <tr key={k}><th scope="row">{l}</th><td>{v.avant[k] ?? '—'}</td><td>{v.apres[k] ?? '—'}</td></tr>)}</tbody>
+          <tbody>{lignes.map(([l, k]) => <tr key={k}><th scope="row">{l}</th><td>{v.avant[k] ?? '-'}</td><td>{v.apres[k] ?? '-'}</td></tr>)}</tbody>
         </table>
       </div>
       {(v.avant.alertes_tronquees || v.apres.alertes_tronquees) && <p className="muted small">{tr('Plus de 5 000 alertes sur une fenêtre : seules les 5 000 premières sont comptées.')}</p>}
@@ -96,26 +96,26 @@ function RegleWazuh({ r }) {
     return (
       <>
         <p className="muted small">
-          {tr('Règle {id} (« {titre} ») de l’indexeur, telle qu’elle sera une fois ce réglage en service.', { id: w.regle_id, titre: w.titre })}{' '}
+          {tr('Rule {id} (« {titre} ») de l’indexer, telle qu’elle sera une fois ce tuning en service.', { id: w.regle_id, titre: w.titre })}{' '}
           {w.dans_fichier ? tr('Incluse dans le fichier {f}.', { f: w.fichier }) : tr('Entrera dans le fichier {f} une fois validée.', { f: w.fichier })}{' '}
           <Link to={`/regles/fichier?client=${encodeURIComponent(r.client)}`}>{tr('Voir le fichier du client')}</Link>
         </p>
         {w.partage && <p className="muted small">{tr('Wazuh tenu pour partagé : {r}', { r: tr(w.partage) })}</p>}
         {w.avertissements.length > 0 && <ul className="avertissements small">{w.avertissements.map((a) => <li key={a.texte}>{texteMessage(a)}</li>)}</ul>}
-        <pre className="code-bloc" tabIndex={0} translate="no" aria-label={tr('Règle Wazuh générée')}>{w.regle}</pre>
+        <pre className="code-bloc" tabIndex={0} translate="no" aria-label={tr('Rule Wazuh générée')}>{w.regle}</pre>
       </>
     )
   }
   return (
     <>
       <p className="muted small">
-        {w.provisoire ? tr('Règle n° {n}, provisoire : le numéro est attribué à la validation.', { n: w.numero }) : tr('Règle n° {n}.', { n: w.numero })}{' '}
+        {w.provisoire ? tr('Rule n° {n}, provisoire : le numéro est attribué à la validation.', { n: w.numero }) : tr('Rule n° {n}.', { n: w.numero })}{' '}
         {w.dans_fichier ? tr('Incluse dans le fichier {f}.', { f: w.fichier }) : tr('Entrera dans le fichier {f} une fois validée.', { f: w.fichier })}{' '}
         <Link to={`/regles/fichier?client=${encodeURIComponent(r.client)}`}>{tr('Voir le fichier du client')}</Link>
       </p>
       {w.partage && <p className="muted small">{tr('Manager tenu pour partagé : {r}', { r: tr(w.partage) })}</p>}
       {w.avertissements.length > 0 && <ul className="avertissements small">{w.avertissements.map((a) => <li key={a.texte}>{texteMessage(a)}</li>)}</ul>}
-      <pre className="code-bloc" tabIndex={0} translate="no" aria-label={tr('Règle Wazuh générée')}>{w.xml}</pre>
+      <pre className="code-bloc" tabIndex={0} translate="no" aria-label={tr('Rule Wazuh générée')}>{w.xml}</pre>
     </>
   )
 }
@@ -129,7 +129,7 @@ function Conditions({ r }) {
     ...(d.niveau_cible ? [[tr('Niveau visé'), d.niveau_cible]] : []),
     ...(d.description ? [[tr('Comportement à détecter'), d.description]] : []),
   ]
-  if (!lignes.length) return <p className="muted">{r.type === 'desactivation' ? tr('La règle entière est désactivée.') : tr('Aucune condition : à compléter avant de proposer le réglage.')}</p>
+  if (!lignes.length) return <p className="muted">{r.type === 'desactivation' ? tr('La rule entière est désactivée.') : tr('Aucune condition : à compléter avant de proposer le tuning.')}</p>
   return <dl className="kv">{lignes.map(([k, v], i) => <Fragment key={i}><dt>{k}</dt><dd className="mono">{v}</dd></Fragment>)}</dl>
 }
 
@@ -163,7 +163,7 @@ export default function ReglageFiche() {
   const prolonger = async () => {
     const out = await ask({
       title: tr('Prolonger l’exception {ref} ?', { ref: r.ref }),
-      body: <p>{tr('Nouvelle fin comptée à partir d’aujourd’hui. Le réglage dans Wazuh reste à faire : cette exception n’est qu’un pansement.')}</p>,
+      body: <p>{tr('Nouvelle fin comptée à partir d’aujourd’hui. Le tuning dans Wazuh reste à faire : cette exception n’est qu’un pansement.')}</p>,
       fields: [
         { name: 'jours', type: 'number', label: tr('Durée (jours, {n} au plus)', { n: FIN_MAX_J }), initial: '30',
           validate: (v) => (/^\d+$/.test(v) && Number(v) >= 1 && Number(v) <= FIN_MAX_J ? '' : tr('Entre 1 et {n} jours.', { n: FIN_MAX_J })) },
@@ -179,9 +179,9 @@ export default function ReglageFiche() {
     <>
       <header className="page-head">
         <div>
-          <p className="muted small"><Link to="/regles/reglages">{tr('Réglages des règles')}</Link> · <span className="mono">{r.client}</span></p>
+          <p className="muted small"><Link to="/regles/reglages">{tr('Tunings des rules')}</Link> · <span className="mono">{r.client}</span></p>
           <h1><span className="mono">{r.ref}</span> · {TYPES[r.type]}</h1>
-          <p className="muted">{r.rule_id ? <>{tr('Règle')} <Link className="mono" to={`/regles?client=${r.client}&regle=${encodeURIComponent(`${r.client}/${r.rule_id}`)}`}>{r.rule_id}</Link> · {r.regle_description}</> : tr('Nouvelle règle')}</p>
+          <p className="muted">{r.rule_id ? <>{tr('Rule')} <Link className="mono" to={`/regles?client=${r.client}&regle=${encodeURIComponent(`${r.client}/${r.rule_id}`)}`}>{r.rule_id}</Link> · {r.regle_description}</> : tr('Nouvelle rule')}</p>
         </div>
         <span className="pill etat-reglage"><span className="dot" aria-hidden="true" style={{ background: STATUTS[r.statut].color }} />{STATUTS[r.statut].label}</span>
       </header>
@@ -193,20 +193,20 @@ export default function ReglageFiche() {
       </div>
       <ActionStatus state={status} />
       {edition ? (
-        <section className="card section" aria-label={tr('Modifier le réglage')}>
-          <h2>{tr('Modifier le réglage')}</h2>
+        <section className="card section" aria-label={tr('Modifier le tuning')}>
+          <h2>{tr('Modifier le tuning')}</h2>
           <ReglageForm initial={r} submitLabel={tr('Enregistrer')} onSubmit={enregistrer} />
           <button type="button" className="link" onClick={() => setEdition(false)}>{tr('Annuler')}</button>
         </section>
       ) : (
         <div className="reglage-grid">
-          <section className="card section" aria-label={tr('Réglage')}>
-            <h2>{tr('Réglage')}</h2>
+          <section className="card section" aria-label={tr('Tuning')}>
+            <h2>{tr('Tuning')}</h2>
             <dl className="kv">
               <dt>{tr('Origine')}</dt><dd>{ORIGINES[r.origine]}{r.demande_client_at ? ` · ${tr('demande du {d}', { d: formatUtc(r.demande_client_at) })}` : ''}</dd>
               <dt>{tr('Application')}</dt><dd>{APPLICATIONS[r.application]}
                 {keryx && r.fin_at && <> · {r.actif_keryx ? tr('en service jusqu’au {d}', { d: formatUtc(r.fin_at) }) : tr('expirée le {d}', { d: formatUtc(r.fin_at) })}</>}</dd>
-              <dt>{tr('Créé par')}</dt><dd>{r.cree_par === 'keryx' ? tr('Keryx, seuil de faux positifs franchi') : r.cree_par} · {formatUtc(r.created_at)}</dd>
+              <dt>{tr('Créé par')}</dt><dd>{r.cree_par === 'keryx' ? tr('Keryx, threshold de false positives franchi') : r.cree_par} · {formatUtc(r.created_at)}</dd>
               {r.propose_par && <><dt>{tr('Proposé par')}</dt><dd>{r.propose_par} · {formatUtc(r.dates.propose)}</dd></>}
               {r.valide_par && <><dt>{tr('Validé par')}</dt><dd>{r.valide_par} · {formatUtc(r.dates.valide)}</dd></>}
               {r.dates.deploye && <><dt>{tr('Déployé')}</dt><dd>{r.deploye_par} · {formatUtc(r.dates.deploye)}{r.version_regles && <> · <span className="mono">{r.version_regles}</span></>}</dd></>}
@@ -242,7 +242,7 @@ export default function ReglageFiche() {
                 <li key={i}><span className="mono small muted">{formatUtc(h.at)}</span> {h.par === 'keryx' ? 'Keryx' : h.par} · {tr(ACTIONS[h.action] || h.action)}
                   {h.details?.vers && <> : {STATUTS[h.details.de]?.label} → {STATUTS[h.details.vers]?.label}</>}
                   {h.details?.motif && <span className="muted small"> · « {h.details.motif} »</span>}
-                  {h.details?.verification?.avant && <span className="muted small"> · {tr('tickets {a} → {b}, faux positifs {c} → {d}', { a: h.details.verification.avant.tickets, b: h.details.verification.apres.tickets, c: h.details.verification.avant.faux_positifs, d: h.details.verification.apres.faux_positifs })}</span>}</li>
+                  {h.details?.verification?.avant && <span className="muted small"> · {tr('tickets {a} → {b}, false positives {c} → {d}', { a: h.details.verification.avant.tickets, b: h.details.verification.apres.tickets, c: h.details.verification.avant.faux_positifs, d: h.details.verification.apres.faux_positifs })}</span>}</li>
               ))}
             </ol>
           </section>
@@ -257,17 +257,17 @@ export default function ReglageFiche() {
       {!edition && keryx && (
         <section className="card section" aria-label={tr('Alertes écartées')}>
           <h2>{tr('Alertes écartées ({n})', { n: r.ecartees })}</h2>
-          <p className="banner" role="note">{tr('Pansement : Wazuh produit toujours ces alertes. Keryx les garde sans ouvrir de ticket, jamais pour une criticité Élevée ou Critique. Régler la règle dans Wazuh puis retirer cette exception.')}</p>
+          <p className="banner" role="note">{tr('Pansement : Wazuh produit toujours ces alertes. Keryx les garde sans ouvrir de ticket, jamais pour une criticality High ou Critical. Régler la rule dans Wazuh puis retirer cette exception.')}</p>
           <Ecartees r={r} onChange={() => recharger().catch((e) => setErreur(e.message))} />
         </section>
       )}
       {!edition && !keryx && r.type !== 'nouvelle_regle' && (
-        <section className="card section" aria-label={tr('Règle Wazuh 4.x')}>
-          <h2>{tr('Règle Wazuh 4.x')}</h2>
+        <section className="card section" aria-label={tr('Rule Wazuh 4.x')}>
+          <h2>{tr('Rule Wazuh 4.x')}</h2>
           <RegleWazuh r={r} />
         </section>
       )}
-      <p><button type="button" className="link" onClick={() => navigate('/regles/reglages')}>{tr('Retour au Kanban des réglages')}</button></p>
+      <p><button type="button" className="link" onClick={() => navigate('/regles/reglages')}>{tr('Retour au Kanban des tunings')}</button></p>
     </>
   )
 }

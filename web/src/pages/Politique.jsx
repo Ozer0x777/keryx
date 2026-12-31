@@ -59,7 +59,7 @@ function Client({ c, canaux, onSaved, onDirty }) {
     setVersionWazuh(r.wazuh_version_forcee || '')
     const msgs = []
     if (r.tickets_releves.length) msgs.push(tr('{n} ticket(s) ouvert(s) relevé(s) au plancher.', { n: r.tickets_releves.length }))
-    if (r.reglages_ouverts?.length) msgs.push(tr('{n} réglage(s) de règle ouvert(s) par le seuil : {refs}.', { n: r.reglages_ouverts.length, refs: r.reglages_ouverts.join(', ') }))
+    if (r.reglages_ouverts?.length) msgs.push(tr('{n} tuning(s) de rule ouvert(s) par le threshold : {refs}.', { n: r.reglages_ouverts.length, refs: r.reglages_ouverts.join(', ') }))
     setStatus({ ok: msgs.length ? `${tr('Enregistré.')} ${msgs.join(' ')}` : tr('Enregistré.') })
   }
   const id = (x) => `${x}-${c.key}`
@@ -81,13 +81,13 @@ function Client({ c, canaux, onSaved, onDirty }) {
             <select value={niveau} onChange={(e) => setNiveau(e.target.value)}>
               {['Non protégé', 'Diffusion Restreinte'].map((x) => <option key={x} value={x}>{tr(x)}</option>)}
             </select></label>
-          <label>{tr('Version du jeu de règles de détection en service')}
-            <input value={versionRegles} maxLength={120} placeholder={tr('ex. wazuh-4.9.1 + règles locales 2026-11-20')} onChange={(e) => setVersionRegles(e.target.value)} /></label>
+          <label>{tr('Version du jeu de rules de détection en service')}
+            <input value={versionRegles} maxLength={120} placeholder={tr('ex. wazuh-4.9.1 + rules locales 2026-11-20')} onChange={(e) => setVersionRegles(e.target.value)} /></label>
         </div>
         <p className="field-hint">{tr("Reportés sur chaque nouveau ticket (PDIS IV.2.1.w). Seul un manager abaisse ensuite le niveau d'un ticket.")}</p>
 
         <h3>{tr('Notification du client')}</h3>
-        <label>{tr('Moyen secondaire de notification (si le courriel échoue)')}
+        <label>{tr('Moyen secondaire de notification (si le mail échoue)')}
           <select value={secours} onChange={(e) => setSecours(e.target.value)} disabled={canaux.length === 0}>
             <option value="">{tr('Aucun')}</option>
             {canaux.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
@@ -106,55 +106,55 @@ function Client({ c, canaux, onSaved, onDirty }) {
           }}>{tr('Essayer le moyen secondaire')}</button><ActionStatus state={essaiStatus} /></div>
         )}
 
-        <h3>{tr('Astreinte')}</h3>
+        <h3>{tr('On-call')}</h3>
         {canaux.length === 0
-          ? <p className="muted small">{tr("Aucun canal d'astreinte n'est déclaré : l'Admin les ajoute dans Administration > Canaux d'astreinte.")}</p>
+          ? <p className="muted small">{tr("Aucun canal on-call n'est déclaré : l'Admin les ajoute dans Administration > Canaux on-call.")}</p>
           : <>
             <label className="check"><input type="checkbox" checked={ast.active} onChange={(e) => set({ active: e.target.checked })} />{' '}
-              {tr("Prévenir l'astreinte à l'ouverture d'un ticket de ce client")}</label>
+              {tr("Prévenir l'on-call à l'ouverture d'un ticket de ce client")}</label>
             <div className="grid2">
-              <label>{tr("Canal d'astreinte")}
+              <label>{tr("Canal on-call")}
                 <select value={ast.canal_id || ''} onChange={(e) => set({ canal_id: e.target.value || null })}>
                   <option value="">{tr('Aucun')}</option>
                   {canaux.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
                 </select></label>
-              <label>{tr("Canal d'escalade")}
+              <label>{tr("Canal d'escalation")}
                 <select value={ast.escalade_canal_id || ''} onChange={(e) => set({ escalade_canal_id: e.target.value || null })}>
-                  <option value="">{tr('Aucun (pas d’escalade)')}</option>
+                  <option value="">{tr('Aucun (pas d’escalation)')}</option>
                   {canaux.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
                 </select></label>
             </div>
             <fieldset>
-              <legend>{tr("Criticités qui préviennent l'astreinte, et délai avant escalade sans prise en charge")}</legend>
-              <div className="table-wrap" tabIndex={0} role="region" aria-label={tr('Délais d’escalade de {c}', { c: c.name })}><table className="grid">
-                <thead><tr><th scope="col">{tr('Criticité')}</th><th scope="col">{tr('Prévient')}</th><th scope="col">{tr('Escalade après (minutes)')}</th></tr></thead>
+              <legend>{tr("Criticalities qui préviennent l'on-call, et délai avant escalation sans prise en charge")}</legend>
+              <div className="table-wrap" tabIndex={0} role="region" aria-label={tr('Délais d’escalation de {c}', { c: c.name })}><table className="grid">
+                <thead><tr><th scope="col">{tr('Criticality')}</th><th scope="col">{tr('Prévient')}</th><th scope="col">{tr('Escalation après (minutes)')}</th></tr></thead>
                 <tbody>{CRITICITES.map((k) => (
                   <tr key={k}>
                     <th scope="row">{tr(k)}</th>
-                    <td><input type="checkbox" aria-label={tr('{k} : prévenir l’astreinte', { k: tr(k) })} checked={ast.criticites.includes(k)} onChange={(e) => crit(k, e.target.checked)} /></td>
-                    <td><input type="number" min={1} max={1440} aria-label={tr('{k} : escalade après (minutes)', { k: tr(k) })} value={ast.delais[k]}
+                    <td><input type="checkbox" aria-label={tr('{k} : prévenir l’on-call', { k: tr(k) })} checked={ast.criticites.includes(k)} onChange={(e) => crit(k, e.target.checked)} /></td>
+                    <td><input type="number" min={1} max={1440} aria-label={tr('{k} : escalation après (minutes)', { k: tr(k) })} value={ast.delais[k]}
                       onChange={(e) => set({ delais: { ...ast.delais, [k]: Number(e.target.value) || 1 } })} /></td>
                   </tr>
                 ))}</tbody>
               </table></div>
             </fieldset>
-            <p className="field-hint">{tr("Sans prise en charge, affectation, changement de statut ou qualification dans ce délai, Keryx prévient une fois le canal d'escalade, puis s'arrête. Le message ne contient que la référence, le client, la criticité et le lien, sauf si le canal prévoit le titre.")}</p>
+            <p className="field-hint">{tr("Sans prise en charge, affectation, changement de statut ou qualification dans ce délai, Keryx prévient une fois le canal d'escalation, puis s'arrête. Le message ne contient que la référence, le client, la criticality et le lien, sauf si le canal prévoit le titre.")}</p>
           </>}
-        <h3>{tr('Battement de cœur de la chaîne Wazuh')}</h3>
+        <h3>{tr('Heartbeat de la chaîne Wazuh')}</h3>
         <label className="check"><input type="checkbox" checked={bat.active} onChange={(e) => setBat({ ...bat, active: e.target.checked })} />{' '}
-          {tr("Surveiller le battement de cœur de ce client")}</label>
+          {tr("Surveiller le heartbeat de ce client")}</label>
         <div className="grid2">
           <label>{tr('Période de la tâche planifiée (minutes)')}
             <input type="number" min={1} max={60} value={bat.periode_min} onChange={(e) => setBat({ ...bat, periode_min: Number(e.target.value) || 1 })} /></label>
-          <label>{tr("Alerte sans battement après (minutes)")}
+          <label>{tr("Alerte sans heartbeat après (minutes)")}
             <input type="number" min={2} max={1440} value={bat.delai_min} aria-describedby={id('battement')} onChange={(e) => setBat({ ...bat, delai_min: Number(e.target.value) || 2 })} /></label>
         </div>
-        <p className="field-hint" id={id('battement')}>{tr("Une ligne de test part du manager Wazuh à chaque période et traverse toute la chaîne (integrations/wazuh, section 7). Sans elle au-delà du délai (au moins deux périodes), l'équipe voit un bandeau et le canal d'astreinte est prévenu : des alertes peuvent ne plus arriver.")}</p>
+        <p className="field-hint" id={id('battement')}>{tr("Une ligne de test part du manager Wazuh à chaque période et traverse toute la chaîne (integrations/wazuh, section 7). Sans elle au-delà du délai (au moins deux périodes), l'équipe voit un bandeau et le canal on-call est prévenu : des alertes peuvent ne plus arriver.")}</p>
         {c.battement.active && (
           <p className={c.battement.manquant_depuis ? 'banner danger' : 'muted small'} role={c.battement.manquant_depuis ? 'alert' : undefined}>
             {c.battement.manquant_depuis
-              ? tr('Chaîne muette : aucun battement depuis {d}.', { d: formatUtc(c.battement.dernier || c.battement.manquant_depuis) })
-              : c.battement.dernier ? tr('Dernier battement : {d} ({s}).', { d: formatUtc(c.battement.dernier), s: c.battement.source || '?' }) : tr('Aucun battement reçu pour l’instant.')}
+              ? tr('Chaîne muette : aucun heartbeat depuis {d}.', { d: formatUtc(c.battement.dernier || c.battement.manquant_depuis) })
+              : c.battement.dernier ? tr('Dernier heartbeat : {d} ({s}).', { d: formatUtc(c.battement.dernier), s: c.battement.source || '?' }) : tr('Aucun heartbeat reçu pour l’instant.')}
           </p>
         )}
 
@@ -166,12 +166,12 @@ function Client({ c, canaux, onSaved, onDirty }) {
             <option value="5">{tr('Wazuh 5')}</option>
           </select>
         </label>
-        <p className="field-hint" id={id('version-wazuh')}>{tr("Automatique : la version lue sur le manager du client ({m}), sinon le format des dernières alertes reçues. Elle décide du générateur de règles, des index lus pour le parc et du contrôle des réglages. Chaque alerte reste lue dans son propre format, quelle que soit la version choisie.", { m: c.wazuh_manager_version || tr('non relevée') })}</p>
+        <p className="field-hint" id={id('version-wazuh')}>{tr("Automatique : la version lue sur le manager du client ({m}), sinon le format des dernières alertes reçues. Elle décide du générateur de rules, des index lus pour les endpoints et du contrôle des tunings. Chaque alerte reste lue dans son propre format, quelle que soit la version choisie.", { m: c.wazuh_manager_version || tr('non relevée') })}</p>
         {c.wazuh5?.active && (
           <p className={c.wazuh5.erreur ? 'banner danger' : 'muted small'} role={c.wazuh5.erreur ? 'alert' : undefined}>
             {c.wazuh5.erreur
               ? tr('Lecture des alertes de Wazuh 5 en échec : {e}', { e: c.wazuh5.erreur })
-              : c.wazuh5.lu_le ? tr('Alertes de Wazuh 5 lues dans l’indexeur du client. Dernière lecture : {d}.', { d: formatUtc(c.wazuh5.lu_le) }) : tr('Alertes de Wazuh 5 : première lecture en attente.')}
+              : c.wazuh5.lu_le ? tr('Alertes de Wazuh 5 lues dans l’indexer du client. Dernière lecture : {d}.', { d: formatUtc(c.wazuh5.lu_le) }) : tr('Alertes de Wazuh 5 : première lecture en attente.')}
           </p>
         )}
 
@@ -181,34 +181,34 @@ function Client({ c, canaux, onSaved, onDirty }) {
               ? tr("Rattrapage des alertes de Wazuh 4 coupé par un Admin : une alerte que l'envoi du manager n'apporte pas n'ouvre pas de ticket.")
               : c.rattrapage.erreur
                 ? tr('Rattrapage des alertes de Wazuh 4 en échec : {e}', { e: c.rattrapage.erreur })
-                : tr("Alertes de Wazuh 4 rattrapées dans l'indexeur depuis 24 h : {n}. L'envoi par le manager ne les avait pas apportées : vérifier la chaîne d'envoi de ce client.", { n: c.rattrapage.rattrapees_24h })}
+                : tr("Alertes de Wazuh 4 rattrapées dans l'indexer depuis 24 h : {n}. L'envoi par le manager ne les avait pas apportées : vérifier la chaîne d'envoi de ce client.", { n: c.rattrapage.rattrapees_24h })}
           </p>
         )}
 
-        <h3>{tr('Réglage des règles de détection')}</h3>
+        <h3>{tr('Tuning des rules de détection')}</h3>
         <label className="check"><input type="checkbox" checked={seuil.actif} onChange={(e) => setSeuil({ ...seuil, actif: e.target.checked })} />{' '}
-          {tr('Ouvrir seul un réglage « à examiner » quand une règle devient trop bruyante')}</label>
+          {tr('Ouvrir seul un tuning « à examiner » quand une rule devient trop bruyante')}</label>
         <div className="grid3">
-          <label>{tr('Taux de faux positifs (%)')}
+          <label>{tr('Taux de false positives (%)')}
             <input type="number" min={1} max={100} value={seuil.taux_fp} disabled={!seuil.actif} aria-describedby={id('seuil')} onChange={(e) => setSeuil({ ...seuil, taux_fp: Math.min(100, Math.max(1, Number(e.target.value) || 1)) })} /></label>
           <label>{tr('Tickets qualifiés, au moins')}
             <input type="number" min={1} max={1000} value={seuil.min_qualifies} disabled={!seuil.actif} aria-describedby={id('seuil')} onChange={(e) => setSeuil({ ...seuil, min_qualifies: Math.min(1000, Math.max(1, Number(e.target.value) || 1)) })} /></label>
           <label>{tr('Sur les derniers (jours)')}
             <input type="number" min={1} max={366} value={seuil.fenetre_j} disabled={!seuil.actif} aria-describedby={id('seuil')} onChange={(e) => setSeuil({ ...seuil, fenetre_j: Math.min(366, Math.max(1, Number(e.target.value) || 1)) })} /></label>
         </div>
-        <p className="field-hint" id={id('seuil')}>{tr("Taux calculé sur les tickets qualifiés de la règle. Le réglage ouvert reste à décrire et à faire valider par un manager : rien n'est appliqué d'office. Pas de second réglage tant qu'un autre est en cours sur la même règle, ni pendant la fenêtre qui suit un réglage clos. Choix du projet : 50 % sur au moins 10 tickets en 30 jours.")}</p>
+        <p className="field-hint" id={id('seuil')}>{tr("Taux calculé sur les tickets qualifiés de la rule. Le tuning ouvert reste à décrire et à faire valider par un manager : rien n'est appliqué d'office. Pas de second tuning tant qu'un autre est en cours sur la même rule, ni pendant la fenêtre qui suit un tuning clos. Choix du projet : 50 % sur au moins 10 tickets en 30 jours.")}</p>
         <label className="check"><input type="checkbox" checked={dedie} aria-describedby={id('dedie')} onChange={(e) => setDedie(e.target.checked)} />{' '}
           {tr('Manager Wazuh dédié à ce client')}</label>
-        <p className="field-hint" id={id('dedie')}>{tr('Non coché, le manager est tenu pour partagé : les règles générées par Keryx sont limitées aux agents connus du client et aucune règle n’est désactivée. À cocher seulement si le manager ne sert que ce client.')}</p>
+        <p className="field-hint" id={id('dedie')}>{tr('Non coché, le manager est tenu pour partagé : les rules générées par Keryx sont limitées aux agents connus du client et aucune rule n’est désactivée. À cocher seulement si le manager ne sert que ce client.')}</p>
         {dedie && c.wazuh_manager_dedie && c.wazuh_manager_partage && <p className="banner" role="status">{tr('Tenu pour partagé malgré la déclaration : {r}', { r: tr(c.wazuh_manager_partage) })}</p>}
 
         <h3>{tr('Accords du client')}</h3>
         <label className="check"><input type="checkbox" checked={vt} onChange={(e) => setVt(e.target.checked)} />{' '}
-          {tr("Le client autorise la recherche de ses empreintes chez VirusTotal (une empreinte part chez ce tiers, PDIS IV.1.g)")}</label>
+          {tr("Le client autorise la recherche de ses hashes chez VirusTotal (un hash part chez ce tiers, PDIS IV.1.g)")}</label>
 
         <h3>{tr('Rapport')}</h3>
         <label className="check"><input type="checkbox" checked={rapport} onChange={(e) => setRapport(e.target.checked)} />{' '}
-          {tr("Inclure le délai d'acquittement dans le rapport périodique remis au client")}</label>
+          {tr("Inclure le délai d'acknowledgement dans le rapport périodique remis au client")}</label>
         {/* Barre d'enregistrement collante (A06) : visible tant que la politique a des modifications non enregistrées. */}
         <div className={`save-bar${changed ? ' dirty' : ''}`}>
           {changed && <span className="small">{tr('Modifications non enregistrées')}</span>}
@@ -217,7 +217,7 @@ function Client({ c, canaux, onSaved, onDirty }) {
         </div>
 
         <h3>{tr('Réversibilité')}</h3>
-        <p className="field-hint">{tr("Toutes les données du client dans une archive ZIP (tickets et leur contexte, pièces, notifications, parc, journal d'audit), avec l'empreinte de chaque fichier (PDIS IV.5.2.b). La destruction en fin de prestation se fait ensuite sur le serveur : keryx destroy-client.")}</p>
+        <p className="field-hint">{tr("Toutes les données du client dans une archive ZIP (tickets et leur contexte, pièces, notifications, endpoints, audit log), avec le hash de chaque fichier (PDIS IV.5.2.b). La destruction en fin de prestation se fait ensuite sur le serveur : keryx destroy-client.")}</p>
         <div><button type="button" onClick={() => track(async () => { downloadBlob(await api(`/politique/${encodeURIComponent(c.key)}/export`), `keryx-${c.key}.zip`); return true }, tr('Export téléchargé.'))}>{tr('Exporter toutes les données du client (ZIP)')}</button></div>
       </div>
     </section>
@@ -236,13 +236,13 @@ function CriticiteRegles({ items, onChange }) {
   items.forEach((c) => Object.entries(c.criticite_regles || {}).forEach(([r, v]) => { (regles[r] ||= []).push(`${c.key} : ${tr(v)}`) }))
   const appliquer = (json, ok) => track(async () => { await api('/politique/criticite-regles', { method: 'PUT', json }); await onChange(); return true }, ok)
   return (
-    <section className="card section" aria-label={tr('Criticité par règle Wazuh')}>
-      <header className="section-head"><h2>{tr('Criticité par règle Wazuh')}</h2></header>
+    <section className="card section" aria-label={tr('Criticality par rule Wazuh')}>
+      <header className="section-head"><h2>{tr('Criticality par rule Wazuh')}</h2></header>
       <div className="section-body stack">
-        <p className="field-hint">{tr("Impose la criticité initiale des tickets d'une règle Wazuh, pour un, plusieurs ou tous vos clients. Le niveau Wazuh reste le seuil d'entrée ; l'origine de la criticité est inscrite au registre du ticket.")}</p>
+        <p className="field-hint">{tr("Impose la criticality initiale des tickets d'une rule Wazuh, pour un, plusieurs ou tous vos clients. Le niveau Wazuh reste le threshold d'entrée ; l'origine de la criticality est inscrite au registre du ticket.")}</p>
         <div className="row wrap gap">
-          <label>{tr('Identifiant de la règle')}<input value={regle} maxLength={32} placeholder="60148" onChange={(e) => setRegle(e.target.value.trim())} /></label>
-          <label>{tr('Criticité initiale')}<select value={crit} onChange={(e) => setCrit(e.target.value)}>
+          <label>{tr('Identifiant de la rule')}<input value={regle} maxLength={32} placeholder="60148" onChange={(e) => setRegle(e.target.value.trim())} /></label>
+          <label>{tr('Criticality initiale')}<select value={crit} onChange={(e) => setCrit(e.target.value)}>
             {['Critique', 'Élevée', 'Moyenne', 'Faible'].map((k) => <option key={k} value={k}>{tr(k)}</option>)}</select></label>
         </div>
         <fieldset>
@@ -255,14 +255,14 @@ function CriticiteRegles({ items, onChange }) {
         </fieldset>
         <div className="row wrap gap">
           <button type="button" className="primary" disabled={!/^[A-Za-z0-9_.-]{1,32}$/.test(regle)}
-            onClick={() => appliquer({ regle, criticite: crit, ...(tous ? {} : { clients: choix }) }, tr('Criticité appliquée.'))}>{tr('Appliquer')}</button>
+            onClick={() => appliquer({ regle, criticite: crit, ...(tous ? {} : { clients: choix }) }, tr('Criticality appliquée.'))}>{tr('Appliquer')}</button>
           <button type="button" disabled={!/^[A-Za-z0-9_.-]{1,32}$/.test(regle)}
-            onClick={() => appliquer({ regle, criticite: null, ...(tous ? {} : { clients: choix }) }, tr('Règle retirée.'))}>{tr('Retirer cette règle')}</button>
+            onClick={() => appliquer({ regle, criticite: null, ...(tous ? {} : { clients: choix }) }, tr('Rule retirée.'))}>{tr('Retirer cette rule')}</button>
         </div>
         <ActionStatus state={status} />
-        {Object.keys(regles).length === 0 ? <p className="muted">{tr('Aucune criticité imposée : elle se calcule depuis le niveau Wazuh.')}</p> : (
-          <div className="table-wrap" tabIndex={0} role="region" aria-label={tr('Criticités imposées par règle')}><table className="grid">
-            <thead><tr><th scope="col">{tr('Règle')}</th><th scope="col">{tr('Clients et criticité')}</th></tr></thead>
+        {Object.keys(regles).length === 0 ? <p className="muted">{tr('Aucune criticality imposée : elle se calcule depuis le niveau Wazuh.')}</p> : (
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={tr('Criticalities imposées par rule')}><table className="grid">
+            <thead><tr><th scope="col">{tr('Rule')}</th><th scope="col">{tr('Clients et criticality')}</th></tr></thead>
             <tbody>{Object.entries(regles).sort().map(([r, v]) => <tr key={r}><th scope="row" className="mono">{r}</th><td>{v.join(' · ')}</td></tr>)}</tbody>
           </table></div>
         )}
@@ -293,7 +293,7 @@ export default function Politique() {
     <>
       <header className="page-head"><div>
         <h1>{tr('Politique des clients')}</h1>
-        <p className="muted">{tr('Règles appliquées aux tickets de chacun de vos clients. Chaque modification est inscrite au journal d’audit.')}</p>
+        <p className="muted">{tr('Rules appliquées aux tickets de chacun de vos clients. Chaque modification est inscrite à l’audit log.')}</p>
       </div></header>
       {error && <p className="error" role="alert">{error}</p>}
       {data === null && !error && <p className="loading">{tr('Chargement…')}</p>}

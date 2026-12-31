@@ -108,7 +108,7 @@ def _socle_scelle(db: DbSession, etat: dict) -> tuple[int, str, datetime | None]
             e.hash, audit._seal(e.prev_hash, audit._payload(e.seq, e.ts, e.actor, e.action, e.object_type,
                                                             e.object_id, e.tenant_id, e.details))):
         return seq, sceau, _date(e.ts)
-    log.error("Journal d'audit : le socle de vérification enregistré (entrée %s) ne correspond à aucune entrée "
+    log.error("Audit log : le socle de vérification enregistré (entrée %s) ne correspond à aucune entrée "
               "scellée %s. Il est ignoré : la vérification repart du début du journal.",
               audit._neutralize(str(seq))[:20], ACTION_REPRISE)
     return None
@@ -179,7 +179,7 @@ def _horodater(db: DbSession, settings: Settings, seq: int, sceau: str, maintena
         with ts.make_client(settings) as http:
             r = ts.stamp(settings.tsa_url, message, settings.tsa_ca_file, http=http, policy_oid=settings.tsa_policy_oid)
     except (ts.TimestampError, OSError) as exc:
-        log.warning("Point de contrôle %d du journal d'audit : horodatage RFC 3161 en échec (%s).", seq, exc)
+        log.warning("Point de contrôle %d de l'audit log : timestamp RFC 3161 en échec (%s).", seq, exc)
         return audit._neutralize(str(exc))[:300]
     jeton = Timestamp(object_type="audit", object_id=str(seq), tenant_id=None, message=message.decode(),
                       token=r["token"], gen_time=r["gen_time"], serial=r["serial"], tsa_url=settings.tsa_url,
@@ -230,7 +230,7 @@ def _ecrire_fichier(db: DbSession, settings: Settings, maintenant: datetime) -> 
         return None
     except OSError as exc:
         db.rollback()
-        log.warning("Points de contrôle du journal d'audit : écriture dans %s en échec (%s). Ils y seront ajoutés au "
+        log.warning("Points de contrôle de l'audit log : écriture dans %s en échec (%s). Ils y seront ajoutés au "
                     "prochain passage.", dossier, exc)
         return audit._neutralize(f"{type(exc).__name__} : {exc}")[:300]
 
@@ -240,7 +240,7 @@ def passe(SessionLocal, settings: Settings, maintenant: datetime | None = None) 
     """Un passage complet, sans condition d'échéance : vérification, puis point de contrôle si la chaîne est intègre
     et que le journal a avancé, puis sorties. Renvoie l'état enregistré."""
     now = maintenant or utcnow()
-    db = portee_orm.session_systeme(SessionLocal, "contrôle automatique du journal d'audit")
+    db = portee_orm.session_systeme(SessionLocal, "contrôle automatique de l'audit log")
     try:
         etat = _lire(db)
         socle_lu = etat.get("socle")
@@ -289,7 +289,7 @@ def passe(SessionLocal, settings: Settings, maintenant: datetime | None = None) 
                 if retabli:
                     audit.record(db, "keryx", ACTION_RETABLI, "audit", str(etat.get("seq_defaut")), None,
                                  {"seq": etat.get("seq_defaut"), "motif": etat.get("motif"), "portee": portee})
-                    log.warning("Journal d'audit : la vérification automatique ne constate plus la rupture signalée à "
+                    log.warning("Audit log : la vérification automatique ne constate plus la rupture signalée à "
                                 "l'entrée %s.", etat.get("seq_defaut"))
                 tete_seq, tete_sceau = audit.head(db)
                 dernier = db.scalar(select(func.max(AuditControle.seq)))
@@ -348,7 +348,7 @@ def _repris(db: DbSession) -> dict:
     """Une reprise (`keryx controle-journal --reprendre`) a été inscrite pendant ce passage : ses conclusions,
     tirées de l'ancien socle, ne sont pas enregistrées. Rend l'état laissé par la reprise ; le passage suivant
     vérifie depuis le nouveau socle."""
-    log.info("Journal d'audit : reprise inscrite pendant le passage du contrôle automatique, passage abandonné.")
+    log.info("Audit log : reprise inscrite pendant le passage du contrôle automatique, passage abandonné.")
     etat = dict(db.scalar(select(SystemSetting.value).where(SystemSetting.key == CLE_ETAT)) or {})
     db.rollback()
     return etat
@@ -363,7 +363,7 @@ def tache_controle_journal(SessionLocal, settings: Settings) -> dict | None:
     intervalle = settings.audit_controle_s
     if intervalle <= 0 or settings.mode == modes.PORTAIL:
         return None
-    db = portee_orm.session_systeme(SessionLocal, "contrôle automatique du journal d'audit")
+    db = portee_orm.session_systeme(SessionLocal, "contrôle automatique de l'audit log")
     try:
         dernier = _date(_lire(db).get("passe_at"))
     finally:
@@ -381,7 +381,7 @@ def reprendre(db: DbSession, acteur: str) -> dict:
     Lève RepriseRefusee si aucune rupture n'est constatée."""
     etat = _lire(db)
     if etat.get("etat") != ROMPU:
-        raise RepriseRefusee("Aucune rupture du journal d'audit n'est constatée : rien à reprendre.")
+        raise RepriseRefusee("Aucune rupture de l'audit log n'est constatée : rien à reprendre.")
     now = utcnow()
     e = audit.record(db, acteur, ACTION_REPRISE, "audit", str(etat.get("seq_defaut")), None,
                      {"seq": etat.get("seq_defaut"), "motif": etat.get("motif"), "rompu_depuis": etat.get("rompu_depuis")})

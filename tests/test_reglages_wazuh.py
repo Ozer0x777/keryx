@@ -223,7 +223,7 @@ def test_wazuh5_et_nouvelle_regle(app, db, world, alert):
     p = a.get("/api/v1/reglages/ACME-R2/wazuh").json()
     assert not p["generable"] and "UUID" in p["raison"] and p["raison_i18n"]["params"] == {"regle": REGLE}
     r = a.get("/api/v1/fichier-regles/ACME/telecharger")
-    assert r.status_code == 409 and "Aucune règle" in r.json()["detail"]
+    assert r.status_code == 409 and "Aucune rule" in r.json()["detail"]
 
 
 def test_numero_attribue_malgre_une_attribution_concurrente(app, db, world, alert, monkeypatch):

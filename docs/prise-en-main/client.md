@@ -19,7 +19,7 @@ connexion, choisissez votre mot de passe et enregistrez la double authentificati
 
 ## Votre parc
 
-« Mon parc » liste les machines de votre organisation surveillées par le SOC : celles qui sont actives, celles qui ne
+« Mes endpoints » liste les machines de votre organisation surveillées par le SOC : celles qui sont actives, celles qui ne
 répondent plus et depuis quand, celles dont l'agent Wazuh est en retard de version. Une machine hors ligne n'envoie
 plus rien au SOC : si elle doit fonctionner, prévenez votre équipe informatique.
 

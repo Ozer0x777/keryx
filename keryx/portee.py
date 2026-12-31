@@ -47,7 +47,7 @@ HORS_FILTRE = {
 # des clients de la portée. Qui peut écrire une ligne commune reste décidé par la route (ADR-0041, décision 2).
 COMMUNES = {
     "templates": "modèles de réponse communs",
-    "timestamps": "jetons d'horodatage des points de contrôle du journal d'audit",
+    "timestamps": "tokens de timestamp des points de contrôle de l'audit log",
     "audit_log": "entrées du journal sans client (connexions, comptes, refus d'accès)",
 }
 # Tables jamais contrôlées à l'écriture : le journal d'audit est une chaîne unique, écrite par toute session, y
@@ -60,7 +60,7 @@ ADMIN_TOUS_CLIENTS = {
     "portails": "portails séparés : déclaration, état, réinitialisation",
     "sync_versions": "versions envoyées aux portails, oubliées à la réinitialisation d'un portail",
     "audit_portails": "copie du journal des portails : activation des comptes client",
-    "audit_log": "journal d'audit de l'instance ; les détails qui touchent au contenu sont masqués par la route",
+    "audit_log": "audit log de l'instance ; les détails qui touchent au contenu sont masqués par la route",
 }
 
 

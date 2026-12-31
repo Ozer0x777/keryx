@@ -59,7 +59,7 @@ def acces_indexeur(settings: Settings, box, t: Tenant, **reglages) -> wz.Indexer
         username = box.decrypt(t.wazuh_indexer_user, f"wazuh_indexer_user:{t.id}")
         password = box.decrypt(t.wazuh_indexer_password, f"wazuh_indexer_password:{t.id}")
     except Exception:  # noqa: BLE001 - clé maîtresse changée : compte indéchiffrable
-        raise Refus("Le compte de lecture de l'indexeur Wazuh n'est plus lisible : un Admin doit le ressaisir.",
+        raise Refus("Le compte de lecture de l'indexer Wazuh n'est plus lisible : un Admin doit le ressaisir.",
                     "compte_illisible") from None
     return wz.IndexerConfig(endpoint=endpoint, username=username, password=password, tls_verify=t.wazuh_tls_verify,
                             ca_pem=t.wazuh_ca_pem, allow_loopback=settings.wazuh_allow_loopback,
@@ -180,29 +180,29 @@ def chercher(cfg: wz.IndexerConfig, body: dict, max_octets: int = MAX_REPONSE) -
     except wz.IndexerError:
         raise
     except sortie_http.RedirectionRefusee:
-        raise wz.IndexerError(502, "L'indexeur Wazuh a répondu par une redirection : Keryx ne la suit pas.", "redirection") from None
+        raise wz.IndexerError(502, "L'indexer Wazuh a répondu par une redirection : Keryx ne la suit pas.", "redirection") from None
     except sortie_http.ReponseTropGrande:
         raise wz._trop_grande() from None
     except TimeoutError as exc:
-        raise wz.IndexerError(503, "L'indexeur Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
+        raise wz.IndexerError(503, "L'indexer Wazuh n'a pas répondu dans le délai imparti.", "delai") from exc
     except ssl.SSLError as exc:
-        raise wz.IndexerError(502, "La liaison TLS avec l'indexeur Wazuh a été interrompue.", "tls") from exc
+        raise wz.IndexerError(502, "La liaison TLS avec l'indexer Wazuh a été interrompue.", "tls") from exc
     except (OSError, http.client.HTTPException) as exc:
-        raise wz.IndexerError(503, "La liaison avec l'indexeur Wazuh a été interrompue.", "liaison_interrompue") from exc
+        raise wz.IndexerError(503, "La liaison avec l'indexer Wazuh a été interrompue.", "liaison_interrompue") from exc
     finally:
         if sock is not None:
             sock.close()
     if status in (401, 403):
-        raise wz.IndexerError(502, "L'indexeur Wazuh refuse le compte de lecture configuré (identifiants, ou droit de "
+        raise wz.IndexerError(502, "L'indexer Wazuh refuse le compte de lecture configuré (identifiants, ou droit de "
                                    f"lecture sur {cfg.index_pattern}).", "authentification")
     if status != 200:
-        raise wz.IndexerError(502, f"L'indexeur Wazuh a répondu par une erreur ({status}).", f"statut_{status}")
+        raise wz.IndexerError(502, f"L'indexer Wazuh a répondu par une erreur ({status}).", f"statut_{status}")
     try:
         hits = json.loads(data)["hits"]["hits"]
         if not isinstance(hits, list):
             raise TypeError
     except (ValueError, KeyError, TypeError, RecursionError) as exc:
-        raise wz.IndexerError(502, "La réponse de l'indexeur Wazuh n'est pas celle d'une recherche OpenSearch.",
+        raise wz.IndexerError(502, "La réponse de l'indexer Wazuh n'est pas celle d'une recherche OpenSearch.",
                               "reponse_invalide") from exc
     return [h for h in hits[: body["size"]] if isinstance(h, dict)]
 
@@ -299,7 +299,7 @@ def relever_client(voie: Voie, session_factory, settings: Settings, box, tenant_
                     curseur = quand
                 position = h.get("sort") if isinstance(h.get("sort"), list) else None
                 if position is None:
-                    raise wz.IndexerError(502, f"L'indexeur Wazuh n'a pas renvoyé la position {voie.des}.", "reponse_invalide")
+                    raise wz.IndexerError(502, f"L'indexer Wazuh n'a pas renvoyé la position {voie.des}.", "reponse_invalide")
                 if h.get("_id") in connus:
                     bilan["duplicate"] += 1
                     sautee = position

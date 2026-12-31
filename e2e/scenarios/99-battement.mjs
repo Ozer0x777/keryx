@@ -11,7 +11,7 @@ export default async ({ BASE, check, login, stack }) => {
   await m.goto(`${BASE}/politique`)
   const acme = m.locator('section[aria-label="Acme Industrie"]')
   await acme.waitFor()
-  await acme.getByLabel('Surveiller le battement de cœur de ce client').check()
+  await acme.getByLabel('Surveiller le heartbeat de ce client').check()
   await acme.getByRole('button', { name: 'Enregistrer' }).click()
   check(await eventually(async () => /Enregistré/.test(await acme.innerText())), 'manager : battement activé pour ACME')
 
@@ -21,7 +21,7 @@ export default async ({ BASE, check, login, stack }) => {
   const apres = (await (await m.request.get(`${BASE}/api/v1/tickets?client=ACME&limit=1`)).json()).total
   check(avant === apres, `aucun ticket créé par le battement (${avant} → ${apres})`)
   await m.reload()
-  check(await eventually(async () => /Dernier battement : .*wazuh-e2e/.test(await m.locator('section[aria-label="Acme Industrie"]').innerText())), 'manager : dernier battement affiché')
+  check(await eventually(async () => /Dernier heartbeat : .*wazuh-e2e/.test(await m.locator('section[aria-label="Acme Industrie"]').innerText())), 'manager : dernier battement affiché')
 
   sql(stack, "UPDATE tenants SET battement_manquant_at = ?, battement_at = ? WHERE key = 'ACME'", '2026-01-01 00:15:00', '2026-01-01 00:00:00')
   const a = await login('analyste')
@@ -34,7 +34,7 @@ export default async ({ BASE, check, login, stack }) => {
   check(await eventually(async () => (await a.getByTestId('chaine-muette').count()) === 0), 'battement revenu : bandeau effacé')
 
   await m.goto(`${BASE}/politique`)
-  await acme.getByLabel('Surveiller le battement de cœur de ce client').uncheck()
+  await acme.getByLabel('Surveiller le heartbeat de ce client').uncheck()
   await acme.getByRole('button', { name: 'Enregistrer' }).click()
   check(await eventually(async () => /Enregistré/.test(await acme.innerText())), 'battement désactivé à nouveau')
 }
