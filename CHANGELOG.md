@@ -4,6 +4,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+### Ajouté
+
+- **Débit d'alertes par client** (ADR-0048, section 20) : 600 alertes par minute et par client, réglable par l'Admin, avec une part
+  réservée aux alertes High et Critical et au heartbeat. L'équipe est prévenue quand une limitation dure cinq minutes. Les réponses
+  429 portent `Retry-After`. Attention : les clés d'API d'un même client partagent maintenant une seule limite. Migration 0052.
+
 ### Modifié
 
 - **Notifications** (ADR-0054) : une page à la place du petit panneau, avec deux listes, « À faire » et « Pour info ». Marquer lu ou

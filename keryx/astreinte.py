@@ -339,6 +339,17 @@ def message_rafale(settings: Settings, tenant: Tenant, ticket: Ticket, n: int, m
                                                        "tickets": n, "minutes": minutes, "url": link}}
 
 
+def message_limitation(settings: Settings, tenant: Tenant, minutes: int, limite: int) -> dict:
+    """Débit d'ingestion d'un client au-dessus de sa limite depuis plusieurs minutes (keryx/limites.py)."""
+    link = f"{settings.public_url}/"
+    subject = f"[Keryx] DÉBIT LIMITÉ {tenant.key} : alertes refusées depuis {minutes} min"
+    text = (f"[Keryx] DÉBIT LIMITÉ : le client {tenant.key} envoie plus de {limite} alertes par minute depuis {minutes} min. "
+            f"Une partie est refusée ; High, Critical et heartbeat gardent une part réservée. Chercher la rule bruyante ou "
+            f"relever la limite du client. {link}")
+    return {"subject": subject, "text": text, "data": {"type": "keryx.limitation", "client": tenant.key, "minutes": minutes,
+                                                       "limite": limite, "url": link}}
+
+
 def queue_client(db: DbSession, tenant: Tenant, msg: dict, motif: str = "battement") -> Notification | None:
     """Message sans ticket vers le canal d'astreinte du client, s'il en a un (battement manquant ou rétabli, rafale)."""
     channel = _channel(db, tenant.astreinte_canal_id)
@@ -497,6 +508,8 @@ def tick(session_factory, settings: Settings, now=None) -> dict:
                 continue
             escalated.append(_queue(db, settings, "escalade", t, tenant, channel, "keryx", delai))
         silences, signales = check_heartbeats(db, settings, now)
+        from . import limites      # limites lit ce module
+        silences += limites.signaler(db, settings, now)
         db.flush()
         escalated = [n.id for n in escalated + silences]
         failed = db.scalars(select(Notification).where(Notification.canal_id.is_not(None), Notification.status == "echec",

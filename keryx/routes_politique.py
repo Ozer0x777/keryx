@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, rafales, reglages, wazuh_findings, wazuh_rattrapage
+from . import audit, limites, rafales, reglages, wazuh_findings, wazuh_rattrapage
 from . import wazuh_context as wz
 from .ids import rfc3339, utcnow
 from .astreinte import CRITICITES, DELAIS_DEFAUT
@@ -240,9 +240,10 @@ def register(app, ctx) -> None:
 
     @app.get("/api/v1/rafales")
     def rafales_recentes(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-        """Rafales de tickets de la dernière heure chez les clients de l'équipe (bandeau de l'interface, ADR-0048)."""
+        """Bandeaux de l'interface (ADR-0048), pour les clients de l'équipe : rafales de tickets de la dernière heure, et
+        clients dont le débit d'alertes est limité depuis cinq minutes au moins."""
         require_role(user, "analyst", "manager")
-        return {"items": rafales.recentes(db, list(user.tenants))}
+        return {"items": rafales.recentes(db, list(user.tenants)), "limites": limites.en_cours(settings, list(user.tenants))}
 
     @app.put("/api/v1/politique/{client}")
     def regler(client: str, body: PolitiqueIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):

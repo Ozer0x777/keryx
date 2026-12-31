@@ -1082,3 +1082,24 @@ complète. **Non essayé** : partage NFS ou SMB réel, seconde machine, base vol
 
 **Complété le 30/12/2026** : la numérotation des réglages (`ACME-R3`) et des règles Wazuh (110000 et suivants) saute elle
 aussi 100 numéros après une restauration ; temps de la recherche libre : ADR-0052, complément.
+
+## 20. Lot 7, première tranche : débit d'ingestion par client (31/12/2026)
+
+Exigences : PDIS IV.3.8.g (cloisonnement : un client bruyant ne prend pas la place d'un autre) ; RFC 6585 §4 (429). Choix
+déjà pris en sections 8.2, 8.3 et 14, point 4.
+
+- **Limite par client** et non plus par clé : 600 alertes par minute, toutes ses clés confondues. L'Admin règle la valeur d'un
+  client (`tenants.ingestion_limite`, 60 au moins), bornée par le plafond de l'instance ; changement inscrit au journal.
+- **Part réservée** : limite atteinte, les alertes de criticité Élevée ou Critique (criticité imposée par le manager comprise) et
+  le battement de cœur passent encore, 120 par minute au plus. Il faut lire l'alerte pour le savoir : le corps est donc lu avant
+  le refus. Au-delà de deux fois le plafond de l'instance en refus par minute et par processus, il ne l'est plus, et une alerte
+  critique est refusée comme les autres.
+- **`Retry-After`** sur toutes les réponses 429. Le script Wazuh 4 ne le lit pas ; une alerte refusée est reprise par le
+  rattrapage dans l'indexeur (ADR-0049) quand il est réglé pour le client.
+- **Équipe prévenue** quand la limitation dure cinq minutes : journal, message sur le canal d'astreinte du client (une fois par
+  heure), bandeau dans la console. Deux minutes sans refus terminent la limitation.
+- **Effet à la mise à jour** : un client qui a plusieurs managers, donc plusieurs clés, partage maintenant une seule limite. Au
+  besoin, relever sa valeur avant la mise à niveau.
+
+Aucune mesure de charge n'a été refaite pour cette tranche. Reste du lot 7 : budget de toute l'instance, route d'ingestion par
+lots, clôture et qualification en lot, partage de l'analyse entre clients, quotas de pièces et d'exports, findings de Wazuh 5.

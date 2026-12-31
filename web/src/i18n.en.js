@@ -2315,4 +2315,10 @@ export default {
   "{n} autre(s) false positive(s) de cette rule ne sont pas cités.": "{n} other false positive(s) of this rule are not cited.",
   "Tout ajouter": "Add all",
   "Indiquer soit des tickets, soit tous les false positives de la rule.": "Give either tickets or all false positives of the rule.",
+  // Débit d'ingestion par client (ADR-0048, lot 7)
+  "Alertes reçues par minute, au plus (60 à {max}, vide = {d})": "Alerts received per minute, at most (60 to {max}, empty = {d})",
+  "Toutes les clés d'API du client confondues. Au-delà, les alertes sont refusées, sauf une part réservée aux alertes High et Critical et au heartbeat. L'équipe est prévenue si cela dure cinq minutes.": "All the client's API keys together. Beyond it, alerts are refused, except a share kept for High and Critical alerts and the heartbeat. The team is told if it lasts five minutes.",
+  "Débit d’alertes limité :": "Alert rate limited:",
+  "{c}, depuis le {d} (plus de {n} alertes par minute)": "{c}, since {d} (more than {n} alerts per minute)",
+  "Une partie des alertes est refusée. Chercher la rule bruyante ou demander à l’Admin de relever la limite.": "Some alerts are refused. Look for the noisy rule or ask the Admin to raise the limit.",
 }

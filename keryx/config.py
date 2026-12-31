@@ -108,6 +108,11 @@ class Settings:
     # Dépôts de pièces par utilisateur et par minute (réponse 429 au-delà). Large pour l'usage normal : borne le coût
     # de l'antivirus et du contrôle des archives qu'un seul compte peut imposer (ADR-0008, complément du 21/12/2026).
     depot_piece_user_limit: int = field(default_factory=lambda: _int("KERYX_DEPOT_PIECE_USER_LIMIT", 30))
+    # Alertes reçues par client et par minute (ADR-0048, lot 7) : valeur par défaut, plafond de la valeur propre à un
+    # client, et part réservée aux alertes Élevées ou Critiques et au battement de cœur quand la limite est atteinte.
+    ingest_client_limit: int = field(default_factory=lambda: _int("KERYX_INGEST_CLIENT_LIMIT", 600))
+    ingest_client_limit_max: int = field(default_factory=lambda: _int("KERYX_INGEST_CLIENT_LIMIT_MAX", 3000))
+    ingest_reserve: int = field(default_factory=lambda: _int("KERYX_INGEST_RESERVE", 120))
     # Tentatives de connexion par adresse IP et par 5 minutes. À relever derrière un proxy partagé (ADR-0010).
     login_user_limit: int = field(default_factory=lambda: _int("KERYX_LOGIN_USER_LIMIT", 10))
     login_ip_limit: int = field(default_factory=lambda: _int("KERYX_LOGIN_IP_LIMIT", 30))
