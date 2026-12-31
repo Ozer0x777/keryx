@@ -504,10 +504,9 @@ def _main(argv: list[str] | None = None) -> int:
         if args.activation:
             # Même parcours qu'un compte créé dans l'interface (routes_admin.users_create) : aucun secret TOTP n'est
             # généré ni affiché ici, le titulaire l'enrôle dans son navigateur et choisit son mot de passe.
-            import secrets
             from datetime import timedelta
             from .ids import utcnow
-            code = secrets.token_urlsafe(12)
+            code = security.new_activation_code()
             from .projection import INUTILISABLE
             user = User(username=args.username, display_name=args.display_name, role=args.role,
                         password_hash=INUTILISABLE if client_console else security.hash_password(password),

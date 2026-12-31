@@ -20,6 +20,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ### Corrigé
 
+- **Activation d'un compte refusée au hasard** (403) : environ un code d'activation sur 10 000 ressemblait à une injection SQL pour
+  le pare-feu applicatif du kit. Le code est maintenant fait de 22 lettres. Un code déjà remis et bloqué se remplace en
+  réinitialisant la 2FA du compte.
 - Interface en anglais : le motif d'un tuning ouvert par Keryx et deux messages sur les rules Wazuh restaient en français.
 
 ### Modifié
