@@ -18,9 +18,10 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit
+from . import audit, serveurs
 from .config import MIN_RETENTION_MONTHS, Settings
-from .models import TERMINAL_STATUSES, AlerteEcartee, AnalyseLlm, LogAnalyse, Observable, RawAlert, SystemSetting, Tenant, Ticket
+from .models import (TERMINAL_STATUSES, AlerteAAttribuer, AlerteEcartee, AnalyseLlm, LogAnalyse, Observable, RawAlert,
+                     ServeurPartage, SystemSetting, Tenant, Ticket)
 
 SETTING_KEY = "retention_months"
 MENTION_PURGE = "[contenu retiré à l'échéance de la durée de conservation des raw alerts]"
@@ -82,4 +83,29 @@ def run(db: DbSession, settings: Settings, now: datetime, actor: str, dry_run: b
                              if prompts or logs else {})})
         report.append({"client": tenant.key, "months": months, "before": cutoff.date().isoformat(), "alerts": count,
                        "prompts": prompts, "logs": logs, "ecartees": ecartees, "conserve": False})
+    n = purger_a_attribuer(db, default, now, actor, dry_run)
+    if n:
+        report.append({"client": "(serveur partagé)", "months": None, "before": None, "alerts": 0, "prompts": 0, "logs": 0,
+                       "ecartees": n, "conserve": False})
     return report
+
+
+def purger_a_attribuer(db: DbSession, default: int, now: datetime, actor: str, dry_run: bool) -> int:
+    """Alertes écartées d'un serveur partagé (ADR-0056) : la durée la plus longue des clients à qui elles pouvaient être ;
+    jamais si l'un d'eux garde son contexte toute la prestation. Celles qui attendent un manager ne sont jamais purgées."""
+    A, total = AlerteAAttribuer, 0
+    durees = {t.id: None if t.conserver_contexte else max(MIN_RETENTION_MONTHS, t.retention_months or default)
+              for t in db.scalars(select(Tenant))}
+    for s in db.scalars(select(ServeurPartage)).all():
+        mois = [durees[t.id] for t in serveurs.concernes(db, s)]
+        if None in mois:
+            continue
+        cutoff = now - timedelta(days=30 * max(mois, default=default))
+        cond = (A.serveur_id == s.id, A.ecartee_at.is_not(None), A.received_at < cutoff)
+        n = db.scalar(select(func.count()).select_from(A).where(*cond)) or 0
+        if n and not dry_run:
+            db.execute(delete(A).where(*cond))
+            audit.record(db, actor, "retention.purge", "serveur", None, None,
+                         {"alertes_ecartees_supprimees": n, "avant_le": cutoff.date().isoformat()})
+        total += n
+    return total

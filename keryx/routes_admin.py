@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, limites, notify, portee, projection, security
+from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, limites, notify, portee, projection, security, serveurs
 from . import taches
 from . import wazuh_agents as wa
 from . import wazuh_findings, wazuh_rattrapage
@@ -26,8 +26,8 @@ from . import wazuh_context as wz
 from .config import mode_taches
 from .ids import as_utc, rfc3339, utcnow
 from .mitre import valid_technique
-from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, AuditEntry, MitreMapping, Notification, Session, Tenant,
-                     Ticket, User, WazuhAgent, WebAuthnCredential)
+from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, AuditEntry, MitreMapping, Notification, ServeurPartage, Session,
+                     Tenant, Ticket, User, WazuhAgent, WebAuthnCredential)
 
 SILENT_KEY_HOURS = 24
 
@@ -100,7 +100,8 @@ WAZUH_FIELDS = ("wazuh_dashboard_url", "wazuh_recherche_url", "wazuh_indexer_url
 
 
 class ApiKeyCreateIn(BaseModel):
-    client: str = Field(max_length=16)
+    client: str | None = Field(default=None, max_length=16)
+    serveur: str | None = Field(default=None, max_length=300)     # adresse de l'API Wazuh d'un serveur partagé (ADR-0056)
     name: str = Field(min_length=1, max_length=120)
 
 
@@ -466,6 +467,7 @@ def register(app, ctx) -> None:
                 db.execute(delete(WazuhAgent).where(WazuhAgent.tenant_id == t.id))
             t.wazuh_manager_version = t.wazuh_agents_polled_at = None
             t.wazuh_events_ok = False
+            serveurs.rattacher(db, t.wazuh_api_url)
         if t.wazuh_api_url != previous_url or t.wazuh_api_group != previous_group:
             t.wazuh_agents_error = None
         return credentials
@@ -682,26 +684,64 @@ def register(app, ctx) -> None:
         return client_view(t)
 
     # ---------------------------------------------------------------- clés d'API
-    def key_view(k: ApiKey, tenant: Tenant) -> dict:
+    def key_view(k: ApiKey | ServeurPartage, tenant: Tenant | None) -> dict:
         last = as_utc(k.last_used_at or k.created_at)  # clé neuve : le délai court depuis sa création
         silent = (not k.revoked) and (last is None or last < utcnow() - timedelta(hours=SILENT_KEY_HOURS))
-        return {"id": k.id, "client": tenant.key, "name": k.name, "prefix": k.prefix, "revoked": k.revoked,
+        return {"id": k.id, "client": tenant.key if tenant else None, "name": k.name, "prefix": k.prefix, "revoked": k.revoked,
                 "created_at": rfc3339(k.created_at), "last_used_at": rfc3339(k.last_used_at), "silent": silent}
+
+    def serveur_view(db: DbSession, s: ServeurPartage) -> dict:
+        """Clé d'un serveur partagé (ADR-0056) : même forme qu'une clé de client, plus ses clients et le nombre de managers
+        qui peuvent attribuer ses alertes sans client reconnu."""
+        clients = serveurs.concernes(db, s)
+        ids = {t.id for t in clients}
+        managers = db.scalars(select(User).where(User.role == "manager", User.active.is_(True))).all()
+        return {**key_view(s, None), "serveur": s.api_url, "clients": [t.key for t in clients],
+                "managers": sum(1 for u in managers if ids and ids <= {t.id for t in u.tenants})}
+
+    def serveurs_possibles(db: DbSession) -> list[dict]:
+        """Adresses d'API Wazuh communes à plusieurs clients : celles pour lesquelles une clé partagée a un sens."""
+        par = {}
+        for t in db.scalars(select(Tenant).where(Tenant.wazuh_api_url.is_not(None)).order_by(Tenant.key)):
+            par.setdefault(t.wazuh_api_url, []).append(t.key)
+        # `retires` : clients connus d'une clé de cette adresse et plus reliés. Une clé neuve les oublie : à l'Admin de
+        # vérifier qu'aucun de leurs agents n'est resté sur le manager.
+        connus = {}
+        for s in db.scalars(select(ServeurPartage)):
+            connus.setdefault(s.api_url, set()).update(t.key for t in serveurs.concernes(db, s))
+        return [{"serveur": u, "clients": c, "retires": sorted(connus.get(u, set()) - set(c))}
+                for u, c in sorted(par.items()) if len(c) > 1]
 
     @app.get("/api/v1/admin/api-keys", dependencies=[Depends(ctx.admin_guard)])
     def keys_list(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "admin")
         rows = db.execute(select(ApiKey, Tenant).join(Tenant, Tenant.id == ApiKey.tenant_id)
                           .order_by(Tenant.key, ApiKey.created_at)).all()
-        return {"items": [key_view(k, t) for k, t in rows], "silent_after_hours": SILENT_KEY_HOURS}
+        partages = db.scalars(select(ServeurPartage).order_by(ServeurPartage.created_at)).all()
+        return {"items": [key_view(k, t) for k, t in rows] + [serveur_view(db, s) for s in partages],
+                "serveurs": serveurs_possibles(db), "silent_after_hours": SILENT_KEY_HOURS}
 
     @app.post("/api/v1/admin/api-keys", status_code=201, dependencies=[Depends(ctx.admin_guard)])
     def keys_create(body: ApiKeyCreateIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "admin")
+        if bool(body.client) == bool(body.serveur):
+            raise HTTPException(422, "Indiquer soit un client, soit un serveur Wazuh partagé.")
+        plain, prefix, digest = security.new_api_key()
+        if body.serveur:
+            if body.serveur not in [x["serveur"] for x in serveurs_possibles(db)]:
+                raise HTTPException(422, "Aucun serveur Wazuh partagé à cette adresse : régler d'abord l'API Wazuh et le groupe de "
+                                         "chacun de ses clients.")
+            s = ServeurPartage(name=body.name, api_url=body.serveur, clients="", prefix=prefix, key_hash=digest)
+            db.add(s)
+            serveurs.retenir(db, s)
+            db.flush()
+            vue = serveur_view(db, s)
+            audit.record(db, user.username, "apikey.create", "serveur", s.name, None, {"prefix": prefix})
+            commit(db)
+            return {**vue, "key": plain}
         t = db.scalars(select(Tenant).where(Tenant.key == body.client.upper())).first()
         if t is None:
             raise HTTPException(422, "Client inconnu.")
-        plain, prefix, digest = security.new_api_key()
         k = ApiKey(tenant_id=t.id, name=body.name, prefix=prefix, key_hash=digest)
         db.add(k)
         db.flush()
@@ -713,6 +753,11 @@ def register(app, ctx) -> None:
     def keys_revoke(key_id: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         require_role(user, "admin")
         k = db.get(ApiKey, key_id[:36])
+        if k is None and (s := db.get(ServeurPartage, key_id[:36])) is not None:
+            s.revoked = True
+            audit.record(db, user.username, "apikey.revoke", "serveur", s.name, None, {"prefix": s.prefix})
+            commit(db)
+            return serveur_view(db, s)
         if k is None:
             raise HTTPException(404, "Clé introuvable.")
         k.revoked = True
@@ -726,10 +771,18 @@ def register(app, ctx) -> None:
         """Crée une clé de remplacement et révoque l'ancienne : à déployer sur le manager Wazuh aussitôt."""
         require_role(user, "admin")
         old = db.get(ApiKey, key_id[:36])
+        plain, prefix, digest = security.new_api_key()
+        if old is None and (s := db.get(ServeurPartage, key_id[:36])) is not None:
+            suivant = ServeurPartage(name=s.name, api_url=s.api_url, clients=s.clients, prefix=prefix, key_hash=digest, annonce_at=s.annonce_at)
+            db.add(suivant)
+            s.revoked = True
+            db.flush()
+            audit.record(db, user.username, "apikey.rotate", "serveur", s.name, None, {"old": s.prefix, "new": prefix})
+            commit(db)
+            return {**serveur_view(db, suivant), "key": plain}
         if old is None:
             raise HTTPException(404, "Clé introuvable.")
         t = db.get(Tenant, old.tenant_id)
-        plain, prefix, digest = security.new_api_key()
         new = ApiKey(tenant_id=t.id, name=old.name, prefix=prefix, key_hash=digest)
         db.add(new)
         old.revoked = True
@@ -881,7 +934,7 @@ def register(app, ctx) -> None:
                                .where(Notification.status == "echec", Notification.ts >= since)) or 0
             en_souffrance = boite_envoi.en_souffrance(db)
         silent = [k for k, t in db.execute(select(ApiKey, Tenant).join(Tenant, Tenant.id == ApiKey.tenant_id)).all()
-                  if key_view(k, t)["silent"]]
+                  if key_view(k, t)["silent"]] + [s for s in db.scalars(select(ServeurPartage)) if key_view(s, None)["silent"]]
         # Export syslog du journal d'audit : curseur, retard et dernière erreur lus dans la base, et non la seule
         # présence d'un réglage [ASVS 5.0 16.3.4]. UDP : « à jour » ne garantit pas la réception.
         export = export_audit.etat(app.state.export_audit, db)

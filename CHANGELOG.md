@@ -17,6 +17,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **« À approfondir »** (ADR-0055) : quatrième choix de la qualification, pour un ticket que l'analyste n'arrive pas à trancher. Note
   interne obligatoire, ticket toujours ouvert, échéance qui court, tuile dédiée dans la file. Un vrai verdict reste exigé pour
   répondre ou clore ; le client voit « En évaluation ». API : `approfondir` sur `GET /api/v1/tickets`. Migration 0053.
+- **Serveur Wazuh partagé** (ADR-0056) : une seule clé d'API pour un manager qui sert plusieurs clients, chaque alerte allant au client
+  du groupe de son agent. Sans client certain, l'alerte attend sur la page « Alertes à attribuer », réservée au manager affecté à
+  tous les clients du serveur. API : `/api/v1/a-attribuer`, `serveur` à la création d'une clé. Migration 0054.
 
 ### Corrigé
 

@@ -80,6 +80,25 @@ def next_ref(db: DbSession, tenant: Tenant) -> tuple[int, str]:
     return seq, f"{tenant.key}-{seq}"
 
 
+def brute(alerte) -> tuple[str, str]:
+    """Texte conservé d'une alerte et son empreinte SHA-256."""
+    raw = json.dumps(alerte, ensure_ascii=False, sort_keys=True)
+    try:
+        octets = raw.encode("utf-8")
+    except UnicodeEncodeError:
+        # Demi-codet isolé dans l'alerte : l'original est gardé échappé, seule forme enregistrable.
+        raw = json.dumps(alerte, ensure_ascii=True, sort_keys=True)
+        octets = raw.encode("ascii")
+    return raw, hashlib.sha256(octets).hexdigest()
+
+
+def criticite_de(settings: Settings, a: Alerte) -> str | None:
+    """Criticité tirée du niveau Wazuh ; None sous le seuil d'entrée."""
+    if a.format == alerte_wazuh.FORMAT_5:
+        return criticite_wazuh5(a.niveau_origine, settings.min_niveau_wazuh5)
+    return criticite_initiale(a.niveau, settings.min_rule_level)
+
+
 # ---------------------------------------------------------------- alerte déjà reçue
 def _meme_alerte(modele, tenant_id: str, wazuh_id: str, origine: str | None):
     """Condition « cette alerte est déjà là » (ADR-0049). Une alerte 4.x se reconnaît à son identifiant ET au manager
@@ -144,14 +163,7 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
     agent_id = a.agent_id
     detected = parse_wazuh_timestamp(a.horodatage)
     now = utcnow()
-    raw = json.dumps(original, ensure_ascii=False, sort_keys=True)
-    try:
-        raw_bytes = raw.encode("utf-8")
-    except UnicodeEncodeError:
-        # Demi-codet isolé dans l'alerte : l'original est gardé échappé, seule forme enregistrable.
-        raw = json.dumps(original, ensure_ascii=True, sort_keys=True)
-        raw_bytes = raw.encode("ascii")
-    raw_hash = hashlib.sha256(raw_bytes).hexdigest()
+    raw, raw_hash = brute(original)
     wazuh_id, origine = a.wazuh_id, a.origine
 
     # Sérialise l'ingestion par client (PostgreSQL : verrou de ligne ; SQLite : sans effet, déjà sérialisé) :

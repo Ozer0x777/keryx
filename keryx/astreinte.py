@@ -350,6 +350,15 @@ def message_limitation(settings: Settings, tenant: Tenant, minutes: int, limite:
                                                        "limite": limite, "url": link}}
 
 
+def message_a_attribuer(settings: Settings) -> dict:
+    """Alertes graves d'un serveur partagé dont le client n'est pas reconnu (keryx/serveurs.py) : ni client ni machine."""
+    link = f"{settings.public_url}/a-attribuer"
+    text = (f"[Keryx] À ATTRIBUER : des alertes High ou Critical d'un serveur Wazuh partagé n'ont pas de client reconnu et aucun "
+            f"ticket. Un manager doit les attribuer. {link}")
+    return {"subject": "[Keryx] À ATTRIBUER : alertes High ou Critical sans client reconnu", "text": text,
+            "data": {"type": "keryx.a_attribuer", "url": link}}
+
+
 def queue_client(db: DbSession, tenant: Tenant, msg: dict, motif: str = "battement") -> Notification | None:
     """Message sans ticket vers le canal d'astreinte du client, s'il en a un (battement manquant ou rétabli, rafale)."""
     channel = _channel(db, tenant.astreinte_canal_id)
@@ -508,7 +517,7 @@ def tick(session_factory, settings: Settings, now=None) -> dict:
                 continue
             escalated.append(_queue(db, settings, "escalade", t, tenant, channel, "keryx", delai))
         silences, signales = check_heartbeats(db, settings, now)
-        from . import limites      # limites lit ce module
+        from . import limites, serveurs      # tous deux lisent ce module
         silences += limites.signaler(db, settings, now)
         db.flush()
         escalated = [n.id for n in escalated + silences]
@@ -522,9 +531,11 @@ def tick(session_factory, settings: Settings, now=None) -> dict:
                              {"motif": n.motif, "canal": n.recipient, "statut": "echec", "code": None,
                               "erreur": boite_envoi.ERREUR_INTERROMPU, "essais": n.attempts})
         db.commit()
+        # Après ce commit : l'annonce verrouille un serveur puis le journal d'audit, déjà tenu plus haut.
+        partages = [n.id for n in serveurs.annoncer(db, settings, now)]
     finally:
         db.close()
-    send_pending(session_factory, settings, escalated)
+    send_pending(session_factory, settings, escalated + partages)
     box = SecretBox(settings.secret_key)
     # Prise atomique de chaque ligne dans _envoyer : une seule tâche relance ou reprend chaque message.
     relances = [i for i in relances if _envoyer(session_factory, settings, box, i, "echec")]

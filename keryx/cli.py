@@ -766,6 +766,10 @@ def _main(argv: list[str] | None = None) -> int:
             if r.get("conserve"):
                 print(f"{r['client']} : contexte conservé toute la prestation (PDIS IV.5.3.6), aucune purge")
                 continue
+            if r["months"] is None:
+                print(f"Serveurs Wazuh partagés : {r['ecartees']} alerte(s) écartée(s) arrivée(s) au bout de leur durée"
+                      + ("" if args.apply else " [simulation]"))
+                continue
             print(f"{r['client']} : {r['alerts']} alerte(s) brute(s) antérieure(s) au {r['before']} ({r['months']} mois)"
                   + ("" if args.apply else " [simulation]"))
         return 0

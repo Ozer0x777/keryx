@@ -153,7 +153,9 @@ export default function System() {
       {ret && (
         <div role="status">
           <p className="banner ok">{ret.dry_run ? tr('Simulation') : tr('Purge effectuée')} : {ret.total} {tr('alerte(s)')} {ret.dry_run ? tr('concernée(s)') : tr('supprimée(s)')}.</p>
-          <ul className="small">{ret.items.map((r) => <li key={r.client}>{r.conserve
+          <ul className="small">{ret.items.map((r) => <li key={r.client}>{r.months === null
+            ? tr('Serveurs partagés : {n} alerte(s) écartée(s) arrivée(s) au bout de leur durée', { n: r.ecartees })
+            : r.conserve
             ? tr('{client} : contexte conservé toute la prestation, aucune purge', { client: r.client })
             : tr('{client} : {n} alerte(s) antérieure(s) au {before} ({months} mois)', { client: r.client, n: r.alerts, before: r.before, months: r.months })}</li>)}</ul>
         </div>

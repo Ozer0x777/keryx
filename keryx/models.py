@@ -289,6 +289,49 @@ class ApiKey(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class ServeurPartage(Base):
+    """Clé d'ingestion d'un manager Wazuh qui sert plusieurs clients, séparés par groupe d'agents (ADR-0056). Ses clients
+    sont ceux dont l'API Wazuh a cette adresse. Stockée hachée (SHA-256), comme une clé de client."""
+    __tablename__ = "serveurs_partages"
+    id: Mapped[str] = _id()
+    name: Mapped[str] = mapped_column(String(120))
+    api_url: Mapped[str] = mapped_column(String(300), index=True)
+    clients: Mapped[str] = mapped_column(Text, default="")      # tous les clients connus de la clé (« , ») : ne fait que grandir
+    prefix: Mapped[str] = mapped_column(String(12))
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    annonce_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # dernier message on-call
+
+
+class AlerteAAttribuer(Base):
+    """Alerte d'un serveur partagé dont le client n'est pas certain (ADR-0056) : gardée telle quelle, sans ticket, jusqu'à
+    ce que Keryx reconnaisse l'agent ou qu'un manager l'attribue ou l'écarte. Elle peut appartenir à n'importe quel client
+    du serveur : fermée à toute portée sauf celle du système (keryx/portee.py, FERMEES), et montrée par la route aux seuls
+    managers affectés à tous les clients du serveur. [PDIS IV.3.8.g ; IV.2.1.aa]"""
+    __tablename__ = "alertes_a_attribuer"
+    __table_args__ = (Index("ix_a_attribuer_wazuh", "serveur_id", "wazuh_id"),
+                      Index("ix_a_attribuer_ouvertes", "ecartee_at", "received_at"))
+    id: Mapped[str] = _id()
+    serveur_id: Mapped[str] = mapped_column(ForeignKey("serveurs_partages.id"))
+    raison: Mapped[str] = mapped_column(String(24))
+    format_alerte: Mapped[str] = mapped_column(String(1))
+    agent_id: Mapped[str] = mapped_column(String(32))
+    agent_name: Mapped[str] = mapped_column(String(200))
+    rule_id: Mapped[str] = mapped_column(String(64))
+    rule_description: Mapped[str] = mapped_column(String(500))
+    criticite: Mapped[str] = mapped_column(String(16))
+    wazuh_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    origine: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    payload: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    ecartee_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ecartee_par: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ecartee_motif: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+
+
 class Ticket(Base):
     """Ticket d'incident. Contenu minimal exigé par PDIS IV.2.1.w."""
     __tablename__ = "tickets"
@@ -623,6 +666,8 @@ class WazuhAgent(Base):
     last_event_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # indexeur, tous niveaux
     status_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)          # vu par Keryx
     missed: Mapped[int] = mapped_column(Integer, default=0, server_default="0")   # relevés consécutifs sans cet agent
+    # Arrivée chez ce client, vue par Keryx (ADR-0056) ; vide : déjà là avant la migration 0054.
+    premier_releve_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

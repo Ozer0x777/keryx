@@ -21,6 +21,8 @@ sans politique, avec la raison) et, si elle est à client ou fille, reçoit sa p
 | `user_tenants` | Affectation utilisateur ↔ client (besoin d'en connaître) | PDIS IV.3.9.g, PRIS IV.3.d |
 | `sessions` | Sessions en 2 étapes, jeton CSRF, expiration absolue et d'inactivité | RFC 6265, ASVS chap. 7 |
 | `api_keys` | Clés d'ingestion Wazuh hachées, une par manager et par client | PDIS IV.3.10.e |
+| `serveurs_partages` | Clés d'ingestion hachées d'un manager Wazuh qui sert plusieurs clients (migration 0054) ; ses clients sont ceux qui ont cette adresse d'API, et ceux que la clé a connus (`clients`) | PDIS IV.3.10.e, IV.3.8.g ; ADR-0056 |
+| `alertes_a_attribuer` | Alertes d'un serveur partagé sans client certain : alerte brute et empreinte, raison, mise à l'écart et motif. Fermée à toute portée sauf celle du système (ORM et RLS) | PDIS IV.3.8.g, IV.2.1.aa ; ADR-0056 |
 | `tickets` | Contenu minimal PDIS, criticité/gravité, verdict, TLP, MITRE + provenance, statut ISO 27035, synthèse (compromission initiale, chronologie, mode opératoire, périmètre, REX), « à approfondir » (depuis quand, par qui, note interne ; ADR-0055) | PDIS IV.2.1.w, q ; PRIS VI.5.3.e ; ISO/IEC 27035 |
 | `raw_alerts` | Alertes Wazuh brutes, empreinte SHA-256, identifiant Wazuh et manager d'origine (idempotence) | PDIS IV.2.1.aa, IV.2.2.s |
 | `comments` | Commentaires internes ou visibles client | PDIS IV.2.3.l |

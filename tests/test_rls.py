@@ -80,6 +80,8 @@ def _lignes_de(db, client_id: str) -> dict[str, list]:
     """Clés primaires des lignes d'un client dans chaque table protégée, relevées en portée système."""
     lignes = {}
     for table in rls.tables_protegees(Base.metadata):
+        if table in portee.FERMEES:      # aucun client désigné : essai dédié dans test_serveur_partage.py
+            continue
         pk = ", ".join(f"x.{c.name}" for c in Base.metadata.tables[table].primary_key)
         if table in rls.FILLES:
             parente, colonne = rls.FILLES[table]
@@ -372,12 +374,13 @@ def test_la_double_mutation_fuit_sans_la_rls(settings, app, db, world, deux_clie
 
 # ---------------------------------------------------------------- 4. migration et recensement
 def test_toute_table_du_modele_est_classee():
-    """À client (politique sur tenant_id), fille (politique par sa table parente) ou sans politique, avec la raison :
+    """À client (politique sur tenant_id), fille (politique par sa table parente), fermée (système seul) ou sans politique :
     une table nouvelle oblige à choisir, et une table à client nouvelle demande une migration (essai suivant)."""
     tables = set(Base.metadata.tables)
     a_client, filles, sans = set(rls.tables_a_client(Base.metadata)), set(rls.FILLES), set(rls.SANS_RLS)
-    assert a_client | filles | sans == tables, tables ^ (a_client | filles | sans)
-    assert not (a_client & filles) and not (a_client & sans) and not (filles & sans)
+    fermees = set(portee.FERMEES)
+    assert a_client | filles | sans | fermees == tables, tables ^ (a_client | filles | sans | fermees)
+    assert len(a_client) + len(filles) + len(sans) + len(fermees) == len(tables)      # aucune table dans deux catégories
     assert a_client == set(portee.Filtre(Base).classes())          # les mêmes que le filtre de l'ORM
     assert len(a_client) == 28 and len(filles) == 6
     for table, (parente, colonne) in rls.FILLES.items():
@@ -494,7 +497,7 @@ def test_roles_base_puis_migrations_puis_application(monkeypatch, tmp_path, caps
         engine = make_engine(appli)
         with engine.connect() as c:
             assert c.execute(text("SELECT current_user")).scalar() == role
-            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0053"
+            assert c.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0054"
             assert roles_pg.controler(c, role) == []
             for interdit in ("ALTER TABLE tickets DISABLE ROW LEVEL SECURITY", "CREATE TEMPORARY TABLE intrus (id integer)"):
                 with pytest.raises(DBAPIError):

@@ -12,7 +12,7 @@ import Palette from './Palette.jsx'
 // Titre de page propre à chaque écran (RGAA 8.5) : « Écran - Keryx ».
 const TITLES = [
   [/^\/tickets\/[^/]+\/rapport-analyse/, "Rapport d'analyse"], [/^\/tickets\/[^/]+\/point-situation/, 'Point de situation'], [/^\/tickets\/[^/]+\/rapport/, "Rapport d'incident"], [/^\/tickets\/[^/]+/, 'Ticket'], [/^\/tickets/, 'Tickets'], [/^\/notifications/, 'Notifications'], [/^\/kanban/, 'Kanban'], [/^\/endpoints/, 'Endpoints'], [/^\/regles\/reglages\/nouveau/, 'Proposer un tuning'], [/^\/regles\/reglages\/[^/]+/, 'Tuning'], [/^\/regles\/reglages/, 'Tunings des rules'], [/^\/regles\/fichier/, 'Fichier de rules Wazuh'], [/^\/regles\/bulletin/, 'Bulletin d’état des rules'], [/^\/regles/, 'Rules de détection'],
-  [/^\/accueil/, 'Accueil'], [/^\/pilotage/, 'Pilotage'], [/^\/rapports/, 'Rapports'], [/^\/politique/, 'Politique des clients'], [/^\/contexte/, 'Contexte client'], [/^\/mitre/, 'Table MITRE'], [/^\/audit/, "Audit log"], [/^\/profil/, 'Mon profil'],
+  [/^\/accueil/, 'Accueil'], [/^\/pilotage/, 'Pilotage'], [/^\/rapports/, 'Rapports'], [/^\/politique/, 'Politique des clients'], [/^\/a-attribuer/, 'Alertes à attribuer'], [/^\/contexte/, 'Contexte client'], [/^\/mitre/, 'Table MITRE'], [/^\/audit/, "Audit log"], [/^\/profil/, 'Mon profil'],
   [/^\/admin\/comptes/, 'Comptes'], [/^\/admin\/clients/, 'Clients'], [/^\/admin\/cles/, "Clés d'API"], [/^\/admin\/astreinte/, "Canaux on-call"], [/^\/admin\/mitre/, 'MITRE'],
   [/^\/admin\/revue/, 'Revue des comptes'], [/^\/admin\/audit/, "Audit log"], [/^\/admin\/systeme/, 'État du système'], [/^\/admin/, 'Administration'],
 ]

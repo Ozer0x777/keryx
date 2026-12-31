@@ -82,7 +82,7 @@ _declare(Decl(PUBLIQUE, "authentification : étapes de connexion et d'activation
 _declare(Decl(PUBLIQUE, "authentification unique : noms des fournisseurs, redirections et jeton signé du fournisseur"),
          "GET /api/v1/auth/providers", "GET /api/v1/auth/oidc/{name}/start", "GET /api/v1/auth/oidc/{name}/callback",
          "POST /api/v1/auth/oidc/{name}/backchannel-logout")
-_declare(Decl(PUBLIQUE, "ingestion : clé d'API du client, le client vient de la clé et jamais d'un paramètre"),
+_declare(Decl(PUBLIQUE, "ingestion : clé d'API du client ou du serveur partagé ; le client vient de la clé, ou de l'agent (ADR-0056), jamais d'un paramètre"),
          "POST /api/v1/ingest/wazuh", "POST /api/v1/ingest/wazuh/lot")
 _declare(Decl(STATIQUE), "GET /api/openapi.json", "GET /favicon.svg", "GET /{full_path:path}")
 
@@ -153,6 +153,11 @@ collection("PUT /api/v1/politique/criticite-regles",
            corps_autre=lambda a, b: {"regle": "5712", "criticite": "Élevée", "clients": [b["client"]]})
 collection("GET /api/v1/battements")
 collection("GET /api/v1/rafales")
+# Alertes d'un serveur partagé : visibles du manager de TOUS ses clients seulement (test_serveur_partage.py)
+collection("GET /api/v1/a-attribuer")
+collection("POST /api/v1/a-attribuer/attribuer", lambda d: {"ids": ["absente"], "client": d["client"]},
+           corps_autre=lambda a, b: {"ids": ["absente"], "client": b["client"]})
+collection("POST /api/v1/a-attribuer/ecarter", {"ids": ["absente"], "motif": "essai de mise à l'écart"})
 collection("GET /api/v1/regles")
 collection("GET /api/v1/reglages")
 collection("POST /api/v1/reglages",

@@ -17,6 +17,7 @@ import Login from './pages/Login.jsx'
 import Notifications from './pages/Notifications.jsx'
 import MitrePage from './pages/MitrePage.jsx'
 import Politique from './pages/Politique.jsx'
+import AAttribuer from './pages/AAttribuer.jsx'
 import Parc from './pages/Parc.jsx'
 import Profile from './pages/Profile.jsx'
 import Regles from './pages/Regles.jsx'
@@ -122,6 +123,7 @@ export default function App() {
           <Route path="/admin/*" element={<Admin />} />
           <Route path="/mitre" element={<MitrePage />} />
           <Route path="/politique" element={<Politique />} />
+          <Route path="/a-attribuer" element={<AAttribuer />} />
           <Route path="/contexte/:client" element={<Contexte />} />
           <Route path="/pilotage" element={<Dashboard />} />
           <Route path="/audit" element={<AuditPage />} />

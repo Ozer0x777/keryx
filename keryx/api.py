@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from . import analyse_llm, audit, export_audit, modes, portee, pret, security, synchro, synchro_portail, taches, timestamping
 from . import (
-    pris, routes_admin, routes_astreinte, routes_auth, routes_contexte, routes_ingestion, routes_interface, routes_isi, routes_llm,
+    pris, routes_a_attribuer, routes_admin, routes_astreinte, routes_auth, routes_contexte, routes_ingestion, routes_interface, routes_isi, routes_llm,
     routes_oidc, routes_ops, routes_parc, routes_pdf, routes_pieces, routes_politique, routes_portails, routes_regles,
     routes_reports, routes_suivi_client, routes_tickets, routes_timestamp, routes_traitement, routes_virustotal,
     routes_wazuh, routes_webauthn, routes_work,
@@ -162,6 +162,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         reponse = problem(exc.status_code, _title(exc.status_code), str(exc.detail) if exc.detail else None)
         if exc.status_code == 429:      # les fenêtres de débit durent une minute au moins [RFC 6585 §4, RFC 9110 §10.2.3]
             reponse.headers["Retry-After"] = (exc.headers or {}).get("Retry-After", "60")
+        elif exc.headers and "Retry-After" in exc.headers:
+            reponse.headers["Retry-After"] = exc.headers["Retry-After"]
         return reponse
 
     @app.exception_handler(RequestValidationError)
@@ -465,6 +467,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     routes_contexte.register(app, ctx)
     routes_regles.register(app, ctx)
     routes_astreinte.register(app, ctx)
+    routes_a_attribuer.register(app, ctx)
     routes_suivi_client.register(app, ctx)
     pris.register(app, ctx)
     routes_pdf.register(app, ctx)   # après les routes JSON dont il reprend les réponses
