@@ -4,9 +4,11 @@ from __future__ import annotations
 import sys
 import time
 
-from sqlalchemy import create_engine, event, select, text
+from sqlalchemy import DateTime, create_engine, event, func, select, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+from .ids import utcnow
 
 
 class Base(DeclarativeBase):
@@ -147,6 +149,32 @@ def verrouiller_ligne(db: Session, modele, ident):
     session : la relecture écrase les attributs en mémoire."""
     return db.scalars(select(modele).where(modele.id == ident).with_for_update(key_share=True)
                       .execution_options(populate_existing=True)).first()
+
+
+def horloge(db: Session):
+    """« Maintenant », à l'horloge commune des processus qui partagent la base (ADR-0048, constat A10) : celle de
+    PostgreSQL, en expression SQL à employer dans la requête. SQLite : l'heure du processus, il n'y a qu'une machine."""
+    if db.get_bind().dialect.name == "postgresql":
+        return func.clock_timestamp(type_=DateTime(timezone=True))
+    return utcnow()
+
+
+def ecart_horloge_ms(db: Session) -> int | None:
+    """Avance (positive) ou retard de ce processus sur la base, en millisecondes. SQLite : None."""
+    if db.get_bind().dialect.name != "postgresql":
+        return None
+    avant = utcnow()
+    base = db.scalar(select(horloge(db)))
+    apres = utcnow()
+    return round((avant + (apres - avant) / 2 - base).total_seconds() * 1000)
+
+
+def verrou_essaye(db: Session, classe: int, cle: str) -> bool:
+    """Verrou consultatif de transaction, sans attente : vrai s'il est obtenu, rendu à la fin de la transaction. Vaut
+    entre toutes les instances. SQLite : toujours vrai, le verrou du processus suffit."""
+    if db.get_bind().dialect.name != "postgresql":
+        return True
+    return bool(db.scalar(text("SELECT pg_try_advisory_xact_lock(:c, hashtext(:k))"), {"c": classe, "k": cle}))
 
 
 def serialize_writes(db: Session, lock_id: int) -> None:

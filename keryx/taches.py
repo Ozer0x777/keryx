@@ -22,8 +22,8 @@ bout de son unité de travail en cours.
 État. La ligne de chaque tâche garde le début, la fin, la durée et le résultat de son dernier passage, et le processus
 qui tient le bail : « État du système » et `keryx worker --etat` les lisent.
 
-Les échéances se comparent à l'horloge du processus : les machines qui partagent une base doivent être à l'heure
-(NTP), comme pour tout le reste de Keryx ; l'écart toléré est très inférieur à la durée d'un bail.
+Les baux se comparent à l'horloge de la base (ADR-0048, constat A10). Le reste de Keryx suit celle du processus : les
+machines qui partagent une base doivent être à l'heure (NTP) ; « État du système » affiche l'écart.
 
 [PDIS IV.3.8.d, IV.5.1.e ; OWASP ASVS 5.0.0 15.4.1, 15.4.2, 15.4.3, 16.3.4]
 """
@@ -43,6 +43,7 @@ from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .config import Settings, mode_taches
+from .db import horloge
 from .ids import as_utc, rfc3339, utcnow, uuid7
 from .models import TacheDemande, TacheFond
 
@@ -110,11 +111,12 @@ class Tache:
 def prendre(SessionLocal, nom: str, detenteur: str, bail_s: float) -> str | None:
     """Prend le bail de la tâche s'il est libre ou expiré. Renvoie le jeton de cette exécution, ou None : une autre
     exécution le tient. Mise à jour conditionnelle, validée avant tout travail."""
-    jeton, now = uuid7(), utcnow()
-    valeurs = {"jeton": jeton, "detenteur": detenteur[:120], "pris_at": now,
-               "bail_expire_at": now + timedelta(seconds=bail_s), "dernier_debut_at": now,
-               "dernier_detenteur": detenteur[:120]}
+    jeton = uuid7()
     with SessionLocal() as db:
+        now = horloge(db)      # l'heure de la base : une machine en avance ne reprend pas un bail encore tenu ailleurs
+        valeurs = {"jeton": jeton, "detenteur": detenteur[:120], "pris_at": now,
+                   "bail_expire_at": now + timedelta(seconds=bail_s), "dernier_debut_at": now,
+                   "dernier_detenteur": detenteur[:120]}
         pris = db.execute(update(TacheFond)
                           .where(TacheFond.nom == nom, or_(TacheFond.jeton.is_(None), TacheFond.bail_expire_at < now))
                           .values(reprises=TacheFond.reprises + case((TacheFond.jeton.is_not(None), 1), else_=0), **valeurs)
@@ -138,7 +140,7 @@ def renouveler(SessionLocal, nom: str, jeton: str, bail_s: float) -> bool:
     """Repousse l'échéance du bail. Faux : le bail n'est plus celui de cette exécution (expiré puis repris)."""
     with SessionLocal() as db:
         fait = db.execute(update(TacheFond).where(TacheFond.nom == nom, TacheFond.jeton == jeton)
-                          .values(bail_expire_at=utcnow() + timedelta(seconds=bail_s))
+                          .values(bail_expire_at=horloge(db) + timedelta(seconds=bail_s))
                           .execution_options(synchronize_session=False)).rowcount
         db.commit()
         return bool(fait)

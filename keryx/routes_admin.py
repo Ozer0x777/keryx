@@ -24,6 +24,7 @@ from . import wazuh_agents as wa
 from . import wazuh_findings, wazuh_rattrapage
 from . import wazuh_context as wz
 from .config import mode_taches
+from .db import ecart_horloge_ms
 from .ids import as_utc, rfc3339, utcnow
 from .mitre import valid_technique
 from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, Attachment, AuditEntry, MitreMapping, Notification, ServeurPartage, Session,
@@ -960,6 +961,8 @@ def register(app, ctx) -> None:
         return {
             "generated_at": rfc3339(utcnow()),
             "database": "ok" if db.scalar(select(1)) == 1 else "erreur",
+            # Avance ou retard de ce processus sur la base (ADR-0048, constat A17). SQLite : null.
+            "horloge_ecart_ms": ecart_horloge_ms(db),
             "smtp": "configuré" if settings.smtp_host else "non configuré",
             "clamav": _clamav_state(),
             "syslog": export["etat"],

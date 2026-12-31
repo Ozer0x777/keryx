@@ -27,6 +27,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 - **Base PostgreSQL redondante** (ADR-0048, section 24 ; `docs/base-externe.md`) : option « base externe » du kit, barrière qui attend le
   réplica avant chaque envoi vers l'extérieur (5 secondes au plus, l'envoi part toujours), et `keryx apres-bascule`. Le stockage
   objet accepte plusieurs adresses (`KERYX_S3_ENDPOINT`) : la perte d'un nœud ne coupe plus l'accès aux pièces.
+- **États partagés entre instances** (ADR-0048, section 25) : un jeton de déconnexion SSO rejoué vers une autre instance est sans effet ; un
+  seul relevé du parc à la fois par client ; baux des tâches à l'heure de la base ; écart d'horloge dans « État du système ». Migration 0056.
 
 ### Corrigé
 

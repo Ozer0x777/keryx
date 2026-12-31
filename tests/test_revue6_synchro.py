@@ -22,6 +22,7 @@ from keryx.models import (
     Comment,
     Notification,
     Portail,
+    RepereInstance,
     Saisie,
     SaisieRejouee,
     SyncFile,
@@ -43,7 +44,6 @@ RACINE = Path(__file__).resolve().parent.parent
 def banc(tmp_path, settings, db, world):
     url, supprimer = _base_portail(tmp_path, "portail")
     b = Banc(tmp_path, settings, db, world, url)
-    synchro._reports.clear()
     yield b
     b.pdb.close()
     if supprimer:
@@ -346,7 +346,7 @@ def test_m6_panne_passagere_du_stockage_le_depot_du_client_est_rejoue_ensuite(ba
     assert [s.etat for s in banc.pdb.scalars(select(Saisie))] == ["appliquee", "appliquee"]
     piece = banc.db.scalars(select(Attachment)).one()
     assert piece.filename == "journal.zip" and piece.storage_name
-    assert synchro._reports == {}
+    assert banc.db.scalars(select(RepereInstance)).all() == []
 
 
 def test_m6_une_panne_qui_dure_finit_par_un_refus(banc, alert, monkeypatch):

@@ -1064,6 +1064,16 @@ class RateHit(Base):
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
+class RepereInstance(Base):
+    """Petit état à usage unique ou à durée limitée que plusieurs processus doivent voir (ADR-0048, section 25) : jeton de
+    déconnexion déjà reçu, premier report d'une saisie de portail. La clé primaire arbitre deux processus. Aucun contenu :
+    un usage, une clé (empreinte ou identifiants), une date."""
+    __tablename__ = "reperes_instance"
+    usage: Mapped[str] = mapped_column(String(32), primary_key=True)
+    cle: Mapped[str] = mapped_column(String(120), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+
 class WebAuthnCredential(Base):
     """Clé de sécurité WebAuthn / FIDO2, second facteur en option à la place du TOTP. [RFC 8809 ; W3C WebAuthn]
     La clé publique ne permet pas de se connecter : seul l'authentificateur détient la clé privée."""

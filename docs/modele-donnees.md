@@ -51,6 +51,8 @@ Migration 0046 (alertes de Wazuh 5, ADR-0047) : identifiants de règle portés �
 
 Migration 0047 (rattrapage des alertes de Wazuh 4.x, ADR-0049) : `raw_alerts.origine` et `alertes_ecartees.origine` (manager qui a écrit une alerte 4.x : nom, cluster, nœud ; avec l'identifiant Wazuh, la clé de dédoublonnage ; vide pour les lignes antérieures, les findings de Wazuh 5 et les alertes sans nom de manager, qui se comparent sur l'identifiant seul) ; `tenants.rattrapage_actif` (vrai par défaut, coupé par un Admin), `rattrapage_depuis` (date avant laquelle rien n'est relu), `rattrapage_curseur`, `rattrapage_reprise`, `rattrapage_lu_at`, `rattrapage_erreur` (mêmes rôles que les colonnes `wazuh5_*`), `rattrapage_compteurs` (alertes rattrapées par heure, 25 dernières heures) et `rattrapage_total`. Aucune table nouvelle.
 
+Migration 0056 (états partagés entre instances, ADR-0048 section 25) : `reperes_instance` (usage, clé, date) : jetons de déconnexion déjà reçus, sous forme d'empreinte, et premier report d'une saisie de portail. Aucun contenu.
+
 Migration 0055 (quota de pièces, ADR-0048 section 23) : `tenants.pieces_max_mo`, volume des pièces gardées en Mo, vide = valeur de l'instance.
 
 Migration 0052 (débit d'ingestion par client, ADR-0048 section 20) : `tenants.ingestion_limite` (alertes par minute, vide = valeur de l'instance), `tenants.limitation_depuis`, `limitation_at` et `limitation_annoncee_at` (limitation en cours, dernier refus, dernière annonce à l'équipe).
