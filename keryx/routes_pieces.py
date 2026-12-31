@@ -59,6 +59,14 @@ def register(app, ctx) -> None:
                 "scan_status": a.scan_status, "scan_detail": a.scan_detail, "lifecycle": a.lifecycle,
                 "visible_client": a.visible_client, "created_at": rfc3339(a.created_at)}
 
+    def quota(db: DbSession, tenant: Tenant, ajout: int) -> None:
+        try:
+            att.controler_quota(db, settings, tenant, ajout)
+        except att.AttachmentRejected as exc:
+            raise HTTPException(413, str(exc)) from None
+
+    ctx.quota_pieces = quota
+
     @app.post("/api/v1/tickets/{ref}/attachments", status_code=201)
     def upload_attachment(ref: str, request: Request, file: UploadFile = File(...),
                           description: str = Form(min_length=3, max_length=5000),
@@ -95,6 +103,8 @@ def register(app, ctx) -> None:
             prepared = att.prepare(data, settings, limit)
         except att.AttachmentRejected as exc:
             raise HTTPException(413 if "volumineux" in str(exc) else 422, str(exc))
+        if not getattr(request.state, "rejeu_portail", False):      # une pièce déjà acceptée par le portail n'est pas perdue
+            quota(db, tenant, len(prepared.content))
         status, detail = analyser(db, t, user, att.safe_filename(file.filename or "fichier"), prepared.content, prepared.kind,
                                   prepared.sha256, verrou=True)
         quarantined = att.isole(status)

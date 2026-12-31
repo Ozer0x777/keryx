@@ -409,11 +409,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if settings.mode == modes.PORTAIL and user.role == "client":
             synchro_portail.saisir(db, user, op, t, params)
 
+    export_limiter = limiter("export", settings.export_user_limit, 60)
+
+    def compter_export(user: User = Depends(current_user), db: DbSession = Depends(get_db)) -> None:
+        """PDF, CSV et archives : chacun relit et met en page des données ; un compte ne peut pas en demander sans fin."""
+        if not export_limiter.allow(user.id, db):
+            raise HTTPException(429, "Trop d'exports en peu de temps : réessayer dans une minute.", headers={"Retry-After": "60"})
+
     # ---------------------------------------------------------------- contexte partagé par les modules de routes
     # Chaque module reçoit ce contexte dans register(app, ctx) et y prend ses dépendances : aucun module de routes
     # n'importe keryx.api (pas d'import circulaire). Un module qui définit une fonction reprise par d'autres la dépose
     # ici : routes_auth (promote, open_session, count_second_factor_failure), routes_tickets (ticket_summary),
-    # routes_traitement (assign_ticket), routes_pieces (attachment_view, analyser), routes_oidc (sso_logout_url).
+    # routes_traitement (assign_ticket), routes_pieces (attachment_view, analyser, quota_pieces), routes_oidc (sso_logout_url).
     ctx = SimpleNamespace(
         settings=settings, box=box, SessionLocal=SessionLocal, oidc_providers=oidc_providers,
         get_db=get_db, current_user=current_user, commit=commit, session_from_cookie=_session_from_cookie,
@@ -423,7 +430,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         require_role=require_role, admin_guard=admin_guard, require_objets_communs=require_objets_communs,
         couvre_tous_les_clients=couvre_tous_les_clients, visible_tenant_ids=visible_tenant_ids,
         load_ticket=load_ticket, verrouiller_ticket=verrouiller_ticket, load_attachment=load_attachment,
-        require_open=require_open, event=event, saisie=saisie, input_date=input_date, sensibilite=sensibilite,
+        require_open=require_open, compter_export=compter_export, event=event, saisie=saisie, input_date=input_date, sensibilite=sensibilite,
         sorties=sorties, sortie=sortie)
 
     # ---------------------------------------------------------------- routes

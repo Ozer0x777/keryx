@@ -36,6 +36,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import aliased
 
 from . import alerte_wazuh, audit, portee, projection, sortie_http
 from .config import Settings
@@ -1497,12 +1498,29 @@ def rendre_commentaire(r: dict, modele: str, version: int, demande: dict | None 
 
 
 # ---------------------------------------------------------------------------------------------- travail
-def _ordre_priorite():
-    """Relance d'un analyste, puis arrivée automatique, puis reprise en masse ; puis criticité ; puis ticket récent."""
+def _derniers_servis():
+    """Date de la dernière analyse commencée, par client : une seule lecture de la table pour toute la file."""
+    servi = aliased(AnalyseLlm)
+    return select(servi.tenant_id, func.max(servi.started_at).label("le")).group_by(servi.tenant_id).subquery("servis")
+
+
+def _ordre_priorite(servis):
+    """Relance d'un analyste, puis arrivée automatique, puis reprise en masse ; puis criticité ; puis le client servi il y
+    a le plus longtemps (ADR-0048, section 23) ; puis ticket récent."""
     origine = case((AnalyseLlm.demandee_par.startswith(ORIGINE_CLI), 2), (AnalyseLlm.demandee_par == "systeme", 1), else_=0)
     crit = case((Ticket.criticite_initiale == "Critique", 0), (Ticket.criticite_initiale == "Élevée", 1),
                 (Ticket.criticite_initiale == "Moyenne", 2), else_=3)
-    return (origine, crit, Ticket.created_at.desc(), AnalyseLlm.id)
+    # Jamais servi : premier. PostgreSQL et SQLite ne rangent pas les valeurs vides du même côté.
+    return (origine, crit, case((servis.c.le.is_(None), 0), else_=1), servis.c.le, Ticket.created_at.desc(), AnalyseLlm.id)
+
+
+def place_libre(db: DbSession, settings: Settings, tenant_id: str) -> bool:
+    """Le client peut-il ajouter une analyse automatique ? Une rafale chez l'un ne remplit pas la file de tous."""
+    if settings.llm_attente_client <= 0:
+        return True
+    n = db.scalar(select(func.count()).select_from(AnalyseLlm).where(
+        AnalyseLlm.tenant_id == tenant_id, AnalyseLlm.statut == "en_attente", AnalyseLlm.demandee_par == "systeme"))
+    return (n or 0) < settings.llm_attente_client
 
 
 def traiter_suivante(SessionLocal, settings: Settings, appel: Callable = appeler_modele) -> AnalyseLlm | None:
@@ -1514,8 +1532,10 @@ def traiter_suivante(SessionLocal, settings: Settings, appel: Callable = appeler
         if db.scalar(select(func.count()).select_from(AnalyseLlm).where(AnalyseLlm.statut == "en_cours")):
             db.commit()
             return None
+        servis = _derniers_servis()
         a = db.scalars(select(AnalyseLlm).join(Ticket, Ticket.id == AnalyseLlm.ticket_id)
-                       .where(AnalyseLlm.statut == "en_attente").order_by(*_ordre_priorite()).limit(1)).first()
+                       .outerjoin(servis, servis.c.tenant_id == AnalyseLlm.tenant_id)
+                       .where(AnalyseLlm.statut == "en_attente").order_by(*_ordre_priorite(servis)).limit(1)).first()
         if a is None:
             db.commit()
             return None

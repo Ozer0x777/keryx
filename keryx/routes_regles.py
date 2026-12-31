@@ -590,7 +590,7 @@ def register(app, ctx) -> None:
         s, e = periode_bulletin(debut, fin)
         return bulletin_regles.bulletin(db, t, s, e, utcnow())
 
-    @app.get("/api/v1/bulletin-regles/{client}/pdf")
+    @app.get("/api/v1/bulletin-regles/{client}/pdf", dependencies=[Depends(ctx.compter_export)])
     def bulletin_pdf(client: str = Path(max_length=16), debut: date | None = Query(default=None, alias="from"),
                      fin: date | None = Query(default=None, alias="to"), user: User = Depends(current_user),
                      db: DbSession = Depends(get_db)):

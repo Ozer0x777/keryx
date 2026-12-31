@@ -278,6 +278,8 @@ def ingest_alert(db: DbSession, settings: Settings, tenant: Tenant, alert: dict,
     audit.record(db, actor, "ticket.create", "ticket", ref, tenant.id,
                  {"rule_id": rule_id, "level": level, "alert_sha256": raw_hash,
                   **({"astreinte": "retenue_rafale"} if retenue and tenant.astreinte_active else {})})
-    if settings.llm_actif:   # analyse assistée par le modèle local, mise en file (ADR-0039)
+    # Analyse assistée par le modèle local, mise en file (ADR-0039). File du client pleine : le ticket reste sans analyse,
+    # l'analyste peut la demander.
+    if settings.llm_actif and (rafales.protege(ticket) or analyse_llm.place_libre(db, settings, tenant.id)):
         analyse_llm.mettre_en_file(db, ticket, "systeme")
     return IngestResult("created", ticket, notifications=notifications)

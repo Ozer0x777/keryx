@@ -336,6 +336,8 @@ def register(app, ctx) -> None:
         tenants = scope(user, client, db)
         if format not in ("json", "csv"):
             raise HTTPException(422, "Format attendu : json ou csv.")
+        if format == "csv":
+            ctx.compter_export(user, db)
         s, e = period(start, to) if (start or to) else (_day_start(date(2000, 1, 1)), _day_start(utcnow().date()) + timedelta(days=1))
         tenant = next(iter(tenants.values()))
         rows = db.execute(select(Notification, Ticket.ref).outerjoin(Ticket, Ticket.id == Notification.ticket_id)
@@ -380,6 +382,8 @@ def register(app, ctx) -> None:
         tenants = scope(user, client, db)
         if format not in ("json", "csv"):
             raise HTTPException(422, "Format attendu : json ou csv.")
+        if format == "csv":
+            ctx.compter_export(user, db)
         s, e = period(start, to) if (start or to) else (_day_start(date(2000, 1, 1)), _day_start(utcnow().date()) + timedelta(days=1))
         tenant = next(iter(tenants.values()))
         rows = [t for t in load(db, tenants, s, e, "detected") if s <= as_utc(t.detected_at) < e]

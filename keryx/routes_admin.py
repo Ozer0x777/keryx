@@ -26,7 +26,7 @@ from . import wazuh_context as wz
 from .config import mode_taches
 from .ids import as_utc, rfc3339, utcnow
 from .mitre import valid_technique
-from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, AuditEntry, MitreMapping, Notification, ServeurPartage, Session,
+from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, Attachment, AuditEntry, MitreMapping, Notification, ServeurPartage, Session,
                      Tenant, Ticket, User, WazuhAgent, WebAuthnCredential)
 
 SILENT_KEY_HOURS = 24
@@ -67,6 +67,7 @@ class ClientPatchIn(BaseModel):
     conserver_contexte: bool | None = None                          # PDIS IV.5.3.6 : toute la prestation
     sla: dict | None = None
     max_attachment_mb: int | None = Field(default=None, ge=1, le=20)
+    pieces_max_mo: int | None = Field(default=None, ge=1, le=10_000_000)          # volume des pièces ; null : valeur de l'instance
     ingestion_limite: int | None = Field(default=None, ge=limites.LIMITE_MIN)     # alertes par minute ; null : valeur de l'instance
     # Contexte Wazuh (ADR-0021). Champ absent = inchangé ; null ou vide = effacé. Les identifiants ne sont jamais relus.
     wazuh_dashboard_url: str | None = Field(default=None, max_length=500)
@@ -392,12 +393,20 @@ def register(app, ctx) -> None:
         return {**user_view(u), **grant}
 
     # ---------------------------------------------------------------- clients
-    def client_view(t: Tenant, tickets: int = 0) -> dict:
+    def volume_pieces(db: DbSession) -> dict[str, int]:
+        """Octets gardés par client : un décompte, sans contenu, hors de la portée de l'Admin."""
+        with portee.systeme(db, "volume des pièces par client, pour l'Admin"):
+            return dict(db.execute(select(Attachment.tenant_id, func.sum(Attachment.size)).where(
+                Attachment.storage_name.is_not(None), Attachment.lifecycle != "detruit").group_by(Attachment.tenant_id)).all())
+
+    def client_view(t: Tenant, tickets: int = 0, pieces: int | None = None) -> dict:
         return {"key": t.key, "name": t.name, "contact_emails": t.contact_emails or [],
                 "contacts_criticite": t.contacts_criticite or {},
                 "severity_grid": t.severity_grid, "retention_months": t.retention_months,
                 "conserver_contexte": bool(t.conserver_contexte), "sla": t.sla,
                 "max_attachment_mb": t.max_attachment_mb,
+                "pieces_max_mo": t.pieces_max_mo, "pieces_max_mo_defaut": settings.pieces_client_max_mo,
+                "pieces_mo": None if pieces is None else round(int(pieces) / 1048576, 1),
                 "ingestion_limite": t.ingestion_limite, "ingestion_limite_defaut": settings.ingest_client_limit,
                 "ingestion_limite_max": settings.ingest_client_limit_max,
                 # Contexte Wazuh : adresses et options visibles de l'Admin ; du compte de lecture, seul un indicateur.
@@ -582,7 +591,8 @@ def register(app, ctx) -> None:
         # L'Admin ne lit aucun ticket : seul leur nombre par client est compté, hors de sa portée.
         with portee.systeme(db, "nombre de tickets par client, pour l'Admin"):
             counts = dict(db.execute(select(Ticket.tenant_id, func.count()).group_by(Ticket.tenant_id)).all())
-        return {"items": [client_view(t, counts.get(t.id, 0)) for t in db.scalars(select(Tenant).order_by(Tenant.key))]}
+        volumes = volume_pieces(db)
+        return {"items": [client_view(t, counts.get(t.id, 0), volumes.get(t.id, 0)) for t in db.scalars(select(Tenant).order_by(Tenant.key))]}
 
     @app.post("/api/v1/admin/clients", status_code=201, dependencies=[Depends(ctx.admin_guard)])
     def clients_create(body: ClientCreateIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
@@ -633,6 +643,10 @@ def register(app, ctx) -> None:
         if "max_attachment_mb" in sent:
             t.max_attachment_mb = body.max_attachment_mb
             changed.append("max_attachment_mb")
+        if "pieces_max_mo" in sent and body.pieces_max_mo != t.pieces_max_mo:
+            details["pieces_max_mo"] = {"avant": t.pieces_max_mo, "apres": body.pieces_max_mo}
+            t.pieces_max_mo = body.pieces_max_mo
+            changed.append("pieces_max_mo")
         if "ingestion_limite" in sent and body.ingestion_limite != t.ingestion_limite:
             if (body.ingestion_limite or 0) > settings.ingest_client_limit_max:
                 raise HTTPException(422, f"Limite d'alertes par minute : {settings.ingest_client_limit_max} au plus sur cette instance.")

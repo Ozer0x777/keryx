@@ -1101,7 +1101,7 @@ déjà pris en sections 8.2, 8.3 et 14, point 4.
 - **Effet à la mise à jour** : un client qui a plusieurs managers, donc plusieurs clés, partage maintenant une seule limite. Au
   besoin, relever sa valeur avant la mise à niveau.
 
-Aucune mesure de charge n'a été refaite pour cette tranche. Reste du lot 7 : budget de toute l'instance, partage de l'analyse entre clients, quotas de pièces et d'exports, findings de Wazuh 5.
+Aucune mesure de charge n'a été refaite pour cette tranche. La suite du lot 7 est en sections 21 à 23.
 
 ## 21. Lot 7, deuxième tranche : ingestion par lots (31/12/2026)
 
@@ -1133,3 +1133,27 @@ Forme décidée en section 16.1, décision 1.
 - **Seuil de faux positifs** (ADR-0040, lot 4) examiné ensuite pour les règles touchées, comme après une qualification.
 
 Une seule transaction pour les 200 tickets : le verrou du journal est tenu pendant ce temps, durée non mesurée.
+
+## 23. Lot 7, dernière tranche : partage de l'instance entre clients (31/12/2026)
+
+Exigence : PDIS IV.3.8.g (un client bruyant ne prend pas la place d'un autre) ; RFC 6585 §4 (429). Points 1, 3, 4, 5 et 6 de la
+section 8.2.
+
+- **Analyses par le modèle** : à origine et criticité égales, le client servi il y a le plus longtemps passe en premier. Au plus 200
+  analyses automatiques en attente par client (`KERYX_LLM_ATTENTE_CLIENT`) ; au-delà, seuls les tickets protégés en ajoutent. Le
+  ticket sans analyse est créé comme les autres, et l'analyste peut la demander.
+- **Budget de l'instance** : 6000 alertes par minute (`KERYX_INGEST_INSTANCE_LIMIT`). Épuisé, un client passe encore jusqu'à sa part,
+  c'est-à-dire le budget divisé par le nombre de clients qui envoient ; au-dessus, il reçoit 429 et garde la part réservée de la
+  section 20. Le compte est en mémoire, par processus : en base, toutes les alertes attendraient le même verrou. Avec deux
+  instances de l'API, le budget réel est donc doublé.
+- **Pièces** : volume total par client, réglé par l'Admin (`tenants.pieces_max_mo`, migration 0055), sans quota par défaut pour ne
+  bloquer aucun dépôt à la mise à jour. Une pièce détruite rend sa place, une preuve externe n'en prend pas. Une pièce acceptée par
+  un portail séparé n'est jamais refusée à son rejeu. L'Admin voit le volume utilisé, sans aucun contenu.
+- **Exports** : 30 PDF, CSV ou archives par utilisateur et par minute (`KERYX_EXPORT_USER_LIMIT`).
+- **Lecture des indexeurs** (Wazuh 5 et rattrapage de Wazuh 4) : 120 secondes par client et par passage (`KERYX_LECTURE_BUDGET_S`),
+  la suite au passage suivant depuis la position exacte ; le premier client lu change à chaque passage. Écarté : un plafond de
+  findings réglable par client, que le budget de temps rend inutile.
+- **Déjà livré** : le délai maximal d'une requête SQL et la taille du pool (point 7), réglages du lot 1 ; le délai est coupé par défaut.
+
+Deux dépôts simultanés peuvent dépasser le quota de la taille d'une pièce : aucun verrou n'est pris pour cela. Aucune mesure de charge
+n'a été faite ; 6000 par minute est l'ordre de grandeur observé à la section 4, pas une capacité garantie.

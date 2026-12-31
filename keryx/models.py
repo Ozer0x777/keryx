@@ -113,6 +113,7 @@ class Tenant(Base):
     max_attachment_mb: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Débit d'ingestion (ADR-0048, lot 7) : alertes par minute, toutes clés confondues (vide = valeur de l'instance) ;
     # limitation en cours, dernier refus et dernière annonce à l'équipe (keryx/limites.py).
+    pieces_max_mo: Mapped[int | None] = mapped_column(Integer, nullable=True)          # volume des pièces (ADR-0048, section 23)
     ingestion_limite: Mapped[int | None] = mapped_column(Integer, nullable=True)
     limitation_depuis: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     limitation_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

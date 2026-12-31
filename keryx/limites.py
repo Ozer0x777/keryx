@@ -7,6 +7,9 @@ reprend plus tard s'il est réglé pour ce client.
 """
 from __future__ import annotations
 
+import threading
+import time
+from collections import defaultdict, deque
 from datetime import datetime, timedelta
 
 from sqlalchemy import case, or_, select, update
@@ -25,6 +28,38 @@ COUPURE = timedelta(minutes=2)        # sans refus pendant ce temps : la limitat
 DUREE_ALERTE = timedelta(minutes=5)   # l'équipe est prévenue d'une limitation qui dure
 RAPPEL = timedelta(hours=1)
 BANDEAU = timedelta(minutes=10)       # après le dernier refus
+
+
+class Budget:
+    """Alertes admises par minute pour toute l'instance (ADR-0048, section 23). Tant qu'il en reste, tout passe. Épuisé,
+    un client passe encore jusqu'à sa part (budget divisé par le nombre de clients qui envoient) : celui qui envoie peu
+    n'est jamais refusé à cause d'un autre. En mémoire, par processus : un compte en base ferait attendre toutes les
+    alertes de tous les clients derrière le même verrou."""
+
+    def __init__(self, limite: int, fenetre_s: int = 60):
+        self.limite, self.fenetre = limite, fenetre_s
+        self._par_cle: dict[str, deque] = defaultdict(deque)
+        self._total: deque = deque()          # (instant, clé), du plus ancien au plus récent
+        self._verrou = threading.Lock()
+
+    def admet(self, cle: str) -> bool:
+        if self.limite <= 0:
+            return True
+        now = time.monotonic()
+        with self._verrou:
+            while self._total and now - self._total[0][0] > self.fenetre:
+                _, ancienne = self._total.popleft()
+                file = self._par_cle[ancienne]
+                file.popleft()
+                if not file:
+                    del self._par_cle[ancienne]
+            miens = len(self._par_cle[cle]) if cle in self._par_cle else 0
+            actifs = len(self._par_cle) + (0 if miens else 1)
+            if len(self._total) >= self.limite and miens >= max(1, self.limite // actifs):
+                return False
+            self._total.append((now, cle))
+            self._par_cle[cle].append(now)
+            return True
 
 
 def limite(settings: Settings, tenant: Tenant) -> int:

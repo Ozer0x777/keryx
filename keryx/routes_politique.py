@@ -216,7 +216,7 @@ def register(app, ctx) -> None:
         commit(db)
         return {"statut": statut, "code": code, **({"erreur": erreur} if erreur else {}), "notif_secours": secours_vue(tenant)}
 
-    @app.get("/api/v1/politique/{client}/export")
+    @app.get("/api/v1/politique/{client}/export", dependencies=[Depends(ctx.compter_export)])
     def export_client(client: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         """Restitution des données du client (PDIS IV.5.2.b) : archive ZIP de ce qu'il voit déjà, avec manifeste d'empreintes."""
         from fastapi import Response

@@ -337,7 +337,7 @@ def register(app, ctx) -> None:
             raise HTTPException(502, result["erreur"])
         return result
 
-    @app.get("/api/v1/parc/{client}/export.csv")
+    @app.get("/api/v1/parc/{client}/export.csv", dependencies=[Depends(ctx.compter_export)])
     def export(client: str, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         team_only(user)
         tenant = tenant_for(user, client)
