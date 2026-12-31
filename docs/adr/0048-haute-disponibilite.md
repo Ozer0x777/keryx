@@ -1157,3 +1157,27 @@ section 8.2.
 
 Deux dépôts simultanés peuvent dépasser le quota de la taille d'une pièce : aucun verrou n'est pris pour cela. Aucune mesure de charge
 n'a été faite ; 6000 par minute est l'ordre de grandeur observé à la section 4, pas une capacité garantie.
+
+## 24. Lot 8, première tranche : base redondante (31/12/2026)
+
+Exigence : PDIS IV.2.3.g et IV.2.3.j (numéro de ticket notifié, registre), IV.5.1.e. Mode d'emploi : `docs/base-externe.md`.
+
+- **Barrière de sortie** (`keryx/barriere.py`), avant chaque courriel, message d'astreinte, lot d'export syslog, horodatage RFC 3161 et
+  envoi à un portail. Un message est posé dans le journal de transactions (`pg_logical_emit_message`) avec `synchronous_commit = on` :
+  **aucune table dédiée**, contrairement à ce que prévoyait la section 16.1. Le rôle applicatif y suffit.
+- **Essai demandé en 16.1 : `statement_timeout` ne borne pas l'attente** (PostgreSQL 16.16 et 18.7) ; la validation restait bloquée. Keryx
+  annule donc l'attente lui-même au bout du délai. La transaction reste validée, PostgreSQL le dit par un avertissement.
+- **Réplica absent** : l'envoi part, l'absence et le retour sont inscrits au journal, et l'attente n'est refaite qu'une fois par minute.
+  Écarté : une entrée par envoi, qui noierait le journal pendant une longue panne ; le retour en donne le nombre.
+- **`keryx apres-bascule`** : numérotation avancée de 100 par client et bascule inscrite. Refusé sur un serveur encore en lecture seule.
+  Le service étant ouvert, les verrous sont pris dans l'ordre de l'ingestion.
+- **Option « base externe » du kit** : `docker-compose.base-externe.yml`, TLS avec contrôle du nom par défaut.
+
+Essayé : bascule sous charge avec deux serveurs (`tests/test_bascule.py`) ; puis le kit en conteneurs, primaire tué, réplica promu,
+service revenu en 3 secondes. **Pas essayé** : deux machines et une vraie coupure de réseau, Patroni, la durée d'une bascule automatique.
+
+
+**Stockage objet (constat A16)** : `KERYX_S3_ENDPOINT` accepte plusieurs adresses. Un nœud injoignable, figé (20 secondes) ou en erreur
+interne laisse la place au suivant, qui reste choisi. Un refus ou une absence est la réponse de la grappe et n'est pas redemandé.
+Écarté : un répartiteur, qui serait un nouveau point de panne. L'essai sur trois vrais nœuds a montré qu'un nœud vivant peut attendre
+le nœud mort plusieurs minutes : sans le délai de 20 secondes, la première lecture prenait 300 secondes.

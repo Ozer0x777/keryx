@@ -37,10 +37,10 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, modes
+from . import audit, barriere, modes
 from . import portee as portee_orm
 from .config import Settings
-from .db import serialize_writes
+from .db import make_session_factory, serialize_writes
 from .ids import as_utc, rfc3339, utcnow
 from .models import AuditControle, AuditEntry, Portail, SystemSetting, Tenant, Timestamp
 
@@ -175,6 +175,7 @@ def _horodater(db: DbSession, settings: Settings, seq: int, sceau: str, maintena
     if dernier is not None and (maintenant - as_utc(dernier)).total_seconds() < HORODATAGE_MIN_S:
         return None
     message = ts.message_for("audit", str(seq), sceau)
+    barriere.attendre(make_session_factory(db.get_bind()), settings, "timestamp")
     try:
         with ts.make_client(settings) as http:
             r = ts.stamp(settings.tsa_url, message, settings.tsa_ca_file, http=http, policy_oid=settings.tsa_policy_oid)

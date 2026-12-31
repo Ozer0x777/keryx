@@ -20,7 +20,7 @@ import getpass
 import os
 import sys
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from . import audit, portee, security
 from .config import Settings, sans_taches_de_fond, url_migrations
@@ -117,12 +117,14 @@ def _marge(valeur: str) -> int:
     return n
 
 
-def _avancer(rdb, settings: Settings, actor: str, marge: int | None, sauvegarde: str | None = None) -> bool:
-    """Avance la numérotation d'une base restaurée et l'inscrit dans son journal. Faux : à refaire, rien n'est écrit."""
+def _avancer(rdb, settings: Settings, actor: str, marge: int | None, sauvegarde: str | None = None,
+             motif: str = "restauration") -> bool:
+    """Avance la numérotation d'une base restaurée ou promue, et l'inscrit dans son journal. Faux : à refaire, rien n'est écrit."""
     from sqlalchemy.exc import SQLAlchemyError
 
     from . import reprise
-    marge = reprise.MARGE if marge is None else marge
+    if marge is None:
+        marge = reprise.MARGE_BASCULE if motif == "bascule" else reprise.MARGE
     if settings.mode == "portail":
         print("Portail : les numéros de ticket viennent de la console, rien à avancer.")
         return True
@@ -130,12 +132,12 @@ def _avancer(rdb, settings: Settings, actor: str, marge: int | None, sauvegarde:
         print("Numérotation des tickets laissée telle quelle (--marge 0) : des numéros déjà notifiés peuvent resservir.")
         return True
     try:
-        faits = reprise.avancer_numerotation(rdb, actor, marge, sauvegarde)
+        faits = reprise.avancer_numerotation(rdb, actor, marge, sauvegarde, motif)
         rdb.commit()
     except SQLAlchemyError as exc:
         rdb.rollback()
         print(f"Numérotation NON avancée ({type(exc).__name__}) : base d'une version plus ancienne ? La migrer, puis lancer "
-              "« keryx apres-restauration » avant de rouvrir le service.", file=sys.stderr)
+              f"« keryx apres-{motif} » avant de rouvrir le service.", file=sys.stderr)
         return False
     print(f"Numérotation avancée de {marge} pour {len(faits)} client(s) : aucun numéro déjà notifié ne resservira."
           + "".join(f"\n  {cle} : prochain ticket {cle}-{apres}" for cle, (_, apres) in faits.items()))
@@ -171,6 +173,9 @@ def _main(argv: list[str] | None = None) -> int:
     ar = sub.add_parser("apres-restauration", help="Base restaurée sans « keryx restore » (pg_restore, copie de disque) : "
                                                    "avance la numérotation des tickets de chaque client (ADR-0048)")
     ar.add_argument("--marge", type=_marge, default=None, help="numéros de ticket sautés par client (1000 par défaut)")
+    ab = sub.add_parser("apres-bascule", help="PostgreSQL : après la promotion d'un réplica, avance la numérotation des "
+                                               "tickets et inscrit la bascule au journal (ADR-0048, section 24)")
+    ab.add_argument("--marge", type=_marge, default=None, help="numéros de ticket sautés par client (100 par défaut)")
     cb = sub.add_parser("copier-base", help="Copie une base Keryx (ex. SQLite d'un portail 0.14.0) dans la base "
                                             "KERYX_DATABASE_URL, vide et migrée au même niveau (ADR-0038)")
     cb.add_argument("source", help="URL de la base à copier, ex. sqlite:////data/keryx.db")
@@ -631,13 +636,20 @@ def _main(argv: list[str] | None = None) -> int:
         print(f"{len(lignes)} rafale(s) en {max(1, args.jours)} jour(s).")
         return 0
 
-    if args.cmd == "apres-restauration":
+    if args.cmd in ("apres-restauration", "apres-bascule"):
+        if args.cmd == "apres-bascule":
+            if db.get_bind().dialect.name != "postgresql":
+                print("Sans objet : cette base n'est pas PostgreSQL.", file=sys.stderr)
+                return 2
+            if db.scalar(text("SELECT pg_is_in_recovery()")):
+                print("Ce serveur est encore un réplica (lecture seule) : le promouvoir d'abord, puis relancer.", file=sys.stderr)
+                return 1
         ok, bad = audit.verify_chain(db)
         db.rollback()
         if not ok:
             print(f"CHAÎNE D'AUDIT ROMPUE à l'entrée {bad}. Numérotation NON avancée : rien n'est ajouté à un journal rompu.", file=sys.stderr)
             return 1
-        return 0 if _avancer(db, settings, actor, args.marge) else 1
+        return 0 if _avancer(db, settings, actor, args.marge, motif=args.cmd.removeprefix("apres-")) else 1
 
     if args.cmd == "migrate-attachments":
         from sqlalchemy import select as _select

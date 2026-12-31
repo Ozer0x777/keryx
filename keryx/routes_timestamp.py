@@ -11,7 +11,7 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, timestamping as ts
+from . import audit, barriere, timestamping as ts
 from .ids import rfc3339
 from .models import CustodyEvent, Timestamp, User
 
@@ -29,6 +29,7 @@ def register(app, ctx) -> None:
 
     def issue(db: DbSession, user: User, object_type: str, object_id: str, digest: str, tenant_id: str | None) -> Timestamp:
         message = ts.message_for(object_type, object_id, digest)
+        barriere.attendre(ctx.SessionLocal, settings, "timestamp")
         try:
             with ts.make_client(settings) as http:  # client fermé après usage (pas de connexion ni de descripteur en attente)
                 r = ts.stamp(settings.tsa_url, message, settings.tsa_ca_file, http=http, policy_oid=settings.tsa_policy_oid)

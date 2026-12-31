@@ -3,7 +3,8 @@
 Client minimal (PUT, GET, DELETE, HEAD) avec signature AWS Signature Version 4, sans dépendance supplémentaire.
 Les objets sont chiffrés AVANT envoi (AES-256-GCM, clé dérivée de KERYX_SECRET_KEY, chemin de l'objet lié aux données
 authentifiées) : le serveur d'objets ne voit jamais le contenu des pièces, et un objet déplacé ne se déchiffre pas.
-L'adresse du serveur doit être en HTTPS (HTTP seulement avec KERYX_S3_ALLOW_HTTP, essais locaux).
+L'adresse du serveur doit être en HTTPS (HTTP seulement avec KERYX_S3_ALLOW_HTTP, essais locaux). Plusieurs adresses,
+séparées par des virgules, désignent les nœuds d'une même grappe : la première qui répond sert (ADR-0048, constat A16).
 """
 from __future__ import annotations
 
@@ -21,6 +22,9 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from . import sortie_http
 
 HTTP_TIMEOUT = 30.0                    # connexion (TCP puis TLS)
+HTTP_TIMEOUT_PLUSIEURS = 5.0           # même délai quand une autre adresse peut répondre : un nœud éteint ne répond rien
+DELAI_AVANT_SUIVANT_S = 20.0          # échange entier, tant qu'il reste une autre adresse : un nœud figé accepte et se tait
+NOEUD_EN_DEFAUT = (500, 502, 503, 504)  # le nœud répond mais ne sert pas : essayer le suivant
 DELAI_TOTAL_S = 300.0                  # échange entier, envoi ou lecture d'une pièce compris
 REPONSE_MAX_OCTETS = 64 * 1024 * 1024  # un objet lu : au-delà de toute pièce admise (20 Mo), chiffrement compris
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -59,13 +63,15 @@ def sign_v4(method: str, url: str, headers: dict, payload_hash: str, access_key:
 class S3Store:
     def __init__(self, endpoint: str, bucket: str, access_key: str, secret_key: str, region: str, master_key_b64: str,
                  prefix: str = "", allow_http: bool = False, http: sortie_http.ClientSortie | None = None):
-        u = urlparse(endpoint)
-        if u.scheme != "https" and not (allow_http and u.scheme == "http"):
+        self.endpoints = [e.strip().rstrip("/") for e in endpoint.split(",") if e.strip()]
+        if not self.endpoints or any((s := urlparse(e).scheme) != "https" and not (allow_http and s == "http")
+                                     for e in self.endpoints):
             raise StorageError("L'adresse du stockage objet doit être en HTTPS.")
-        self.endpoint, self.bucket, self.region = endpoint.rstrip("/"), bucket, region
+        self.bucket, self.region = bucket, region
+        self._courante = 0                 # dernière adresse qui a répondu ; une course entre fils est sans conséquence
         self.access_key, self.secret_key, self.prefix = access_key, secret_key, prefix.strip("/")
         # Sortie commune (ADR-0042) : ni mandataire d'environnement, ni redirection, échange et réponse bornés.
-        self.http = http or sortie_http.ClientSortie(delai_s=DELAI_TOTAL_S, delai_connexion_s=HTTP_TIMEOUT,
+        self.http = http or sortie_http.ClientSortie(delai_s=DELAI_TOTAL_S, delai_connexion_s=HTTP_TIMEOUT if len(self.endpoints) == 1 else HTTP_TIMEOUT_PLUSIEURS,
                                                      max_octets=REPONSE_MAX_OCTETS)
         self._aes = AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"keryx-object-store-v1")
                            .derive(base64.b64decode(master_key_b64)))
@@ -73,15 +79,34 @@ class S3Store:
     def key_for(self, sub: str, name: str) -> str:
         return "/".join(p for p in (self.prefix, sub, name[:2], name) if p)
 
-    def _url(self, key: str = "") -> str:
-        return f"{self.endpoint}/{quote(self.bucket)}" + (f"/{quote(key, safe='/-_.~')}" if key else "")
+    def _url(self, key: str = "", endpoint: str | None = None) -> str:
+        return f"{endpoint or self.endpoints[self._courante]}/{quote(self.bucket)}" + (f"/{quote(key, safe='/-_.~')}" if key else "")
 
     def _request(self, method: str, key: str, body: bytes = b"") -> sortie_http.Reponse:
-        url = self._url(key)
+        """Un échange, sur la dernière adresse qui a répondu, puis sur les autres. Chaque opération peut être refaite
+        sans dommage : même objet, même contenu. Un refus (403) ou une absence (404) est la réponse de la grappe
+        entière et n'est pas redemandé ailleurs."""
+        n, depart, derniere = len(self.endpoints), self._courante, None
+        for i in range(n):
+            rang = (depart + i) % n
+            try:
+                r = self._echange(method, self._url(key, self.endpoints[rang]), body,
+                                  DELAI_AVANT_SUIVANT_S if i < n - 1 else None)
+            except StorageError:
+                if i == n - 1 and derniere is None:
+                    raise
+                continue
+            if r.statut not in NOEUD_EN_DEFAUT:
+                self._courante = rang
+                return r
+            derniere = r
+        return derniere
+
+    def _echange(self, method: str, url: str, body: bytes, delai_s: float | None = None) -> sortie_http.Reponse:
         headers = sign_v4(method, url, {}, hashlib.sha256(body).hexdigest() if body else EMPTY_SHA256,
                           self.access_key, self.secret_key, self.region)
         try:
-            return self.http.requete(method, url, corps=body or None, en_tetes=headers)
+            return self.http.requete(method, url, corps=body or None, en_tetes=headers, delai_s=delai_s)
         except sortie_http.RedirectionRefusee as exc:     # jamais suivie : la signature ne vaut que pour l'adresse réglée
             return sortie_http.Reponse(exc.statut, {}, b"")
         except sortie_http.ErreurSortie as exc:

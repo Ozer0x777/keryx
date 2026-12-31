@@ -35,7 +35,7 @@ from urllib.parse import urlencode, urlsplit
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session as DbSession
 
-from . import audit, boite_envoi, portee, sortie_http
+from . import audit, barriere, boite_envoi, portee, sortie_http
 from .config import Settings
 from .ids import as_utc, rfc3339, utcnow
 from .models import OnCallChannel, Notification, Tenant, Ticket, TicketEvent
@@ -463,6 +463,7 @@ def _envoyer(session_factory, settings: Settings, box: SecretBox, notification_i
     if channel is None or not channel.active:
         statut, reason = "canal_inactif", "canal_inactif"
     else:
+        barriere.attendre(session_factory, settings, "astreinte")
         try:
             code = deliver(settings, box, channel, json.loads(prise.content))
             statut, reason = "envoye", None
