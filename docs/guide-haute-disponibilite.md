@@ -456,8 +456,8 @@ Chaque nœud doit pouvoir accueillir les machines d'un nœud voisin : prévoir u
 ### 3.4 Topologie C : prestataire qualifié PDIS
 
 Six ou sept machines, plus les équipements de filtrage : trois en zone d'analyse, une ou deux en zone d'échange,
-deux en zone d'administration. Niveau 2 pour la console ; deux instances de l'API sont une cible après le lot 9 de
-l'ADR-0048, pas une condition.
+deux en zone d'administration. Niveau 2 pour la console ; deux instances de l'API sont une cible, pas une
+condition (`docs/plusieurs-instances.md`).
 
 Choix retenu : **des hyperviseurs dédiés par zone** (ADR-0048, section 16.1, décision 3). Ce que dit chaque texte :
 
@@ -486,8 +486,8 @@ migration de machine virtuelle passe toujours par un lien chiffré.
  │ cs-1     │ garage-2 │ garage-3 │
  │ garage-1 │          │          │           ZONE D'ADMINISTRATION : 2 machines
  └──────────┴──────────┴──────────┘           ┌──────────────┬──────────────┐
-   api-2, worker-2, proxy-2 : après le lot 9  │ sv-1         │ adm-1        │
-   (deux instances). D'ici là, une API, un    │ sauvegardes  │ Keycloak SOC │
+   api-2, worker-2, proxy-2 : au choix        │ sv-1         │ adm-1        │
+   (plusieurs instances). Sinon, une API, un  │ sauvegardes  │ Keycloak SOC │
    worker et un Caddy redémarrés par Proxmox  │ dépôt des WAL│ et sa base,  │
                                               │ (dédiée)     │ bastion,     │
                                               │              │ journaux,    │
@@ -497,7 +497,7 @@ migration de machine virtuelle passe toujours par un lien chiffré.
 
 | Zone | Machines physiques | Ce qu'elles portent |
 |---|---|---|
-| Analyse | 3 | Une API, un worker, un Caddy (deux de chaque après le lot 9), trois PostgreSQL (un primaire, deux réplicas, quorum synchrone un réplica sur deux, non strict ; ingestion en `local`), consensus, Garage, ClamAV |
+| Analyse | 3 | Une API, un worker, un Caddy (deux de chaque au niveau 3), trois PostgreSQL (un primaire, deux réplicas, quorum synchrone un réplica sur deux, non strict ; ingestion en `local`), consensus, Garage, ClamAV |
 | Échange | 2 hôtes Proxmox indépendants, sans grappe ni vote externe ; un seul si l'indisponibilité mesurée est acceptée | Un portail par commanditaire (IV.3.13.b), chacun sur son réseau. Le portail d'un hôte en panne est repris à la main sur l'autre hôte, depuis sa sauvegarde, puis réinitialisé depuis la console |
 | Administration | 2 | Sauvegardes et dépôt des WAL (IV.3.6.c), annuaire des opérateurs, bastion, journaux, temps |
 | Notification, mise à jour | Selon l'infrastructure du prestataire | Relais de messagerie (IV.3.12), registre d'images relais (IV.3.11) : hors de ce guide |
@@ -526,9 +526,9 @@ topologie A dépendent de l'exercice de restauration.
 
 | Panne | Topologie A (2 machines) | Topologie B (4 machines) | Topologie C (6 ou 7 machines) |
 |---|---|---|---|
-| Un conteneur ou un processus de Keryx s'arrête | Redémarré par Docker : quelques secondes. Rien de perdu | Idem | Idem (après le lot 9 : aucune coupure, l'autre instance sert) |
-| Le worker s'arrête en plein travail | Notifications et synchronisation reprennent à son redémarrage. Reprise des envois interrompus par la boîte d'envoi | Idem | Idem (après le lot 9 : l'autre worker reprend à l'échéance du bail, 2 min au plus) |
-| L'hôte de l'API tombe | Service arrêté. Restauration sur la machine 2 : RTO de l'exercice (un jour ouvré publié). Perte : jusqu'à 2 h (étape A) ou 15 min (étape B) | Console redémarrée sur un autre nœud : environ 2 min. Rien de perdu : les données sont en base et sur Garage | Idem (après le lot 9 : aucune coupure pour les analystes) |
+| Un conteneur ou un processus de Keryx s'arrête | Redémarré par Docker : quelques secondes. Rien de perdu | Idem | Idem (niveau 3 : l'autre instance sert) |
+| Le worker s'arrête en plein travail | Notifications et synchronisation reprennent à son redémarrage. Reprise des envois interrompus par la boîte d'envoi | Idem | Idem (niveau 3 : l'autre worker reprend à l'échéance du bail, 2 min au plus) |
+| L'hôte de l'API tombe | Service arrêté. Restauration sur la machine 2 : RTO de l'exercice (un jour ouvré publié). Perte : jusqu'à 2 h (étape A) ou 15 min (étape B) | Console redémarrée sur un autre nœud : environ 2 min. Rien de perdu : les données sont en base et sur Garage | Idem (niveau 3 : l'adresse virtuelle passe à l'autre machine, durée non mesurée) |
 | Le PostgreSQL primaire tombe | Comme la ligne précédente | Bascule vers le réplica : durée non mesurée, visée sous 5 min. Réplication asynchrone : les dernières transactions validées peuvent être perdues ; alertes relues par le rattrapage ou le curseur ; `keryx apres-bascule` au lot 8 | Bascule par Patroni. Quorum synchrone : aucune action humaine acquittée perdue ; les dernières alertes ingérées (en `local`) peuvent l'être, relues par le rattrapage ou le curseur |
 | Un disque de la base est perdu | Restauration complète : heures | Le réplica prend le relais ; reconstruire l'autre | Idem |
 | La base est corrompue ou une table est effacée par erreur | Restauration à un instant : heures ; perte selon l'instant choisi | **La redondance n'aide pas** : le réplica a la même erreur. Restauration à un instant depuis le dépôt : heures | Idem |

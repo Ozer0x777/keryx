@@ -1211,10 +1211,31 @@ Exigences : PDIS IV.3.8.f (description de l'architecture), IV.5.1.e. Mode d'empl
 - **Écarts avec la section 7.** Seules les clés qui ont un effet sont admises : `rpo_s`, `rto_s`, `archivage_wal`,
   `tickets_crees_par_heure` et `findings_par_passage` ne sont pas reprises. `[stockage] type` s'ajoute. La règle « sauvegarde jamais sur
   l'hôte de la base » devient « au moins une sauvegarde hors des hôtes de la base » : refus au niveau 2, avertissement au niveau 1, où
-  une machine unique ne peut pas la tenir. Le niveau 3, plusieurs API et plusieurs workers sont refusés jusqu'au lot 9.
+  une machine unique ne peut pas la tenir.
 - **Processus et fils** : `WEB_CONCURRENCY` (lue aussi par uvicorn) et `KERYX_API_FILS`. Avec plusieurs processus, des limites de débit
   en mémoire empêchent le démarrage (A11) ; le budget d'ingestion de l'instance est divisé entre eux.
 - **Reporté au lot 9** : l'empreinte du fichier et celle de la clé maîtresse (A12), qui demandent un registre des instances en marche.
 
 Essai : deux processus uvicorn sur un PostgreSQL local, 300 alertes identiques en 20 envois simultanés, un seul ticket et 300
 occurrences, chaîne d'audit intègre. Ce n'est pas une mesure de charge.
+
+## 27. Lot 9 : plusieurs instances (01/01/2027)
+
+Exigences : PDIS IV.5.1.e, IV.3.9. Mode d'emploi : `docs/plusieurs-instances.md`. Constats A1, A9, A12 et A18.
+
+- **Une adresse virtuelle, pas un Caddy commun.** Le plan prévoyait une répartition par Caddy. Un Caddy unique serait un point de panne,
+  et il faudrait publier l'API sur le réseau et protéger ce lien. Chaque machine garde donc le kit complet, et l'adresse virtuelle suit
+  `/readyz`. L'adresse de l'utilisateur arrive intacte jusqu'à Keryx.
+- **Registre des instances** (table `instances`, migration 0057, `keryx/instances.py`) : signe de vie toutes les trente secondes, à
+  l'heure de la base. Chaque processus y inscrit des empreintes, jamais des valeurs : clé maîtresse, stockage, version, fichier de
+  déploiement, certificats et autorités. « État du système » montre ce qui diffère.
+- **Stockage (A1)** : le répertoire des pièces porte un témoin. Deux machines qui ont chacune leur disque ont deux témoins, donc un
+  écart. Le fichier de déploiement refuse le disque dès qu'il y a deux API.
+- **Clé maîtresse (A12)** : son empreinte est gardée en base au premier démarrage. Une instance qui a une autre clé refuse de démarrer,
+  car elle écrirait un journal invérifiable. `keryx cle-acceptee` déclare un changement voulu.
+- **Points de contrôle (A9)** : le même partage sur chaque worker, comparé par un témoin lui aussi.
+- **Fichier de déploiement** : le niveau 3 est admis, avec deux machines API sur deux hôtes, une base répliquée et un stockage objet.
+
+Essai, rejoué par l'intégration continue : deux API et deux workers en processus réels sur un PostgreSQL, 300 alertes, une API et le
+worker qui exporte le journal tués par SIGKILL. 300 occurrences sur 20 tickets, chaîne intègre, aucun trou dans l'export. Non essayé :
+deux machines, l'adresse virtuelle, un portail synchronisé par deux workers, la charge.

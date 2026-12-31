@@ -6,6 +6,7 @@ pas. Il est facultatif. [PDIS IV.3.8.f : description de l'architecture ; IV.5.1.
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import re
@@ -85,6 +86,7 @@ class Deploiement:
     services: dict[str, dict]
     taches: dict
     limites: dict[str, dict]
+    empreinte: str = ""              # du contenu : « État du système » signale deux machines qui n'ont pas le même fichier
     avertissements: list[str] = field(default_factory=list)
 
     def avec(self, role: str) -> list[Machine]:
@@ -160,10 +162,8 @@ def lire(texte: str) -> Deploiement:
         if k not in ("version", "niveau", "machines", "base", "stockage", "services", "taches", "limites"):
             erreurs.append(f"{k} : clé inconnue.")
     niveau = d.get("niveau")
-    if niveau == 3:
-        erreurs.append("niveau : 3 (plusieurs API actives) n'est pas encore pris en charge par le kit.")
-    elif niveau not in (1, 2) or isinstance(niveau, bool):
-        erreurs.append("niveau : 1 ou 2 est attendu.")
+    if niveau not in (1, 2, 3) or isinstance(niveau, bool):
+        erreurs.append("niveau : 1, 2 ou 3 est attendu.")
 
     machines: dict[str, Machine] = {}
     tables = d.get("machines")
@@ -213,7 +213,7 @@ def lire(texte: str) -> Deploiement:
     if erreurs:
         raise DeploiementInvalide(erreurs)
     dep = Deploiement(niveau, machines, tables["base"], tables["stockage"].get("type", "disque"), services,
-                      tables["taches"], limites)
+                      tables["taches"], limites, hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()[:16])
     erreurs = _coherence(dep)
     if erreurs:
         raise DeploiementInvalide(erreurs)
@@ -227,10 +227,12 @@ def _coherence(d: Deploiement) -> list[str]:
         if not d.avec(role):
             e.append(f"Aucune machine n'a le rôle {role}.")
     for role in ("proxy", "api", "worker"):
-        if len(d.avec(role)) > 1:
-            e.append(f"Rôle {role} sur plusieurs machines : le kit n'en gère qu'une pour l'instant.")
-    if api and d.avec("proxy") and api[0] is not d.avec("proxy")[0]:
-        e.append("Les rôles proxy et api vont sur la même machine : le kit ne publie pas l'API sur le réseau.")
+        if d.niveau in (1, 2) and len(d.avec(role)) > 1:
+            e.append(f"Rôle {role} sur plusieurs machines : niveau 3 seulement.")
+        if d.niveau == 3 and len({m.hote for m in d.avec(role)}) < 2:
+            e.append(f"Niveau 3 : le rôle {role} sur deux machines, sur deux hôtes différents.")
+    if api != d.avec("proxy"):
+        e.append("Les rôles proxy et api vont ensemble, sur chaque machine : le kit ne publie pas l'API sur le réseau.")
     if e:
         return e
     principale = api[0]
@@ -240,9 +242,9 @@ def _coherence(d: Deploiement) -> list[str]:
     if hotes:
         if sorted(hotes) != sorted(m.nom for m in bases):
             e.append("base.hotes : les machines qui ont le rôle postgres, toutes et elles seules.")
-        if principale in bases:
+        if any(m in bases for m in api):
             e.append("base.hotes : une base à part ne partage pas la machine de l'API.")
-    elif bases != [principale]:
+    elif bases != [principale] or len(api) > 1:
         e.append("Base sur une autre machine que l'API : remplir base.hotes (docs/base-externe.md).")
     elif workers and workers != [principale]:
         e.append("Worker sur une autre machine que l'API : il lui faut une base à part (base.hotes).")
@@ -251,16 +253,16 @@ def _coherence(d: Deploiement) -> list[str]:
         e.append(f"base.replication : {', '.join(REPLICATIONS)}.")
     if not 1 <= d.base.get("port", 5432) <= 65535:
         e.append("base.port : port invalide.")
-    if d.niveau == 2:
+    if d.niveau >= 2:
         if len(bases) < 2 or len({m.hote for m in bases}) < 2:
-            e.append("Niveau 2 : deux machines postgres, sur deux hôtes différents.")
+            e.append(f"Niveau {d.niveau} : deux machines postgres, sur deux hôtes différents.")
         if replication == "aucune":
-            e.append("Niveau 2 : base.replication vaut synchrone ou asynchrone.")
+            e.append(f"Niveau {d.niveau} : base.replication vaut synchrone ou asynchrone.")
     if replication == "synchrone" and len(bases) < 2:
         e.append("base.replication : une réplication demande deux machines postgres.")
     if all(m.hote in {b.hote for b in bases} for m in d.avec("sauvegarde")):
         texte = "Aucune sauvegarde hors des hôtes de la base : elle serait perdue avec eux"
-        if d.niveau == 2:
+        if d.niveau >= 2:
             e.append(texte + " (rôle sauvegarde sur un autre hôte).")
         else:
             d.avertissements.append(texte + ". Régler KERYX_BACKUP_COPIE vers une autre machine.")
@@ -270,10 +272,14 @@ def _coherence(d: Deploiement) -> list[str]:
         e.append("stockage.type : disque ou objet.")
     if d.stockage == "disque" and workers and workers != [principale]:
         e.append("Worker sur une autre machine que l'API : les pièces vont dans un stockage objet (stockage.type).")
+    if d.stockage == "disque" and len(api) > 1:
+        e.append("Plusieurs API : les pièces vont dans un stockage objet (stockage.type), que toutes les machines voient.")
     objets = d.avec("objets")
     if objets and d.stockage != "objet":
         e.append("Rôle objets sans stockage.type = \"objet\".")
-    if len(objets) == 1 and objets[0] is not principale:
+    if len(objets) == 1 and d.niveau == 3:
+        e.append("Niveau 3 : un stockage objet à trois machines, ou celui d'un tiers (sans rôle objets).")
+    elif len(objets) == 1 and objets[0] is not principale:
         e.append("Garage du kit : sur la machine de l'API. À part, il lui faut trois machines (docs/deploiement-stockage-garage.md).")
     if len(objets) == 2 or (len(objets) > 2 and len({m.hote for m in objets}) < 3):
         e.append("Stockage objet réparti : trois machines sur trois hôtes différents.")
@@ -297,7 +303,7 @@ def _coherence(d: Deploiement) -> list[str]:
     for r in ("api", "worker"):
         if d.reglage(r, "pool") < 1:
             e.append(f"services.{r}.pool : au moins 1.")
-    total = processus * par_role["api"] + (par_role["worker"] if workers else 0) + MARGE_CONNEXIONS
+    total = len(api) * processus * par_role["api"] + len(workers) * par_role["worker"] + MARGE_CONNEXIONS
     if total > d.base.get("connexions_max", 100):
         e.append(f"Connexions à la base : {total} au plus (marge de {MARGE_CONNEXIONS} comprise), pour "
                  f"{d.base.get('connexions_max', 100)} admises (base.connexions_max).")
@@ -330,6 +336,7 @@ def _coherence(d: Deploiement) -> list[str]:
 def variables(d: Deploiement, role: str) -> dict[str, str]:
     """Variables d'environnement rendues pour l'API ou le worker."""
     v = {
+        "KERYX_DEPLOIEMENT_EMPREINTE": d.empreinte,
         "KERYX_TACHES": "worker" if d.avec("worker") else "api",
         "KERYX_DB_POOL_SIZE": d.reglage(role, "pool"),
         "KERYX_DB_MAX_OVERFLOW": d.reglage(role, "pool_debordement"),
@@ -384,7 +391,7 @@ def rendre(d: Deploiement, nom: str) -> str:
             lignes += ["    depends_on: !override", "      migrations:", "        condition: service_completed_successfully"]
         if role in ("api", "worker"):
             lignes.append("    environment:")
-            lignes += [f"      {k}: {json.dumps(v)}" for k, v in variables(d, role).items()]
+            lignes += [f"      {k}: {json.dumps(v)}" for k, v in {"KERYX_MACHINE": nom, **variables(d, role)}.items()]
         memoire = d.reglage(role, "memoire")
         lignes += [f"    mem_limit: {memoire}m", f"    memswap_limit: {memoire}m",
                    f"    cpus: {d.reglage(role, 'processeurs')}", f"    pids_limit: {d.reglage(role, 'processus_max')}"]

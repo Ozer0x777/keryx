@@ -1049,6 +1049,18 @@ class MitreTechnique(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class InstanceKeryx(Base):
+    """Processus de l'API ou du worker en marche (keryx/instances.py, ADR-0048 section 27). Des empreintes, aucune valeur."""
+    __tablename__ = "instances"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    machine: Mapped[str] = mapped_column(String(80))
+    role: Mapped[str] = mapped_column(String(16))                      # api | worker
+    processus: Mapped[int] = mapped_column(Integer)
+    empreintes: Mapped[dict] = mapped_column(JSON, default=dict)
+    demarree_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    vue_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 class SystemSetting(Base):
     """Réglage global de l'instance, modifiable par l'Admin (ex. durée de rétention par défaut). Absent = valeur par défaut."""
     __tablename__ = "system_settings"

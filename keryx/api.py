@@ -30,7 +30,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session as DbSession
 
-from . import analyse_llm, audit, export_audit, modes, portee, pret, security, synchro, synchro_portail, taches, timestamping
+from . import analyse_llm, audit, export_audit, instances, modes, portee, pret, security, synchro, synchro_portail, taches, timestamping
 from . import (
     pris, routes_a_attribuer, routes_admin, routes_astreinte, routes_auth, routes_contexte, routes_ingestion, routes_interface, routes_isi, routes_llm,
     routes_oidc, routes_ops, routes_parc, routes_pdf, routes_pieces, routes_politique, routes_portails, routes_regles,
@@ -143,6 +143,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # « worker » : aucune ici, `keryx worker` les porte. À l'arrêt (SIGTERM reçu par le serveur) : plus aucun
         # passage ne commence, les passages en cours se terminent dans un délai borné et rendent leur bail.
         to_thread.current_default_thread_limiter().total_tokens = settings.api_fils
+        # Registre des instances (ADR-0048, section 27) : lève si la clé maîtresse n'est pas celle de la base.
+        presence = instances.Presence(SessionLocal, settings, "api")
+        await run_in_threadpool(presence.demarrer)
         executeur = application.state.taches
         if mode_des_taches == "api":
             executeur.demarrer()
@@ -154,6 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await run_in_threadpool(executeur.arreter)
             if application.state.export_audit is not None:
                 await run_in_threadpool(application.state.export_audit.arreter)
+            await run_in_threadpool(presence.arreter)
 
     app = FastAPI(title="Keryx", version=__version__, docs_url=None, redoc_url=None, openapi_url="/api/openapi.json",
                   lifespan=cycle_de_vie)

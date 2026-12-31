@@ -107,6 +107,10 @@ class Settings:
     cookie_secure: bool = field(default_factory=lambda: _bool("KERYX_COOKIE_SECURE", True))
     session_hours: int = field(default_factory=lambda: _int("KERYX_SESSION_HOURS", 8))
     max_failed_logins: int = 5
+    # Registre des instances (ADR-0048, section 27) : nom de cette machine (celui du conteneur sinon), et empreinte du
+    # fichier de déploiement, écrite par « keryx deploiement rendre ».
+    machine: str | None = field(default_factory=lambda: os.environ.get("KERYX_MACHINE") or None)
+    deploiement_empreinte: str | None = field(default_factory=lambda: os.environ.get("KERYX_DEPLOIEMENT_EMPREINTE") or None)
     # Processus de l'API sur cette machine (variable lue aussi par uvicorn) et fils de traitement de chacun : une requête
     # occupe un fil. À rapprocher de la taille du pool de connexions (ADR-0048, constat A13).
     api_processus: int = field(default_factory=lambda: max(1, _int("WEB_CONCURRENCY", 1)))

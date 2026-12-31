@@ -68,7 +68,7 @@
 	# Keryx injoignable (conteneur arrêté ou en cours de redémarrage, pendant une mise à jour) : Caddy répond lui-même
 	# 503 avec Retry-After, au lieu d'une page 502 vide. Un 503 rendu par Keryx (base indisponible, /readyz) passe tel
 	# quel. Pas de sonde active (health_uri) : avec un seul amont, elle ne ferait que couper /healthz et l'interface
-	# quand la base seule est en panne ; elle sert quand plusieurs Keryx sont derrière Caddy (ADR-0048, lot 9).
+	# quand la base seule est en panne ; plusieurs instances ont chacune leur Caddy (ADR-0048, section 27).
 	handle_errors 502 503 504 {
 		header Content-Type application/problem+json
 		header Cache-Control no-store
