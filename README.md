@@ -54,10 +54,14 @@ Admin et affiche le bloc à coller dans Wazuh.
 | `antivirus` | ClamAV : analyse des pièces déposées, quarantaine |
 | `sso` | Keycloak : authentification unique, double authentification imposée |
 | `objets` | Garage : stockage objet des pièces, chiffré avant envoi |
-| `sauvegarde` | Sauvegarde chiffrée planifiée |
+| `sauvegarde` | Sauvegarde chiffrée chaque heure, copie sur une autre machine au choix |
+| `worker` | Tâches de fond dans un conteneur à part de l'API |
 
 **Sauvegardez `deploy/docker/.env`** : il contient la clé maîtresse. Si elle est perdue, les secrets chiffrés et les
 sauvegardes le sont aussi. Arrêt sans perte de données : `./uninstall.sh`.
+
+Sauvegarde, restauration, base avec réplica, plusieurs instances : [`docs/guide-haute-disponibilite.md`](docs/guide-haute-disponibilite.md)
+aide à choisir. Sécurité de la base et des sauvegardes : [`docs/securite.md`](docs/securite.md), section 7.
 
 Mode d'emploi : [`deploy/docker/README.md`](deploy/docker/README.md). Durcissement, matrice des flux et limites :
 [`docs/deploiement-docker.md`](docs/deploiement-docker.md).
@@ -196,7 +200,7 @@ ruff check .               # analyse statique Python (ruff.toml)
 cd web && npm run lint     # analyse statique de l'interface (ESLint)
 ```
 
-598 tests avec des alertes Wazuh simulées, sous SQLite et, à chaque modification, sous PostgreSQL 16 : ingestion,
+Plus de 1 600 tests avec des alertes Wazuh simulées, sous SQLite et, à chaque modification, sous PostgreSQL 16 : ingestion,
 cloisonnement par client, workflow, audit,
 régressions des revues, migrations, notifications (SMTP simulé, relances), pièces jointes (clamd simulé, EICAR),
 administration, confort de travail, pilotage, conformité, sauvegarde, script d'intégration Wazuh,

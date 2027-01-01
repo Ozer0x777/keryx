@@ -33,5 +33,6 @@ Chaque fonction de Keryx et les exigences auxquelles elle se rattache. La matric
 | Contexte Wazuh, désactivé par défaut et réglé par client : lien vers l'alerte dans le tableau de bord (équipe seulement), lecture de 5, 10 ou 15 événements du même agent dans l'indexeur, conservation à la demande comme pièce interne | PDIS IV.2.1.aa ; PRIS VI.5.3.c ; ADR-0021 |
 | Recherche d'une empreinte (SHA-256, SHA-1) sur VirusTotal, disponible par défaut, clé d'API par utilisateur : depuis une pièce, une preuve externe, une alerte ou une saisie ; jamais d'envoi de fichier ; chaque recherche tracée. **Dérogation à « aucun service externe »** | PDIS IV.2.1.q, PRIS IV.3.q, PRIS VI.5.3.d ; ADR-0022 |
 | Stockage objet S3 des pièces, chiffré avant envoi ; quarantaine en archive chiffrée | PRIS IV.3.q, VI.2.4 ; ADR-0019 |
-| Sauvegarde chiffrée et restauration vérifiée | PDIS IV.3.6 ; ADR-0015 |
+| Sauvegarde chiffrée et restauration vérifiée ; copie sur une autre machine et archivage continu de la base, en option | PDIS IV.3.6 ; ADR-0015, ADR-0048 |
+| Base avec réplica et plusieurs instances, en option | PDIS IV.5.1.e ; ADR-0048 |
 | Déploiement par conteneurs durci (un conteneur par service, profils, HTTPS dans les deux modes), matrice des flux | Fiche ANSSI-FT-082 R1 à R16 ; PDIS IV.3.8.d ; ADR-0023 |
