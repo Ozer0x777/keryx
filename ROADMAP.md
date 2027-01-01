@@ -3,7 +3,7 @@
 *In English: planned work for the next twelve months, in priority order. No date is promised; security fixes always
 come first (`SECURITY.md`).*
 
-État au 30/12/2026, version 0.22.0 publiée (architecture issue de l'audit de la 0.16.0 terminée, ADR-0041 à 0045) : analyse des
+État au 01/01/2027, version 0.23.0 publiée (architecture issue de l'audit de la 0.16.0 terminée, ADR-0041 à 0045) : analyse des
 tickets par un modèle de langage local et réglage des règles de détection Wazuh. Le portail séparé par client est livré, sur
 PostgreSQL depuis la 0.15.0. Les priorités viennent des retours d'usage, en premier lieu l'essai sur une préproduction
 Wazuh réelle (188 alertes reçues sur 188, 63 tickets). Une idée nouvelle se propose en issue ; un choix technique
@@ -27,8 +27,9 @@ rattrapage des alertes de Wazuh 4 dans l'indexeur (ADR-0049) et premiers lots de
 connexions robustes, `/readyz`, migrations sous verrou). Fait dans la 0.21.1 : un portail restauré d'une sauvegarde
 est rattrapé par la console (ADR-0048, section 16.4). Fait dans la 0.22.0 : interface de l'équipe refondue
 (ADR-0050 à 0053), sauvegarde horaire, numérotation après une restauration, garde-fou des rafales et lot 3 (archivage
-continu de la base). Suite de la haute disponibilité, dans l'ordre décidé le 24/12/2026 (ADR-0048, section 16.3) :
-lot 7, lot 8, puis lot 6, et en dernier les lots 5 et 9.
+continu de la base). Fait dans la 0.23.0 : lots 5 à 10 de la haute disponibilité (limites par client, base avec réplica,
+plusieurs instances, fichier de déploiement), serveur Wazuh partagé (ADR-0056), page de notifications (ADR-0054). Reste :
+l'essai sur plusieurs machines réelles, avec coupure réseau et charge.
 
 ## 1. Aide au triage
 

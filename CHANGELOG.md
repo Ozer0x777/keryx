@@ -4,6 +4,17 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+## [0.23.0] : 2027-01-01
+
+Haute disponibilité en option, limites par client, nouvelle page de notifications.
+
+**À lire avant la mise à jour** : migrations 0051 à 0057, appliquées par le service `migrations` du kit. Relancer `./install.sh`.
+- **Courte coupure** : l'image de PostgreSQL est reconstruite (même version, 16.16), la base redémarre. Sauvegarder avant.
+- **Limite d'alertes partagée** : les clés d'API d'un même client partagent 600 alertes par minute. L'Admin la règle par client.
+- **Managers Wazuh 4** : recopier `custom-keryx.py` pour profiter de l'envoi par lots. L'ancien script continue de marcher.
+- **`KERYX_SECRET_KEY`** : Keryx refuse maintenant de démarrer avec une clé qui n'est pas celle de la base.
+- **Haute disponibilité** : essayée sur une seule machine, jamais sur plusieurs. Rien ne change pour une installation simple.
+
 ### Ajouté
 
 - **Débit d'alertes par client** (ADR-0048, section 20) : 600 alertes par minute et par client, réglable par l'Admin, avec une part
@@ -13,7 +24,6 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
   vide sa file d'attente par lots de 50 ; recopier `custom-keryx.py` sur les managers pour en profiter.
 - **Clôture groupée en false positive** (ADR-0048, section 22) : jusqu'à 200 tickets avec un seul motif, depuis la file. Les tickets
   High ou Critical et les équipements sensibles ou vitaux sont refusés et se traitent un par un.
-
 - **« À approfondir »** (ADR-0055) : quatrième choix de la qualification, pour un ticket que l'analyste n'arrive pas à trancher. Note
   interne obligatoire, ticket toujours ouvert, échéance qui court, tuile dédiée dans la file. Un vrai verdict reste exigé pour
   répondre ou clore ; le client voit « En évaluation ». API : `approfondir` sur `GET /api/v1/tickets`. Migration 0053.
