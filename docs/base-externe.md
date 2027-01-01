@@ -23,8 +23,9 @@ synchronous_standby_names = 'replica'
 
 `synchronous_commit = local` est indispensable : sans lui, la perte du réplica bloque toutes les écritures de Keryx.
 
-Dans `pg_hba.conf`, seules les machines utiles : l'hôte de Keryx sur la base `keryx`, et l'autre serveur pour la réplication
-(`hostssl replication …`). Créer le rôle `keryx` (propriétaire, droit `CREATEROLE`) et la base `keryx` ; le kit crée lui-même
+Dans `pg_hba.conf`, seules les machines utiles, en `hostssl` et `scram-sha-256` : l'hôte de Keryx sur la base `keryx`, et l'autre
+serveur pour la réplication (`hostssl replication …`). Chiffrer le disque des deux serveurs : Keryx ne chiffre pas le contenu des
+tickets en base. Créer le rôle `keryx` (propriétaire, droit `CREATEROLE`) et la base `keryx` ; le kit crée lui-même
 le rôle applicatif `keryx_app`.
 
 Le réplica se crée avec `pg_basebackup`, sous le nom déclaré plus haut :

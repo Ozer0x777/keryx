@@ -4,6 +4,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+### Documentation
+
+- Sauvegarde, PostgreSQL et haute disponibilité remis à jour pour la 0.23.0 : guide avec un tableau pour choisir, tableau de ce qui a
+  été essayé ou non, liste des contrôles de sécurité de la base et des sauvegardes (`docs/securite.md`, section 7), menaces sur les
+  sauvegardes et sur le lien avec la base, flux d'une base hors du kit, dossier d'homologation.
+
 ## [0.23.0] : 2027-01-01
 
 Haute disponibilité en option, limites par client, nouvelle page de notifications.

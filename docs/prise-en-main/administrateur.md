@@ -37,10 +37,18 @@ Pour essayer avant de brancher Wazuh : `keryx demo` (client DEMO, dix incidents 
 - **Nouveau client** : y affecter aussi les managers qui suivent tous les clients. Un manager qui n'est pas affecté
   à tous les clients ne modifie plus la table MITRE ni les modèles de réponse communs (ADR-0041) ; il garde les
   modèles propres à ses clients.
-- Sauvegardes : `keryx backup` (chiffrée), et vérification de la chaîne d'audit : `keryx verify-audit`.
+- **Sauvegardes** : avec le profil `sauvegarde` du kit, une archive chiffrée par heure. Vérifier que le conteneur est `healthy`
+  (`docker compose ps`), que la copie arrive bien sur une autre machine (`KERYX_BACKUP_COPIE`), et essayer une restauration chaque
+  trimestre ([`../guide-haute-disponibilite.md`](../guide-haute-disponibilite.md), section 1.6). Sans le kit : `keryx backup`.
+- Journal d'audit : vérifié chaque jour par Keryx, résultat dans « État du système » ; à la demande, `keryx verify-audit`.
+- **Plusieurs instances** (facultatif) : la ligne « Instances » de « État du système » passe au rouge quand deux instances n'ont pas
+  les mêmes réglages ([`../plusieurs-instances.md`](../plusieurs-instances.md)).
+- **Machine ou base perdue** : [`../reprise-autre-site.md`](../reprise-autre-site.md) ; base avec réplica :
+  [`../base-externe.md`](../base-externe.md), section 5.
 
 ## À ne pas faire
 
 - Ne pas créer de compte partagé ; un compte par personne.
 - Ne pas exporter de variable `KERYX_…` dans le terminal pour changer un réglage du kit Docker : modifier `.env`.
 - Ne pas perdre `KERYX_SECRET_KEY` (fichier `.env`) : sans elle, les secrets chiffrés et les sauvegardes sont perdus.
+  En garder une copie hors de la machine, à part des sauvegardes. Keryx refuse de démarrer avec une autre clé que celle de la base.

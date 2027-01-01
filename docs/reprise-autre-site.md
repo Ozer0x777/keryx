@@ -12,7 +12,7 @@ L'ensemble du déroulé ci-dessous n'a pas encore été rejoué sur une seconde 
 | Élément | Où | Sans lui |
 |---|---|---|
 | Archives `keryx-*.kxb` | Partage d'une autre machine (`KERYX_BACKUP_COPIE`), et une copie que le site principal ne peut pas effacer | Tout est perdu |
-| `deploy/docker/.env` | Coffre, jamais à côté des archives | Archives illisibles (`KERYX_SECRET_KEY`) |
+| `deploy/docker/.env` | Coffre, jamais à côté des archives | Archives illisibles (`KERYX_SECRET_KEY`), dépôt de l'archivage continu aussi (`KERYX_ARCHIVE_CLE`) |
 | `certs/`, `synchro/`, `confiance/` | Copie chiffrée | Certificats à refaire, portails à raccorder de nouveau |
 | Base de Keycloak (profil `sso`) | Copie chiffrée à la source, en zone d'administration | Comptes et seconds facteurs à recréer |
 | Pièces sur Garage (profil `objets`) | Réplication de Garage | Pièces perdues : elles ne sont pas dans l'archive |

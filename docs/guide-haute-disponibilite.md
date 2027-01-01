@@ -1,15 +1,24 @@
 # Guide de haute disponibilité
 
-Ce guide accompagne l'ADR-0048 (`docs/adr/0048-haute-disponibilite.md`), qui est une **proposition**. Il dit ce
-qu'un exploitant peut faire aujourd'hui avec la version 0.21.0, et ce qui demande les lots de l'ADR. Rien ici n'est
-une garantie de Keryx : la haute disponibilité n'est ni conçue ni testée dans le produit.
+Ce guide aide à choisir et à exploiter la sauvegarde, la base PostgreSQL et la redondance de Keryx. Il est à jour de la
+version 0.23.0. Décisions et essais : ADR-0048 (`docs/adr/0048-haute-disponibilite.md`).
 
-La version 0.21.0 livre trois lots de l'ADR (section 15) : les connexions à la base se rétablissent seules après
-une coupure (lot 1), `/readyz` dit si l'instance peut servir (lot 2), et deux migrations lancées ensemble ne se
-gênent plus (lot 4). La règle de mise à jour est dans `docs/exploitation.md`, « Mise à jour et migrations ».
+**Ce que Keryx fournit, et ce qu'il ne garantit pas.** Tout ce qui suit est facultatif : une installation simple reste sur une
+machine. Les options ont été essayées avec de vrais processus arrêtés brutalement, mais **sur une seule machine** : ni plusieurs
+machines réelles, ni une coupure réseau entre elles, ni la tenue en charge. La bascule de la base est manuelle.
 
-Chaque procédure porte une mention : **[essayé]** (rejouée pour cette étude, le 24/12/2026, sur un poste, avec
-PostgreSQL 18.7 hors conteneur), **[existant]** (commande déjà documentée dans le dépôt), **[proposé]** (non
+| Niveau | Ce qu'il apporte | Ce qu'il faut | Mode d'emploi |
+|---|---|---|---|
+| 1 | Repartir après la perte de la machine, en perdant 2 h au plus | Profil `sauvegarde`, copie sur une autre machine | Section 1.2, `docs/reprise-autre-site.md` |
+| 1, avec archivage | Revenir à un instant choisi, en perdant 15 min au plus | Un partage d'une autre machine | `docs/archivage-continu.md` |
+| 2 | La base survit à la perte de son serveur | Deux serveurs PostgreSQL | Section 2, `docs/base-externe.md` |
+| 3 | Keryx survit à la perte d'une API ou d'un worker | Le niveau 2, un stockage objet, deux machines pour Keryx | `docs/plusieurs-instances.md` |
+
+**Par où commencer** : le niveau 1, toujours. C'est lui qui sauve d'une erreur, d'une base abîmée ou d'un site perdu ; les niveaux 2 et
+3 ne font que réduire la durée d'une panne. `docs/deploiement-fichier.md` décrit les machines et les contrôle avant l'installation.
+
+Chaque procédure porte une mention : **[essayé]** (rejouée sur un poste : le 24/12/2026 avec
+PostgreSQL 18.7 hors conteneur, ou plus tard quand une date est donnée), **[existant]** (commande déjà documentée dans le dépôt), **[proposé]** (non
 essayé, à valider sur vos machines), **[doc]** (fait lu dans une documentation officielle, citée dans l'ADR).
 
 Deux mots reviennent :
@@ -37,13 +46,15 @@ Le référentiel PDIS demande trois volets (IV.3.6.a) et un dispositif de sauveg
 | Systèmes | Version du kit et des images | Dépôt, `KERYX_VERSION`, images épinglées par empreinte | Noter la version ; garder les images dans un registre interne |
 | Systèmes | Machine hôte | Hyperviseur ou système | Image de la machine, ou procédure d'installation rejouable |
 
-### 1.2 Étape A : possible aujourd'hui, sans développement
+### 1.2 Étape A : sauvegarde horaire, copiée ailleurs
 
 Objectifs publiés (ADR-0048, section 14, décision 1) : perte de deux heures au plus (sauvegarde horaire, plus le
 délai de la copie hors machine) et reprise en un jour ouvré. La perte réelle dépend de l'intervalle choisi.
 
 1. Activer le profil `sauvegarde` : une sauvegarde par heure ; par défaut, 48 archives et une par jour pendant 14 jours depuis la
-   0.22 [existant].
+   0.22 [existant]. Sur une installation existante : ajouter `sauvegarde` à `COMPOSE_PROFILES` dans `.env`, puis relancer
+   `./install.sh`. La première archive part au démarrage du conteneur, qui devient `unhealthy` si aucune sauvegarde (ou aucune
+   copie demandée) ne réussit pendant deux intervalles.
 
 2. Copier les archives hors de la machine : monter sur l'hôte un partage de la machine de sauvegarde, puis donner son
    chemin à `install.sh` ou l'écrire dans `.env` et relancer le script [essayé par les tests du script, pas sur un
@@ -324,7 +335,7 @@ raisonnement.
   Pendant l'essai, le primaire a été arrêté sous charge et le réplica promu : les deux instances de Keryx se sont
   reconnectées seules, aucune alerte acquittée n'a été perdue ni doublée, la chaîne d'audit est restée intègre.
   Depuis la 0.21.0 (lot 1), chaque connexion est contrôlée avant de servir : la requête qui suit une coupure ne
-  finit plus en erreur 500 [essayé sur un redémarrage de la base, pas sur une bascule]. Une requête en cours au
+  finit plus en erreur 500 [essayé sur un redémarrage de la base, puis sur une bascule sous charge le 31/12/2026]. Une requête en cours au
   moment de la coupure échoue toujours : l'émetteur la renvoie. Écrire un seul
   port, après le dernier hôte : la forme `bd-1:5432,bd-2:5432` est refusée par SQLAlchemy [essayé à la relecture,
   sans réseau]. Avec deux ports différents, employer la forme
@@ -342,7 +353,7 @@ raisonnement.
 - **Réplication asynchrone avec deux PostgreSQL** (ADR-0048, section 14, décisions 2 et 3) : en synchrone, la
   perte de l'unique réplica bloquerait toutes les écritures. Une panne du primaire peut donc perdre les dernières
   transactions validées. Les alertes perdues sont relues par le rattrapage (Wazuh 4 avec indexeur, ADR-0049) ou
-  par le curseur (Wazuh 5) ; un numéro de ticket déjà notifié peut, lui, être réattribué. Le
+  par le curseur (Wazuh 5) ; un numéro de ticket déjà notifié serait, lui, réattribué sans `keryx apres-bascule`. Le
   réplica est déclaré synchrone mais `synchronous_commit = local` partout, et seule une « barrière de sortie »
   attend le réplica, avec un délai borné, avant chaque envoi vers l'extérieur ; `keryx apres-bascule` avance la
   numérotation après une bascule (ADR-0048, section 24) [essayé].
@@ -528,11 +539,11 @@ topologie A dépendent de l'exercice de restauration.
 |---|---|---|---|
 | Un conteneur ou un processus de Keryx s'arrête | Redémarré par Docker : quelques secondes. Rien de perdu | Idem | Idem (niveau 3 : l'autre instance sert) |
 | Le worker s'arrête en plein travail | Notifications et synchronisation reprennent à son redémarrage. Reprise des envois interrompus par la boîte d'envoi | Idem | Idem (niveau 3 : l'autre worker reprend à l'échéance du bail, 2 min au plus) |
-| L'hôte de l'API tombe | Service arrêté. Restauration sur la machine 2 : RTO de l'exercice (un jour ouvré publié). Perte : jusqu'à 2 h (étape A) ou 15 min (étape B) | Console redémarrée sur un autre nœud : environ 2 min. Rien de perdu : les données sont en base et sur Garage | Idem (niveau 3 : l'adresse virtuelle passe à l'autre machine, durée non mesurée) |
-| Le PostgreSQL primaire tombe | Comme la ligne précédente | Bascule vers le réplica : durée non mesurée, visée sous 5 min. Réplication asynchrone : les dernières transactions validées peuvent être perdues ; alertes relues par le rattrapage ou le curseur ; `keryx apres-bascule` au lot 8 | Bascule par Patroni. Quorum synchrone : aucune action humaine acquittée perdue ; les dernières alertes ingérées (en `local`) peuvent l'être, relues par le rattrapage ou le curseur |
+| L'hôte de l'API tombe | Service arrêté. Restauration sur la machine 2 : RTO de l'exercice (un jour ouvré publié). Perte : jusqu'à 2 h (étape A) ou 15 min (étape B) | Console redémarrée sur un autre nœud : environ 2 min. Rien de perdu : les données sont en base et sur Garage | Idem (niveau 3 : l'adresse virtuelle passe à l'autre machine, en 15 s environ avec l'exemple de keepalived, non essayé) |
+| Le PostgreSQL primaire tombe | Comme la ligne précédente | Bascule vers le réplica : durée non mesurée, visée sous 5 min. Réplication asynchrone : les dernières transactions validées peuvent être perdues ; alertes relues par le rattrapage ou le curseur ; lancer `keryx apres-bascule` | Bascule par Patroni. Quorum synchrone : aucune action humaine acquittée perdue ; les dernières alertes ingérées (en `local`) peuvent l'être, relues par le rattrapage ou le curseur |
 | Un disque de la base est perdu | Restauration complète : heures | Le réplica prend le relais ; reconstruire l'autre | Idem |
 | La base est corrompue ou une table est effacée par erreur | Restauration à un instant : heures ; perte selon l'instant choisi | **La redondance n'aide pas** : le réplica a la même erreur. Restauration à un instant depuis le dépôt : heures | Idem |
-| Un nœud Garage tombe | Sans objet (pièces sur disque) | La grappe Garage continue de lire et d'écrire [doc]. Keryx aussi, seulement si son adresse de stockage suit les nœuds vivants (ADR-0048, A16) | Idem |
+| Un nœud Garage tombe | Sans objet (pièces sur disque) | La grappe Garage continue de lire et d'écrire [doc]. Keryx aussi, si `KERYX_S3_ENDPOINT` donne l'adresse des trois nœuds : 20 s pour la première lecture, puis sans délai [essayé sur une machine] | Idem |
 | Keycloak tombe | Connexions SSO impossibles ; l'Admin garde la connexion locale | Redémarré : 2 min | Pas de redémarrage automatique (zone d'administration sans grappe, 3.4) : comme la topologie A |
 | ClamAV tombe | Les pièces déposées sont gardées avec la mention « non analysée » (`keryx/attachments.py:253`) [lu] | Idem | Idem |
 | L'hôte d'un portail tombe | Sans objet | Portail redémarré : 2 min. La console rattrape, y compris sur une copie plus ancienne de son disque (ZFS) : comptes dont un secret a changé depuis à réactiver | Pas de redémarrage automatique (zone d'échange sans grappe) : reprise manuelle sur l'autre hôte, comme la ligne suivante |
@@ -549,21 +560,20 @@ Trois lectures de ce tableau :
 - le plus gros gain vient du niveau 1 fait sérieusement : sans lui, toute panne d'hôte coûte une journée ;
 - la clé maîtresse est le seul point que rien ne redonde : la garder en deux lieux sûrs.
 
-## 4. Ce qui n'a pas été essayé
+## 4. Ce qui a été essayé, et ce qui ne l'a pas été
 
-- Le kit Docker réparti sur plusieurs machines, et les commandes `docker compose` de la section 1.6.
-- pgBackRest, Patroni, etcd, Garage à trois nœuds, Keycloak redondant, deux Caddy : décrits d'après leur
-  documentation, jamais montés pour cette étude.
-- Proxmox VE : aucune grappe n'a été montée. Les chiffres viennent de sa documentation (version 9.3.1).
-- La restauration à un instant avec des portails en service, et la rupture du journal qu'elle provoque.
-- Une panne d'hôte où les connexions à la base restent ouvertes sans réponse.
-- Toute mesure de durée sur une base de taille réelle.
-- Une adresse de stockage objet devant trois nœuds Garage, et le débit de Keryx en réplication synchrone.
+| Sujet | Essayé, sur une seule machine | Pas essayé |
+|---|---|---|
+| Sauvegarde et restauration | `keryx backup` et `keryx restore`, à chaque modification (intégration continue) | Le déroulé complet sur une seconde machine ; la copie vers un partage NFS ou SMB réel |
+| Archivage continu | Kit jetable, 28/12/2026 : exercice et restauration à un instant | Une base volumineuse ; une seconde machine ; des portails en service |
+| Coupure de la base | Redémarrage sous l'application, `/readyz` base arrêtée, migrations simultanées | Un hôte qui disparaît sans fermer ses connexions |
+| Base avec réplica | Bascule sous charge ; primaire du kit tué, service revenu en 3 s (31/12/2026) | Deux machines, une vraie coupure réseau, Patroni, etcd |
+| Stockage objet | Un nœud Garage sur trois tué (31/12/2026) | Trois nœuds sur trois sites |
+| Plusieurs instances | Deux API et deux workers, une API et un worker tués pendant 300 alertes : aucune perdue ni comptée deux fois | Deux machines, l'adresse virtuelle, un portail synchronisé par deux workers |
+| Hyperviseur | | Aucune grappe Proxmox VE montée : chiffres tirés de sa documentation (version 9.3.1) |
+| Sondes externes | `curl` sur `/readyz` | Prometheus, Uptime Kuma |
 
-Lots 1, 2 et 4 (0.21.0) : ont été essayés, dans la suite de tests du dépôt, le redémarrage de la base sous
-l'application, `/readyz` base arrêtée, et des migrations simultanées. N'ont pas été essayés : une bascule vers un
-réplica sur le réseau, la disparition d'un hôte sans fermeture des connexions, les sondes Prometheus et Uptime Kuma.
+Non mesurés, quel que soit le montage : la tenue en charge, et les durées sur une base de taille réelle. Les mesurer chez soi avant
+de les inscrire dans une convention de service (`docs/clauses-convention.md`).
 
-Relecture du 24/12/2026 : ont été rejoués, hors conteneur, la réponse de `/healthz` base arrêtée, l'erreur 500 après
-un redémarrage de la base (et son absence avec `pool_pre_ping`), deux migrations simultanées, la lecture de l'URL à
-plusieurs hôtes et la commande `keryx checkpoint`. Le détail est dans l'ADR-0048, sections 4 et 13.
+Le détail des essais est dans l'ADR-0048, sections 4, 13, 15, 18 et 24 à 27.
