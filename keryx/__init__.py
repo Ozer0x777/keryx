@@ -1,3 +1,3 @@
 """Keryx - gestion des incidents de sécurité alimentée par Wazuh."""
 
-__version__ = "0.22.0"
+__version__ = "0.23.0"
