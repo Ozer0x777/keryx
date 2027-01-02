@@ -72,7 +72,9 @@ def test_horodatage_piece_verification_et_telechargement(stamped_app, db, world,
     row.message = row.message[:-1] + ("0" if row.message[-1] != "0" else "1")
     db.commit()
     bad = a.post(f"/api/v1/timestamps/{tid}/verify").json()
-    assert bad["valid"] is False and "non valide" in bad["error"]
+    # Phrase de Keryx, jamais le texte de la bibliothèque (CWE-209)
+    assert bad["valid"] is False and bad["error"] == ("Token de timestamp non valide : signature, certificats, politique "
+                                                      "ou empreinte refusés.")
 
 
 def test_cloisonnement_et_droits(stamped_app, db, world, alert):

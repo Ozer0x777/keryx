@@ -21,6 +21,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session as DbSession
 
 from . import alerte_wazuh, astreinte, audit, portee
+from .alerte_wazuh import AlertRejected
 from .config import Settings
 from .db import verrouiller_ligne
 from .ids import as_utc, utcnow
@@ -161,7 +162,11 @@ def garder(db: DbSession, serveur_id: str, a: alerte_wazuh.Alerte, alerte, criti
 def remettre(db: DbSession, settings: Settings, ligne: AlerteAAttribuer, client: Tenant, acteur: str) -> IngestResult:
     """Fait entrer l'alerte chez son client par le chemin ordinaire, puis la retire de la liste, sauf si l'ingestion l'ignore
     (threshold d'entrée relevé depuis) : elle n'existerait plus nulle part. Transaction de l'appelant, ligne verrouillée."""
-    resultat = ingest_alert(db, settings, client, json.loads(ligne.payload), actor=acteur)
+    try:
+        alerte = json.loads(ligne.payload)
+    except (ValueError, RecursionError):
+        raise AlertRejected("Alerte illisible en base : elle ne peut pas être attribuée, seulement écartée.") from None
+    resultat = ingest_alert(db, settings, client, alerte, actor=acteur)
     if resultat.status == "ignored":
         return resultat
     audit.record(db, acteur, "alerte.attribuee", "tenant", client.key, client.id,

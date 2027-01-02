@@ -307,6 +307,8 @@ def manager_partage(db: DbSession, t: Tenant) -> str | None:
         return "Manager Wazuh non déclaré dédié à ce client dans la Politique."
     if t.wazuh_api_group:
         return "Un groupe d'agents est déclaré pour ce client (page Endpoints) : son manager sert plusieurs clients."
+    if t.wazuh_api_conflit:
+        return "Un autre client est relevé sur le même manager Wazuh, sous une autre adresse."
     if t.wazuh_api_url and db.scalar(select(func.count()).select_from(Tenant).where(
             Tenant.id != t.id, Tenant.wazuh_api_url == t.wazuh_api_url)):
         return "Un autre client est relevé sur la même API de manager Wazuh."

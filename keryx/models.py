@@ -174,6 +174,12 @@ class Tenant(Base):
     wazuh_manager_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
     wazuh_agents_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     wazuh_agents_error: Mapped[str | None] = mapped_column(String(300), nullable=True)   # dernier échec du relevé, vide si réussi
+    # Autre client relevé sur le même manager sous une autre adresse (ADR-0056) : plus aucun relevé tant que dure ce
+    # conflit. Identifiant seul, sans clé étrangère : il ne doit ni empêcher ni suivre la destruction de l'autre client.
+    wazuh_api_conflit: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Empreintes des agents de ce manager, gardées au constat : les parcs sont effacés, la preuve non. Un troisième client
+    # du même manager est ainsi reconnu. Vidées quand l'adresse de ce client change.
+    wazuh_api_preuves: Mapped[list | None] = mapped_column(JSON, nullable=True, deferred=True)
     # Le dernier relevé a pu lire le dernier événement de chaque agent dans l'indexeur (sinon « silencieux » n'a pas de sens).
     wazuh_events_ok: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     # Wazuh 4 et 5 en même temps (ADR-0047). Version de Wazuh du client : choix du manager d'équipe dans la Politique

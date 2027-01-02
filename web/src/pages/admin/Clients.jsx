@@ -113,7 +113,8 @@ function WazuhApiSettings({ client, v, set }) {
     <>
       <h3>{tr("Endpoints")} <span className="muted small">({state})</span></h3>
       <p className="muted small">{tr("État, version et disponibilité des agents de ce client, lus dans l'API du manager Wazuh. Keryx n'agit jamais sur Wazuh. Le client voit ses endpoints sur son portail.")}</p>
-      {client.wazuh_agents_error && <p className="error small" role="alert">{client.wazuh_agents_error}</p>}
+      {client.wazuh_agents_error && <p className="error small" role="alert">{tr(client.wazuh_agents_error)}</p>}
+      {client.wazuh_api_conflit && <p className="error small">{tr('Autre client sur ce manager : {client}.', { client: client.wazuh_api_conflit })}</p>}
       <div className="grid2">
         <label>{tr("Adresse de l'API du manager Wazuh (HTTPS)")}
           <input className="mono" value={v.apiUrl} maxLength={300} spellCheck={false} placeholder="https://manager.exemple:55000"

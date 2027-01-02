@@ -17,6 +17,7 @@ from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session as DbSession
+from sqlalchemy.orm import object_session
 
 from . import analyse_llm, audit, boite_envoi, controle_audit, export_audit, inbox, instances, limites, notify, portee, projection, security
 from . import serveurs
@@ -25,11 +26,11 @@ from . import wazuh_agents as wa
 from . import wazuh_findings, wazuh_rattrapage
 from . import wazuh_context as wz
 from .config import mode_taches
-from .db import ecart_horloge_ms
+from .db import ecart_horloge_ms, serialize_writes
 from .ids import as_utc, rfc3339, utcnow
 from .mitre import valid_technique
 from .models import (NOM_SERVICE_LLM, ROLE_SERVICE_LLM, ROLES, ApiKey, Attachment, AuditEntry, MitreMapping, Notification, ServeurPartage, Session,
-                     Tenant, Ticket, User, WazuhAgent, WebAuthnCredential)
+                     Tenant, Ticket, User, WebAuthnCredential)
 
 SILENT_KEY_HOURS = 24
 
@@ -401,6 +402,11 @@ def register(app, ctx) -> None:
             return dict(db.execute(select(Attachment.tenant_id, func.sum(Attachment.size)).where(
                 Attachment.storage_name.is_not(None), Attachment.lifecycle != "detruit").group_by(Attachment.tenant_id)).all())
 
+    def cle_du_conflit(t: Tenant) -> str | None:
+        """Client relevé sur le même manager Wazuh sous une autre adresse : nommé à l'Admin seul, qui doit corriger."""
+        autre = object_session(t).get(Tenant, t.wazuh_api_conflit) if t.wazuh_api_conflit else None
+        return autre.key if autre else None
+
     def client_view(t: Tenant, tickets: int = 0, pieces: int | None = None) -> dict:
         return {"key": t.key, "name": t.name, "contact_emails": t.contact_emails or [],
                 "contacts_criticite": t.contacts_criticite or {},
@@ -426,6 +432,7 @@ def register(app, ctx) -> None:
                 "wazuh_regles_credentials_set": bool(t.wazuh_regles_user and t.wazuh_regles_password),
                 "wazuh_regles_accord": t.wazuh_regles_accord,
                 "wazuh_agents_polled_at": rfc3339(t.wazuh_agents_polled_at), "wazuh_agents_error": t.wazuh_agents_error,
+                "wazuh_api_conflit": cle_du_conflit(t),
                 # Wazuh 5 (ADR-0047) : version retenue pour ce client et état de la lecture de ses findings.
                 "wazuh_version": wz.version_wazuh(t), "wazuh_manager_version": t.wazuh_manager_version,
                 "wazuh5": {**wazuh_findings.etat(t), "intervalle_s": settings.wazuh5_poll_s},
@@ -444,6 +451,10 @@ def register(app, ctx) -> None:
             t.wazuh_api_user = t.wazuh_api_password = None
             credentials = "effaces"
         previous_url, previous_group = t.wazuh_api_url, t.wazuh_api_group
+        if ("wazuh_api_url" in sent and (body.wazuh_api_url or "").strip() != (t.wazuh_api_url or "")) \
+                or ("wazuh_api_group" in sent and (body.wazuh_api_group or "").strip() != (t.wazuh_api_group or "")):
+            serialize_writes(db, wa.VERROU_PARC)      # jamais pendant l'écriture d'un relevé
+            db.refresh(t, ["wazuh_api_conflit", "wazuh_api_preuves"])      # un relevé a pu les écrire depuis la lecture de la fiche
         if "wazuh_api_group" in sent:
             t.wazuh_api_group = wa.validate_group(body.wazuh_api_group) if (body.wazuh_api_group or "").strip() else None
         if "wazuh_api_url" in sent:
@@ -475,7 +486,14 @@ def register(app, ctx) -> None:
             # Autre manager (ou plus aucun) : les numéros d'agent ne désignent plus les mêmes machines. L'état courant est
             # effacé ; l'historique reste, rattaché à son manager d'origine, et n'est plus mêlé au nouveau.
             with portee.systeme(db, "API Wazuh du client changée : état du parc effacé", ecriture=True):
-                db.execute(delete(WazuhAgent).where(WazuhAgent.tenant_id == t.id))
+                wa.effacer_parc(db, t.id)
+            # Conflit de manager (ADR-0056) : levé pour ce client, et pour l'autre si l'adresse est maintenant la même. Sinon
+            # l'autre reste arrêté : les agents de celui-ci sont peut-être encore sur son manager (routes_parc.conflit_connu).
+            if t.wazuh_api_url:
+                for autre in db.scalars(select(Tenant).where(Tenant.wazuh_api_conflit == t.id, Tenant.wazuh_api_url == t.wazuh_api_url)
+                                        .execution_options(populate_existing=True)).all():
+                    autre.wazuh_api_conflit = autre.wazuh_agents_error = None
+            t.wazuh_api_conflit = t.wazuh_api_preuves = None
             t.wazuh_manager_version = t.wazuh_agents_polled_at = None
             t.wazuh_events_ok = False
             serveurs.rattacher(db, t.wazuh_api_url)
@@ -695,6 +713,7 @@ def register(app, ctx) -> None:
             wazuh_rattrapage.activer(db, t, body.rattrapage_wazuh4, user.username)
             changed.append("rattrapage_wazuh4")
             details["rattrapage_wazuh4"] = bool(t.rattrapage_actif)
+        db.flush()      # ligne du client avant le verrou du journal : ordre commun (db.verrouiller_ligne)
         audit.record(db, user.username, "client.update", "tenant", t.key, t.id, details)
         commit(db)
         return client_view(t)

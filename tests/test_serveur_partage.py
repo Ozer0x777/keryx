@@ -7,6 +7,7 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, text
+from sqlalchemy.exc import OperationalError
 
 from keryx import audit, portee, retention, restitution, serveurs
 from keryx.ids import utcnow
@@ -459,3 +460,73 @@ def test_conservation_et_destruction_d_un_client(app, db, world, settings, parta
     db.commit()
     assert comptes["alertes_a_attribuer"] == 1 and _attente(db) == []
     assert db.scalars(select(ServeurPartage)).one().clients == _tenant(db, "DELTA").id
+
+
+# ---------------------------------------------------------------- une alerte en échec ne cache pas le sort des autres
+def _attribuer(app, db, ids, client="DELTA"):
+    return login(app, db, "manager").post("/api/v1/a-attribuer/attribuer", json={"ids": ids, "client": client})
+
+
+@pytest.mark.parametrize("erreur,detail", [(RuntimeError("MARQUEUR"), "Erreur interne."),
+                                           (OperationalError("SELECT MARQUEUR", {}, Exception("MARQUEUR")), "Base indisponible : réessayer.")])
+def test_echec_au_milieu_d_un_lot_rend_le_sort_de_chaque_alerte(app, db, world, partage, monkeypatch, erreur, detail):
+    ids = [_un(app, db, partage, i) for i in ("m1", "m2", "m3")]
+    vrai, appels = serveurs.remettre, []
+
+    def remettre(*a):
+        appels.append(1)
+        if len(appels) == 2:
+            raise erreur
+        return vrai(*a)
+
+    monkeypatch.setattr(serveurs, "remettre", remettre)
+    r = _attribuer(app, db, ids)
+    assert r.status_code == 200 and "MARQUEUR" not in r.text
+    items = r.json()["items"]
+    base = isinstance(erreur, OperationalError)
+    assert [x["status"] for x in items] == (["created", "echec", "echec"] if base else ["created", "echec", "merged"])
+    assert items[1]["detail"] == detail and len(_attente(db)) == (2 if base else 1)
+    assert audit.verify_chain(db) == (True, None)
+
+
+def test_base_indisponible_des_la_premiere_alerte_503(app, db, world, partage, monkeypatch):
+    ids = [_un(app, db, partage, "m1")]
+
+    def remettre(*a):
+        raise OperationalError("SELECT 1", {}, Exception("x"))
+
+    monkeypatch.setattr(serveurs, "remettre", remettre)
+    assert _attribuer(app, db, ids).status_code == 503 and len(_attente(db)) == 1
+
+
+def test_alerte_illisible_en_base_ne_ferme_pas_la_liste(app, db, world, partage):
+    a, b = _un(app, db, partage, "m1"), _un(app, db, partage, "m2")
+    db.rollback()
+    db.get(AlerteAAttribuer, a).payload = "{abîmé"
+    db.commit()
+    m = login(app, db, "manager")
+    vues = {x["id"]: x["alerte"] for x in m.get("/api/v1/a-attribuer").json()["items"]}
+    assert vues[a] is None and vues[b]["id"] == "m2"
+    items = _attribuer(app, db, [a, b]).json()["items"]
+    assert sorted(x["status"] for x in items) == ["created", "refusee"]
+    assert m.post("/api/v1/a-attribuer/ecarter", json={"ids": [a], "motif": MOTIF}).json() == {"ecartees": 1}
+
+
+def test_connexion_perdue_pendant_la_validation_resultat_incertain(app, db, world, partage, monkeypatch):
+    ids = [_un(app, db, partage, i) for i in ("m1", "m2")]
+    vrai = serveurs.remettre
+
+    def remettre(s, *a):
+        r, valider = vrai(s, *a), s.commit
+
+        def commit():
+            valider()
+            raise OperationalError("COMMIT", {}, Exception("MARQUEUR"))
+        s.commit = commit
+        return r
+
+    monkeypatch.setattr(serveurs, "remettre", remettre)
+    r = _attribuer(app, db, ids)
+    assert r.status_code == 200 and "MARQUEUR" not in r.text
+    assert [x["detail"] for x in r.json()["items"]] == ["Résultat incertain : recharger la liste.", "Base indisponible : réessayer."]
+    assert len(_attente(db)) == 1

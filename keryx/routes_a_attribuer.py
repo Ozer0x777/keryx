@@ -7,10 +7,13 @@ sauf celle du système, que chaque route annonce avec son motif. [PDIS IV.3.8.g 
 from __future__ import annotations
 
 import json
+import logging
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm import Session as DbSession
 from starlette.background import BackgroundTask
 from fastapi.responses import JSONResponse
@@ -24,6 +27,15 @@ from .models import ServeurPartage, Tenant, User
 from .notify import immediat, send_pending
 
 MIN_MOTIF = 10
+log = logging.getLogger("keryx.serveurs")
+
+
+def _alerte(payload: str):
+    """Alerte d'origine, ou None si la ligne est abîmée : elle ne doit pas fermer toute la liste."""
+    try:
+        return json.loads(payload)
+    except (ValueError, RecursionError):
+        return None
 
 
 class AttribuerIn(BaseModel):
@@ -68,7 +80,7 @@ def register(app, ctx) -> None:
                      for s in {x[1] for x in rows}}
             items = [{"id": a.id, "recue_le": rfc3339(a.received_at), "serveur": s.name, "raison": a.raison, "criticite": a.criticite,
                       "rule": {"id": a.rule_id, "description": a.rule_description}, "agent": {"id": a.agent_id, "name": a.agent_name},
-                      "clients": choix[s.id], "alerte": json.loads(a.payload),
+                      "clients": choix[s.id], "alerte": _alerte(a.payload),
                       "ecartee": {"le": rfc3339(a.ecartee_at), "par": a.ecartee_par, "motif": a.ecartee_motif} if a.ecartee_at else None}
                      for a, s in rows]
         audit.record(db, user.username, "alertes.a_attribuer_lues", None, None, None, {"nombre": len(items)})
@@ -78,7 +90,7 @@ def register(app, ctx) -> None:
     @app.post("/api/v1/a-attribuer/attribuer")
     def attribuer(body: AttribuerIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         """Donne des alertes à un client : chacune suit alors le chemin ordinaire (ticket, regroupement, notifications). Une
-        transaction par alerte, un résultat par alerte ; `ignored` : sous le threshold d'entrée, elle reste dans la liste."""
+        transaction par alerte, un résultat par alerte, même si l'une échoue (`echec`, elle reste dans la liste) ; `ignored` : sous le threshold d'entrée, elle reste dans la liste."""
         miens = mes_clients(user)
         client = next((t for t in user.tenants if t.key == body.client.upper()), None)
         if client is None:
@@ -94,20 +106,38 @@ def register(app, ctx) -> None:
         out, notifs = [], []
         with portee.session_systeme(SessionLocal, "alertes à attribuer : attribution par un manager") as s:
             for ident in ids:
-                ligne = verrouiller_ligne(s, A, ident)
-                if ligne is None:          # traitée entre-temps par un autre manager ou par la reprise
-                    s.rollback()
-                    out.append({"status": "deja_traitee", "ticket": None})
-                    continue
+                validation = False
                 try:
+                    ligne = verrouiller_ligne(s, A, ident)
+                    if ligne is None:          # traitée entre-temps par un autre manager ou par la reprise
+                        s.rollback()
+                        out.append({"status": "deja_traitee", "ticket": None})
+                        continue
                     r = serveurs.remettre(s, settings, ligne, s.get(Tenant, client_id), acteur)
+                    envois = immediat(settings, [n.id for n in r.notifications if n.status in ("en_attente", "sans_destinataire")])
+                    resultat = {"status": r.status, "ticket": r.ticket.ref if r.ticket else None}
+                    validation = True
+                    commit(s)
                 except AlertRejected as exc:
                     s.rollback()
                     out.append({"status": "refusee", "ticket": None, "detail": str(exc)})
                     continue
-                notifs += immediat(settings, [n.id for n in r.notifications if n.status in ("en_attente", "sans_destinataire")])
-                out.append({"status": r.status, "ticket": r.ticket.ref if r.ticket else None})
-                commit(s)
+                except (OperationalError, PoolTimeoutError):
+                    if not out and not validation:
+                        raise          # base indisponible dès la première : 503, rien n'est attribué
+                    # Le manager doit savoir ce qui est déjà fait : les alertes restantes sont rendues en échec.
+                    log.exception("Attribution interrompue : base indisponible")
+                    if validation:     # perdue pendant la validation : Keryx ne sait pas si elle a abouti
+                        out.append({"status": "echec", "ticket": None, "detail": "Résultat incertain : recharger la liste."})
+                    out += [{"status": "echec", "ticket": None, "detail": "Base indisponible : réessayer."}] * (len(ids) - len(out))
+                    break
+                except Exception:  # noqa: BLE001 - une alerte en échec ne cache pas le sort des autres
+                    s.rollback()
+                    log.exception("Erreur interne sur une alerte à attribuer")
+                    out.append({"status": "echec", "ticket": None, "detail": "Erreur interne."})
+                    continue
+                notifs += envois
+                out.append(resultat)
         return JSONResponse({"items": out}, background=BackgroundTask(send_pending, SessionLocal, settings, notifs) if notifs else None)
 
     @app.post("/api/v1/a-attribuer/ecarter")
