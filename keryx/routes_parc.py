@@ -24,7 +24,7 @@ from sqlalchemy.orm import object_session
 from . import audit, portee
 from . import wazuh_agents as wa
 from . import wazuh_context as wz
-from .db import verrou_essaye
+from .db import serialize_writes, verrou_essaye, verrouiller_ligne
 from .ids import as_utc, rfc3339, utcnow
 from .ingest import AlertRejected, ingest_alert
 from .models import Tenant, Ticket, User, WazuhAgent, WazuhAgentEvent
@@ -84,10 +84,72 @@ def indexer_config(settings, box, tenant: Tenant, version: str | None = None) ->
     return wz.pour_version(cfg, version or wz.version_wazuh(tenant), wz.EVENTS_PATTERN, wz.groupes_des_autres(session, tenant))
 
 
+CONFLIT = ("Ce manager Wazuh sert déjà un autre client, sous une autre adresse : relevé arrêté pour ne pas mêler leurs "
+           "endpoints. Un Admin doit saisir la même adresse d'API pour les deux, avec un groupe d'agents par client.")
+CONFLIT_SEUL = ("Ce manager Wazuh a servi un autre client sous une autre adresse, et peut encore avoir ses agents : un Admin "
+                "doit donner un groupe d'agents à ce client, ou le manager d'équipe déclarer ce manager Wazuh dédié (Politique).")
+CHANGE = "Les réglages de l'API Wazuh ont changé pendant le relevé : réessayer."
+
+
+def _arreter(db: DbSession, t: Tenant, motif: str) -> None:
+    """Parc peut-être mêlé à celui d'un autre client : l'état courant est effacé, comme à un changement d'adresse."""
+    wa.effacer_parc(db, t.id)
+    t.wazuh_agents_polled_at, t.wazuh_events_ok, t.wazuh_agents_error = None, False, motif
+
+
+def conflit_connu(db: DbSession, tenant: Tenant) -> str | None:
+    """Motif d'arrêt tant que dure un conflit constaté. Les deux clients à la même adresse : levé, le groupe par client est
+    alors imposé. Un groupe changé ne suffit pas, l'autre client lirait encore tout. Si l'autre client est parti (détruit,
+    adresse retirée ou changée), ses agents sont peut-être toujours là : il faut un groupe, ou la déclaration « manager
+    dédié » faite après le constat, qui l'a retirée."""
+    if not tenant.wazuh_api_conflit:
+        return None
+    autre = db.get(Tenant, tenant.wazuh_api_conflit, populate_existing=True)
+    if autre is not None and autre.wazuh_api_url == tenant.wazuh_api_url:
+        tenant.wazuh_api_conflit = None
+        return None
+    motif = CONFLIT
+    if autre is None or not autre.wazuh_api_url or not autre.wazuh_api_conflit:
+        if tenant.wazuh_manager_dedie or (tenant.wazuh_api_group and tenant.wazuh_api_group != "default"):
+            tenant.wazuh_api_conflit = None
+            return None
+        motif = CONFLIT_SEUL
+    with portee.systeme(db, "même manager Wazuh sous deux adresses : parc effacé", ecriture=True):
+        _arreter(db, tenant, motif)
+    return motif
+
+
+def constater_conflit(db: DbSession, tenant: Tenant, snap: wa.Snapshot) -> bool:
+    """Même manager que d'autres clients, sous une autre adresse : tous les relevés s'arrêtent et les parcs sont effacés.
+    Sans cela, un client sans groupe verrait les machines des autres [PDIS IV.3.8.g ; ADR-0056]. Verrou wa.VERROU_PARC tenu."""
+    with portee.systeme(db, "même manager Wazuh sous deux adresses", ecriture=True):
+        autres = wa.memes_managers(db, tenant, snap)
+        if not autres:
+            return False
+        preuves = sorted(wa.empreintes(snap).union(*autres.values()))
+        clients = [tenant, *(verrouiller_ligne(db, Tenant, i) for i in autres)]
+        dedies = {t.id for t in clients if t.wazuh_manager_dedie}
+        for t in clients:
+            t.wazuh_api_conflit = clients[1].id if t is tenant else tenant.id
+            t.wazuh_api_preuves = preuves
+            t.wazuh_manager_dedie = False      # démenti par les faits
+            _arreter(db, t, CONFLIT)
+        db.flush()
+        for t in clients:
+            # Le nom de l'autre client n'est donné qu'à l'Admin (page Clients) : le journal d'un client ne le cite pas.
+            audit.record(db, "keryx", "parc.conflit_manager", "tenant", t.key, t.id, {
+                "motif": "meme_manager_autre_adresse", **({"declaration_dedie_retiree": True} if t.id in dedies else {})})
+    log.warning("Parc Wazuh : même manager sous plusieurs adresses, relevés arrêtés pour %s", ", ".join(t.key for t in clients))
+    return True
+
+
 def refresh_tenant(db: DbSession, settings, box, tenant: Tenant) -> dict:
     """Un relevé complet pour un client : agents par l'API, dernier événement par l'indexeur s'il est relié.
     Un échec est enregistré sur le client (message lisible) et renvoyé ; il ne lève pas."""
     now = utcnow()
+    if motif := conflit_connu(db, tenant):
+        return {"erreur": motif}
+    reglages = (tenant.wazuh_api_url, tenant.wazuh_api_group, tenant.wazuh_api_user)
     try:
         cfg = api_config(settings, box, tenant, db)
     except wz.ConfigError as exc:
@@ -105,6 +167,10 @@ def refresh_tenant(db: DbSession, settings, box, tenant: Tenant) -> dict:
             tenant.wazuh_manager_version = exc.manager_version
         log.warning("Parc Wazuh : relevé en échec pour %s (%s)", tenant.key, exc.reason)
         return {"erreur": tenant.wazuh_agents_error}
+    except Exception:  # noqa: BLE001 - réponse que Keryx n'a pas prévue : l'échec doit se voir sur la page Endpoints
+        log.exception("Parc Wazuh : relevé en échec pour %s", tenant.key)
+        tenant.wazuh_agents_error = "Le relevé a échoué sur une réponse inattendue de l'API du manager Wazuh (détail au journal du serveur)."
+        return {"erreur": tenant.wazuh_agents_error}
     events = None
     try:
         # La version vient d'être lue sur le manager : elle décide des index et des champs du dernier événement.
@@ -117,6 +183,18 @@ def refresh_tenant(db: DbSession, settings, box, tenant: Tenant) -> dict:
         log.warning("Parc Wazuh : dernier événement non lu pour %s (%s)", tenant.key, getattr(exc, "reason", exc))
     except Exception as exc:  # noqa: BLE001 - le parc reste utile sans le dernier événement
         log.warning("Parc Wazuh : dernier événement non lu pour %s (%s)", tenant.key, type(exc).__name__)
+    # Après les échanges réseau, un relevé à la fois jusqu'à la validation : deux clients d'un même manager relevés ensemble
+    # ne se verraient pas, et un conflit ou une adresse changés entre-temps seraient ignorés.
+    serialize_writes(db, wa.VERROU_PARC)
+    if verrouiller_ligne(db, Tenant, tenant.id) is None or reglages != (
+            tenant.wazuh_api_url, tenant.wazuh_api_group, tenant.wazuh_api_user):
+        return {"erreur": CHANGE}
+    if motif := conflit_connu(db, tenant):
+        return {"erreur": motif}
+    if constater_conflit(db, tenant, snap):
+        return {"erreur": CONFLIT}
+    if snap.agents:
+        tenant.wazuh_api_preuves = None      # le parc enregistré fait preuve à son tour ; un relevé vide ne prouve rien
     return wa.store(db, tenant, snap, events, now)
 
 

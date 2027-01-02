@@ -38,5 +38,20 @@
 - **Conséquences** : un agent nouveau attend le relevé suivant (5 minutes par défaut) avant que ses alertes aient un ticket. Un agent
   qui change de groupe garde son ancien client jusqu'au relevé suivant. Un manager affecté à tous les clients du serveur est
   nécessaire ; l'Admin est averti s'il n'y en a pas. La lecture directe des findings de Wazuh 5 reste réglée client par client.
-- **Limites** : un même manager saisi sous deux noms différents compte pour deux serveurs ; donner la même adresse à tous ses
-  clients. Entre le passage d'un agent à un autre client et le relevé suivant, ses alertes vont encore à l'ancien client. Essayé avec une API Wazuh simulée, pas avec un vrai manager partagé.
+- **Complément du 02/01/2027, un manager saisi sous deux adresses** : le groupe par client n'était exigé qu'entre clients à l'adresse
+  d'API identique, caractère pour caractère. Un manager saisi par son nom chez l'un et par son IP chez l'autre y échappait, et un
+  client sans groupe recevait les endpoints de l'autre. Keryx le reconnaît maintenant au relevé, à ses agents : même numéro, même nom
+  et même instant d'enregistrement chez deux clients, c'est le même enregistrement. Les relevés s'arrêtent, l'état courant des
+  parcs est effacé (l'historique reste), l'équipe est prévenue sans que l'autre client soit nommé, et l'Admin voit lequel
+  (`tenants.wazuh_api_conflit`, migration 0058). Des empreintes des agents sont gardées (`tenants.wazuh_api_preuves`) : un troisième
+  client du même manager est reconnu aussi. Le blocage tient jusqu'à ce que l'Admin donne la **même adresse** aux deux ; un
+  groupe changé ne suffit pas, l'autre client lirait encore tout. Si l'autre client est parti (détruit, adresse retirée ou changée),
+  ses agents sont peut-être toujours sur le manager : celui qui reste doit avoir un groupe, ou son manager être déclaré dédié dans la
+  Politique (le constat retire cette déclaration, il faut la refaire). Les empreintes sont vidées au premier relevé réussi non vide. L'écriture des parcs se fait un client à la fois (verrou consultatif), pour que deux premiers relevés
+  simultanés se voient. **Écarté** : comparer les adresses après résolution DNS (un même serveur s'écrit de bien des façons, et deux managers peuvent
+  partager l'adresse d'un proxy) ; comparer le nom d'hôte rendu par l'API (les images Docker de Wazuh ont toutes le même).
+- **Limites** : un manager saisi sous deux adresses n'est reconnu qu'au premier relevé où un même agent est lu chez les deux clients :
+  avec un groupe distinct chacun et aucun agent commun, rien n'est mêlé et rien n'est signalé. Un manager cloné avec ses agents est
+  pris pour le même : réenregistrer les agents de la copie. Un manager hostile qui annoncerait un agent d'un autre client (numéro, nom et
+  seconde d'enregistrement exacts) arrêterait le relevé des deux : Keryx préfère une page vide à un mélange. Le conflit n'arrête que le
+  relevé du parc : avec une clé d'ingestion par client, les alertes du manager vont toujours au client de la clé. Entre le passage d'un agent à un autre client et le relevé suivant, ses alertes vont encore à l'ancien client. Essayé avec une API Wazuh simulée, pas avec un vrai manager partagé.

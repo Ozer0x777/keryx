@@ -2,12 +2,15 @@
 indexeur : aucun de ces tests ne prouve la compatibilité avec un vrai Wazuh (champs, permissions)."""
 import csv
 import io
+import os
+import threading
 from datetime import datetime, timedelta
 
 import pytest
 from sqlalchemy import select
 
-from keryx import routes_parc
+from keryx import portee, routes_parc
+from keryx import wazuh_agents as wa
 from keryx.api import create_app
 from keryx.ids import utcnow
 from keryx.models import AuditEntry, Tenant, WazuhAgent, WazuhAgentEvent
@@ -462,3 +465,248 @@ def test_historique_lu_par_periode_meme_frise_que_tout_l_historique(papp, db, wo
         borne = wa.history_window(db, {acme.id: acme}, debut, now, "900")[(acme.id, "900")]
         assert len(borne) < len(tout)
         assert wa.timeline(borne, debut, now) == wa.timeline(tout, debut, now)
+
+
+# ---------------------------------------------------------------- même manager sous deux adresses (ADR-0056)
+def _autre_adresse(fake):
+    return fake.url.replace("127.0.0.1", "localhost")
+
+
+def _conflits(db):
+    fresh(db)
+    return {t.key: bool(t.wazuh_api_conflit) for t in db.scalars(select(Tenant)) if t.key in ("ACME", "DELTA")}
+
+
+@pytest.mark.parametrize("groupe_acme,groupe_delta", [(None, None), ("acme", None), (None, "delta"), ("acme", "acme")])
+def test_meme_manager_sous_deux_adresses_arrete_les_deux_releves(papp, db, world, wapi, groupe_acme, groupe_delta):
+    """Sans ce contrôle, un client sans groupe voyait les machines de l'autre [PDIS IV.3.8.g]."""
+    adm = configure(papp, db, wapi, group=groupe_acme)
+    a, d = login(papp, db, "analyst_acme"), login(papp, db, "analyst_delta")
+    assert a.post("/api/v1/parc/ACME/refresh").status_code == 200
+    configure(papp, db, wapi, client="DELTA", group=groupe_delta, wazuh_api_url=_autre_adresse(wapi))
+    r = d.post("/api/v1/parc/DELTA/refresh")
+    assert r.status_code == 502 and "même adresse" in r.json()["detail"] and "ACME" not in r.text
+    assert _conflits(db) == {"ACME": True, "DELTA": True} and db.scalars(select(WazuhAgent)).all() == []
+    # L'autre relevé s'arrête aussi, sans même interroger le manager ; l'équipe d'ACME ne lit pas le nom de DELTA
+    avant = len(wapi.requests)
+    r = a.post("/api/v1/parc/ACME/refresh")
+    assert r.status_code == 502 and "DELTA" not in r.text and len(wapi.requests) == avant
+    p = a.get("/api/v1/parc?client=ACME").json()
+    assert p["agents"] == [] and "même adresse" in p["error"]
+    # L'Admin, lui, sait quel client corriger
+    vus = {x["key"]: x["wazuh_api_conflit"] for x in adm.get("/api/v1/admin/clients").json()["items"]}
+    assert vus["ACME"] == "DELTA" and vus["DELTA"] == "ACME"
+    fresh(db)
+    traces = db.scalars(select(AuditEntry).where(AuditEntry.action == "parc.conflit_manager")).all()
+    assert len(traces) == 2 and all("ACME" not in str(e.details) and "DELTA" not in str(e.details) for e in traces)
+
+
+def test_conflit_de_manager_leve_par_la_meme_adresse(papp, db, world, wapi, settings):
+    adm = configure(papp, db, wapi, group="acme")
+    configure(papp, db, wapi, client="DELTA", group=None, wazuh_api_url=_autre_adresse(wapi))
+    assert routes_parc.poll_all(papp.state.SessionLocal, settings, papp.state.box) == 2
+    assert _conflits(db) == {"ACME": True, "DELTA": True}
+    # La même adresse sans groupe reste refusée ; avec un groupe chacun, les deux relevés reprennent
+    corps = {"wazuh_api_url": wapi.url, "wazuh_api_user": USER, "wazuh_api_password": PASSWORD}
+    assert adm.patch("/api/v1/admin/clients/DELTA", json=corps).status_code == 422
+    assert _conflits(db) == {"ACME": True, "DELTA": True}
+    assert adm.patch("/api/v1/admin/clients/DELTA", json={**corps, "wazuh_api_group": "delta"}).status_code == 200
+    assert _conflits(db) == {"ACME": False, "DELTA": False}
+    routes_parc.poll_all(papp.state.SessionLocal, settings, papp.state.box)
+    fresh(db)
+    cles = {t.id: t.key for t in db.scalars(select(Tenant))}
+    vus = {(cles[x.tenant_id], x.agent_id) for x in db.scalars(select(WazuhAgent))}
+    assert ("DELTA", "007") in vus and ("ACME", "001") in vus and ("ACME", "007") not in vus and ("DELTA", "001") not in vus
+
+
+def test_deux_managers_distincts_aux_memes_numeros_restent_separes(papp, db, world, wapi, tmp_path):
+    """Mêmes numéros et mêmes noms chez deux managers différents : ce n'est pas le même enregistrement, aucun conflit."""
+    d2 = tmp_path / "api2"
+    d2.mkdir()
+    autre = FakeWazuhApi(d2).start()
+    try:
+        autre.agents = [{**x, "dateAdd": "2026-01-01T00:00:0%s+00:00" % x["id"][-1]} if x["id"] != "000" else x for x in autre.agents]
+        configure(papp, db, wapi, group=None)
+        configure(papp, db, autre, client="DELTA", group=None)
+        assert login(papp, db, "analyst_acme").post("/api/v1/parc/ACME/refresh").status_code == 200
+        assert login(papp, db, "analyst_delta").post("/api/v1/parc/DELTA/refresh").status_code == 200
+        assert _conflits(db) == {"ACME": False, "DELTA": False}
+    finally:
+        autre.stop()
+
+
+@pytest.mark.parametrize("mode", ["data_liste", "jeton_accent"])
+def test_reponse_mal_formee_signalee_a_l_equipe(papp, db, world, wapi, mode):
+    configure(papp, db, wapi)
+    a = login(papp, db, "analyst_acme")
+    wapi.mode = mode
+    r = a.post("/api/v1/parc/ACME/refresh")
+    assert r.status_code == 502 and "API du manager Wazuh" in r.json()["detail"] and "MARQUEUR" not in r.text
+    assert a.get("/api/v1/parc?client=ACME").json()["error"] == r.json()["detail"]
+
+
+def test_erreur_imprevue_du_releve_signalee_sans_detail(papp, db, world, wapi, monkeypatch):
+    configure(papp, db, wapi)
+    a = login(papp, db, "analyst_acme")
+
+    def casse(cfg):
+        raise RuntimeError("MARQUEUR /srv/keryx")
+
+    monkeypatch.setattr(routes_parc.wa, "fetch", casse)
+    r = a.post("/api/v1/parc/ACME/refresh")
+    assert r.status_code == 502 and "MARQUEUR" not in r.text
+    assert "réponse inattendue" in a.get("/api/v1/parc?client=ACME").json()["error"]
+
+
+# ---------------------------------------------------------------- conflit de manager : cas trouvés à la revue
+INSTANT = datetime.fromisoformat("2026-01-01T00:00:00+00:00")
+ADRESSES = {"ACME": "https://m.exemple.test:55000", "DELTA": "https://10.1.1.1:55000", "GAMMA": "https://alias.exemple.test:55000"}
+
+
+def _agents(*groupes):
+    return [{"agent_id": f"00{i}", "name": f"srv-{g}", "ip": None, "os_name": None, "os_version": None, "version": "4.12.0",
+             "status": "active", "groups": [g], "node": None, "last_keepalive": None, "registered_at": INSTANT}
+            for i, g in enumerate(groupes, 1)]
+
+
+@pytest.fixture
+def commun(papp, db, world, settings, monkeypatch):
+    """Un manager, trois agents (acme, delta, gamma), relevé sous l'adresse de chaque client. Réseau simulé."""
+    def fetch(cfg):
+        return wa.Snapshot("4.12.0", [dict(a) for a in _agents("acme", "delta", "gamma") if not cfg.group or cfg.group in a["groups"]])
+
+    monkeypatch.setattr(wa, "fetch", fetch)
+
+    def regler(cle, groupe=None):
+        fresh(db)
+        t = db.scalars(select(Tenant).where(Tenant.key == cle)).first() or Tenant(key=cle, name=cle)
+        db.add(t)
+        db.flush()
+        t.wazuh_api_url, t.wazuh_api_group = ADRESSES[cle], groupe
+        t.wazuh_api_user = papp.state.box.encrypt("u", f"wazuh_api_user:{t.id}")
+        t.wazuh_api_password = papp.state.box.encrypt("p", f"wazuh_api_password:{t.id}")
+        db.commit()
+        return t.id
+
+    def relever(ident):
+        with portee.session_systeme(papp.state.SessionLocal, "essai") as s:
+            r = routes_parc.refresh_tenant(s, settings, papp.state.box, s.get(Tenant, ident))
+            s.commit()
+            return r
+    return regler, relever
+
+
+def _parcs(db):
+    fresh(db)
+    cles = {t.id: t.key for t in db.scalars(select(Tenant))}
+    out = {}
+    for x in db.scalars(select(WazuhAgent)):
+        out.setdefault(cles[x.tenant_id], set()).add(x.name)
+    db.rollback()
+    return out
+
+
+def test_trois_clients_sur_un_manager_sous_trois_adresses(db, commun):
+    """Les parcs des deux premiers sont effacés au constat : la preuve reste, le troisième est reconnu aussi."""
+    regler, relever = commun
+    ids = [regler(c) for c in ADRESSES]
+    assert "erreur" not in relever(ids[0]) and relever(ids[1])["erreur"] == routes_parc.CONFLIT
+    for _ in range(2):
+        assert relever(ids[2])["erreur"] == routes_parc.CONFLIT and _parcs(db) == {}
+        assert all(relever(i)["erreur"] == routes_parc.CONFLIT for i in ids)
+
+
+def test_un_groupe_change_ne_leve_pas_le_conflit(papp, db, commun):
+    """Un groupe mal saisi chez l'un laisserait l'autre, sans groupe, tout lire."""
+    regler, relever = commun
+    a, d = regler("ACME"), regler("DELTA")
+    relever(a), relever(d)
+    assert login(papp, db, "admin").patch("/api/v1/admin/clients/ACME", json={"wazuh_api_group": "acmee"}).status_code == 200
+    for _ in range(2):
+        assert relever(a)["erreur"] == relever(d)["erreur"] == routes_parc.CONFLIT and _parcs(db) == {}
+
+
+def test_client_detruit_ou_plus_releve_le_survivant_doit_avoir_un_groupe(papp, db, commun):
+    regler, relever = commun
+    a, d = regler("ACME"), regler("DELTA")
+    relever(a), relever(d)
+    adm = login(papp, db, "admin")
+    assert adm.patch("/api/v1/admin/clients/DELTA", json={"wazuh_api_url": None}).status_code == 200
+    assert relever(a)["erreur"] == routes_parc.CONFLIT_SEUL and _parcs(db) == {}
+    assert adm.patch("/api/v1/admin/clients/ACME", json={"wazuh_api_group": "acme"}).status_code == 200
+    assert "erreur" not in relever(a) and _parcs(db) == {"ACME": {"srv-acme"}}
+
+
+def test_client_parti_vers_un_autre_manager(papp, db, commun, monkeypatch):
+    """DELTA a maintenant son propre manager, mais ses anciens agents sont encore sur celui d'ACME, qui n'a pas de groupe."""
+    regler, relever = commun
+    a, d = regler("ACME"), regler("DELTA")
+    fresh(db)
+    db.get(Tenant, a).wazuh_manager_dedie = True            # déclaré à tort avant le constat
+    db.commit()
+    relever(a), relever(d)
+    adm = login(papp, db, "admin")
+    assert adm.patch("/api/v1/admin/clients/DELTA", json={"wazuh_api_url": "https://neuf.exemple.test:55000"}).status_code == 200
+    for _ in range(2):
+        assert relever(a)["erreur"] == routes_parc.CONFLIT_SEUL and _parcs(db) == {}
+    fresh(db)
+    assert db.get(Tenant, a).wazuh_manager_dedie is False
+    db.get(Tenant, a).wazuh_manager_dedie = True            # redéclaré en connaissance de cause
+    db.commit()
+    assert "erreur" not in relever(a) and set(_parcs(db)) == {"ACME"}
+
+
+def test_empreintes_videes_par_un_releve_reussi_non_vide(papp, db, commun):
+    """Des empreintes périmées bloqueraient plus tard un client parti avec ses agents sur un manager à lui."""
+    regler, relever = commun
+    a, d = regler("ACME", "acme"), regler("DELTA")
+    relever(a), relever(d)
+    fresh(db)
+    assert db.get(Tenant, a).wazuh_api_preuves and db.get(Tenant, d).wazuh_api_preuves
+    t = db.get(Tenant, d)
+    t.wazuh_api_url, t.wazuh_api_group, t.wazuh_api_conflit = ADRESSES["ACME"], "delta", None
+    db.commit()
+    assert "erreur" not in relever(a) and "erreur" not in relever(d)
+    assert _parcs(db) == {"ACME": {"srv-acme"}, "DELTA": {"srv-delta"}}
+    assert db.get(Tenant, a).wazuh_api_preuves is None and db.get(Tenant, d).wazuh_api_preuves is None
+
+
+def test_conflit_constate_pendant_un_releve_rien_n_est_reecrit(db, commun, monkeypatch):
+    """L'adresse change, ou un conflit est constaté, pendant que le manager répond : ce relevé n'écrit rien."""
+    regler, relever = commun
+    a = regler("ACME")
+    vrai = wa.fetch
+
+    def fetch(cfg):
+        snap = vrai(cfg)
+        if os.environ.get("KERYX_TEST_PG_URL"):      # SQLite : une seule écriture à la fois, le cas n'existe pas
+            fresh(db)
+            db.get(Tenant, a).wazuh_api_url = "https://autre.exemple.test:55000"
+            db.commit()
+        return snap
+
+    monkeypatch.setattr(wa, "fetch", fetch)
+    r = relever(a)
+    assert (r == {"erreur": routes_parc.CHANGE} and _parcs(db) == {}) if os.environ.get("KERYX_TEST_PG_URL") else "erreur" not in r
+
+
+@pytest.mark.skipif(not os.environ.get("KERYX_TEST_PG_URL"), reason="relevés simultanés : PostgreSQL seulement")
+def test_premiers_releves_simultanes(db, commun, monkeypatch):
+    regler, relever = commun
+    ids = [regler("ACME"), regler("DELTA")]
+    barriere, vrai, erreurs = threading.Barrier(2), wa.fetch, []
+
+    def fetch(cfg):
+        barriere.wait(20)
+        return vrai(cfg)
+
+    def un(i):
+        try:
+            relever(i)
+        except Exception as exc:  # noqa: BLE001
+            erreurs.append(exc)
+
+    monkeypatch.setattr(wa, "fetch", fetch)
+    fils = [threading.Thread(target=un, args=(i,)) for i in ids]
+    [f.start() for f in fils], [f.join() for f in fils]
+    assert erreurs == [] and _parcs(db) == {} and _conflits(db) == {"ACME": True, "DELTA": True}

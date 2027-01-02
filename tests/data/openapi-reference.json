@@ -10088,7 +10088,7 @@
    "/api/v1/a-attribuer/attribuer": {
     "post": {
      "summary": "Attribuer",
-     "description": "Donne des alertes à un client : chacune suit alors le chemin ordinaire (ticket, regroupement, notifications). Une\ntransaction par alerte, un résultat par alerte ; `ignored` : sous le threshold d'entrée, elle reste dans la liste.",
+     "description": "Donne des alertes à un client : chacune suit alors le chemin ordinaire (ticket, regroupement, notifications). Une\ntransaction par alerte, un résultat par alerte, même si l'une échoue (`echec`, elle reste dans la liste) ; `ignored` : sous le threshold d'entrée, elle reste dans la liste.",
      "operationId": "attribuer_api_v1_a_attribuer_attribuer_post",
      "parameters": [
       {
@@ -19728,7 +19728,7 @@
  ],
  "autres_modes": {
   "console": {
-   "openapi_et_routes_sha256": "bbaf6989d94350b2aef914acdb88b109ec27f1d4ae85eb454c147af2f6c1269b",
+   "openapi_et_routes_sha256": "f197900f7488b9d23dc74a5dd0d43e29920438677fdd8e558fba830fa5beacdd",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",
@@ -19802,7 +19802,7 @@
    ]
   },
   "portail": {
-   "openapi_et_routes_sha256": "bbaf6989d94350b2aef914acdb88b109ec27f1d4ae85eb454c147af2f6c1269b",
+   "openapi_et_routes_sha256": "f197900f7488b9d23dc74a5dd0d43e29920438677fdd8e558fba830fa5beacdd",
    "intergiciels": [
     {
      "classe": "BodyLimitMiddleware",

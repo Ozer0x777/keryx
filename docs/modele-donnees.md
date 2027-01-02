@@ -53,6 +53,8 @@ Migration 0047 (rattrapage des alertes de Wazuh 4.x, ADR-0049) : `raw_alerts.ori
 
 Migration 0057 (registre des instances, ADR-0048 section 27) : `instances` (machine, rôle, dernier signe de vie, empreintes) ; `system_settings.cle_maitresse` : empreinte de la clé maîtresse, pour refuser une instance qui en a une autre.
 
+Migration 0058 (ADR-0056, complément du 02/01/2027) : `tenants.wazuh_api_conflit`, autre client relevé sur le même manager Wazuh sous une autre adresse, et `tenants.wazuh_api_preuves`, empreintes des agents vus au constat ; vides en temps normal.
+
 Migration 0056 (états partagés entre instances, ADR-0048 section 25) : `reperes_instance` (usage, clé, date) : jetons de déconnexion déjà reçus, sous forme d'empreinte, et premier report d'une saisie de portail. Aucun contenu. `tenants.limitation_instance` : l'alerte refusée l'a été par le budget de l'instance.
 
 Migration 0055 (quota de pièces, ADR-0048 section 23) : `tenants.pieces_max_mo`, volume des pièces gardées en Mo, vide = valeur de l'instance.

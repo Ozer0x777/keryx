@@ -12,6 +12,7 @@ Ce qui est écrit ici d'après la documentation de l'API Wazuh 4.x et vérifié 
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.client
 import json
 import logging
@@ -32,6 +33,7 @@ from .models import Tenant, WazuhAgent, WazuhAgentEvent
 
 log = logging.getLogger("keryx.parc")
 
+VERROU_PARC = 0x6B727063      # écriture des parcs et de l'adresse des managers : une à la fois, entre toutes les instances
 STATUSES = ("active", "disconnected", "never_connected", "pending")
 PAGE = 500                    # agents par page de l'API
 MAX_AGENTS = 20_000           # au-delà, le relevé s'arrête (protection mémoire) et le signale
@@ -111,6 +113,19 @@ def _json(data: bytes, what: str) -> dict:
         return doc
     except (ValueError, TypeError, RecursionError) as exc:
         raise ApiError(f"La réponse de l'API du manager Wazuh ({what}) n'est pas du JSON attendu.", "reponse_invalide") from exc
+
+
+def _donnees(data: bytes, what: str) -> dict:
+    """Bloc `data` de la réponse : un objet, ou vide s'il manque. Toute autre forme est une réponse invalide."""
+    d = _json(data, what).get("data")
+    if d is not None and not isinstance(d, dict):
+        raise ApiError(f"La réponse de l'API du manager Wazuh ({what}) n'a pas la forme attendue.", "reponse_invalide")
+    return d or {}
+
+
+def jeton_utilisable(token) -> bool:
+    """Jeton recopiable dans un en-tête HTTP : ASCII visible seulement."""
+    return isinstance(token, str) and 0 < len(token) <= 8192 and all("!" <= c <= "~" for c in token)
 
 
 def version_of(value) -> str | None:
@@ -203,12 +218,12 @@ def fetch(cfg: ApiConfig) -> Snapshot:
             raise ApiError("L'API du manager Wazuh refuse le compte de lecture configuré (identifiants ou droits).", "authentification")
         if status != 200:
             raise ApiError(f"L'API du manager Wazuh a répondu par une erreur à l'authentification ({status}).", f"statut_{status}")
-        token = (_json(data, "authentification").get("data") or {}).get("token")
-        if not isinstance(token, str) or not token or len(token) > 8192 or any(c in token for c in "\r\n "):
+        token = _donnees(data, "authentification").get("token")
+        if not jeton_utilisable(token):
             raise ApiError("L'API du manager Wazuh n'a pas renvoyé de token utilisable.", "jeton")
         bearer = {"Authorization": f"Bearer {token}"}
         status, data = call("GET", "/", bearer)
-        manager = version_of((_json(data, "version").get("data") or {}).get("api_version")) if status == 200 else None
+        manager = version_of(_donnees(data, "version").get("api_version")) if status == 200 else None
         conn["manager"] = manager
         agents, offset, truncated = {}, 0, False
         # Champs demandés selon la version lue juste avant ; version illisible : la liste 4.x d'abord, puis, si le
@@ -229,7 +244,7 @@ def fetch(cfg: ApiConfig) -> Snapshot:
                 continue
             if status != 200:
                 raise ApiError(f"L'API du manager Wazuh a répondu par une erreur à la liste des agents ({status}).", f"statut_{status}")
-            payload = _json(data, "agents").get("data") or {}
+            payload = _donnees(data, "agents")
             items = payload.get("affected_items")
             if not isinstance(items, list):
                 raise ApiError("La réponse de l'API du manager Wazuh n'est pas une liste d'agents.", "reponse_invalide")
@@ -317,6 +332,45 @@ def _last_events_batch(cfg: wz.IndexerConfig, agent_ids: list[str]) -> dict[str,
         if when:
             out[str(b["key"])] = when
     return out
+
+
+def _empreinte(agent_id: str, nom: str, enregistre: datetime) -> str:
+    """Un enregistrement d'agent : numéro, nom et instant, attribués par le manager."""
+    return hashlib.sha256(f"{agent_id}|{nom}|{as_utc(enregistre).isoformat()}".encode()).hexdigest()[:24]
+
+
+def empreintes(snap: Snapshot) -> set[str]:
+    return {_empreinte(a["agent_id"], a["name"], a["registered_at"]) for a in snap.agents if a["registered_at"]}
+
+
+def memes_managers(db: DbSession, tenant: Tenant, snap: Snapshot) -> dict[str, set[str]]:
+    """Autres clients relevés sur ce manager sous une AUTRE adresse (nom DNS et adresse IP, alias, autre nœud du cluster),
+    avec les empreintes connues de chacun.
+
+    Les adresses ne le disent pas : ce sont les agents. Même numéro, même nom et même instant d'enregistrement : c'est le
+    même enregistrement, donc le même manager. Les empreintes gardées d'un conflit passé comptent autant que le parc.
+    Portée système demandée à l'appelant. [PDIS IV.3.8.g ; ADR-0056]"""
+    out: dict[str, set[str]] = {}
+    vus = {(a["agent_id"], a["name"], as_utc(a["registered_at"])) for a in snap.agents if a["registered_at"]}
+    if not vus:
+        return out
+    vues = empreintes(snap)
+    for ident, preuves in db.execute(select(Tenant.id, Tenant.wazuh_api_preuves).where(
+            Tenant.id != tenant.id, Tenant.wazuh_api_url.is_not(None), Tenant.wazuh_api_url != tenant.wazuh_api_url)
+            .order_by(Tenant.id)).all():
+        parc = {(i, nom, as_utc(quand)) for i, nom, quand in db.execute(
+            select(WazuhAgent.agent_id, WazuhAgent.name, WazuhAgent.registered_at)
+            .where(WazuhAgent.tenant_id == ident, WazuhAgent.registered_at.is_not(None))).all()}
+        if parc & vus or vues.intersection(preuves or ()):
+            out[ident] = {_empreinte(*x) for x in parc} | set(preuves or ())
+    return out
+
+
+def effacer_parc(db: DbSession, tenant_id: str) -> None:
+    """Efface l'état courant des agents d'un client ; l'historique reste. Objet par objet : la synchronisation du portail
+    suit les objets de la session, une suppression en masse laisserait les agents sur le portail."""
+    for a in db.scalars(select(WazuhAgent).where(WazuhAgent.tenant_id == tenant_id)).all():
+        db.delete(a)
 
 
 def _since(a: dict, now: datetime) -> datetime:

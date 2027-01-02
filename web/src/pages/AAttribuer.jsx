@@ -53,9 +53,11 @@ export default function AAttribuer() {
     if (!r) return
     const restees = r.result.items.filter((x) => ['ignored', 'refusee'].includes(x.status)).length
     const deja = r.result.items.filter((x) => x.status === 'deja_traitee').length
-    setMsg([tr('{n} alerte(s) attribuée(s) à {client}.', { n: r.result.items.length - restees - deja, client: nom }),
+    const echecs = r.result.items.filter((x) => x.status === 'echec').length
+    setMsg([tr('{n} alerte(s) attribuée(s) à {client}.', { n: r.result.items.length - restees - deja - echecs, client: nom }),
       deja > 0 && tr('{n} alerte(s) déjà traitée(s) entre-temps, peut-être pour un autre client.', { n: deja }),
-      restees > 0 && tr('{n} alerte(s) refusée(s) par l\'ingestion, gardée(s) ici.', { n: restees })].filter(Boolean).join(' '))
+      restees > 0 && tr('{n} alerte(s) refusée(s) par l\'ingestion, gardée(s) ici.', { n: restees }),
+      echecs > 0 && tr('{n} alerte(s) en erreur : vérifier la liste, puis réessayer.', { n: echecs })].filter(Boolean).join(' '))
     setClient(''); lire()
   }
   const ecarter = async () => {
@@ -112,7 +114,7 @@ export default function AAttribuer() {
               <td className="small">{x.ecartee ? `${x.ecartee.par}, ${formatUtc(x.ecartee.le)} : ${x.ecartee.motif}` : tr(RAISONS[x.raison] || x.raison)}</td>
               <td><button type="button" className="link small" aria-expanded={ouverte === x.id} onClick={() => setOuverte(ouverte === x.id ? '' : x.id)}>Full JSON</button></td>
             </tr>
-            {ouverte === x.id && <tr><td colSpan="8"><pre className="code-bloc" tabIndex={0} translate="no" aria-label="Full JSON">{JSON.stringify(x.alerte, null, 2)}</pre></td></tr>}</Fragment>))}
+            {ouverte === x.id && <tr><td colSpan="8"><pre className="code-bloc" tabIndex={0} translate="no" aria-label="Full JSON">{x.alerte === null ? tr('Alerte illisible en base.') : JSON.stringify(x.alerte, null, 2)}</pre></td></tr>}</Fragment>))}
         </tbody>
       </table></div>
       {d && d.total > PAR_PAGE && (

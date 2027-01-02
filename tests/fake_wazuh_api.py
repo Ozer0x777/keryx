@@ -114,6 +114,10 @@ class FakeWazuhApi:
                         return self._send(401, {"title": "Unauthorized", "error": 401})
                     if outer.mode == "no_token":
                         return self._send(200, {"data": {}, "error": 0})
+                    if outer.mode == "jeton_accent":
+                        return self._send(200, {"data": {"token": "jeton-é-MARQUEUR"}, "error": 0})
+                    if outer.mode == "data_liste":
+                        return self._send(200, {"data": ["MARQUEUR"], "error": 0})
                     return self._send(200, {"data": {"token": TOKEN}, "error": 0})
                 if self.headers.get("Authorization") != f"Bearer {TOKEN}":
                     return self._send(401, {"title": "Unauthorized", "error": 401})

@@ -4,6 +4,24 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). Num
 
 ## [Non publié]
 
+Migration 0058.
+
+### Sécurité
+
+- **Séparation des clients sur un manager Wazuh partagé** (ADR-0056, PDIS IV.3.8.g) : un même manager saisi sous deux adresses (son nom
+  chez un client, son IP chez l'autre) passait pour deux serveurs. Keryx n'exigeait alors pas de groupe d'agents par client, et un
+  client sans groupe pouvait voir les endpoints de l'autre. Le relevé reconnaît maintenant le manager à ses agents, s'arrête pour les deux
+  clients, efface les parcs mêlés et indique à l'Admin lesquels corriger. À faire : la même adresse d'API pour tous les clients
+  d'un manager, avec un groupe chacun.
+- Horodatage : un jeton refusé rend une phrase de Keryx, plus le texte de la bibliothèque de vérification, qui va au journal (CWE-209).
+
+### Corrigé
+
+- Page Endpoints : une réponse mal formée ou imprévue du manager Wazuh donnait une erreur 500, sans rien signaler ensuite sur la page.
+  L'échec est maintenant affiché à l'équipe.
+- Alertes à attribuer : une alerte en échec au milieu d'une sélection cachait le sort des autres, déjà attribuées. Chaque alerte a
+  maintenant son résultat (`echec` : gardée dans la liste). Une alerte illisible en base ne ferme plus toute la liste.
+
 ### Documentation
 
 - Sauvegarde, PostgreSQL et haute disponibilité remis à jour pour la 0.23.0 : guide avec un tableau pour choisir, tableau de ce qui a

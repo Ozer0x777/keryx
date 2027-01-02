@@ -74,7 +74,7 @@ class Session:
                     raise wa.ApiError(f"L'API du manager Wazuh a répondu par une erreur à l'authentification ({status}).",
                                       f"statut_{status}")
                 token = _objet(wa._json(data, "authentification").get("data")).get("token")
-                if not isinstance(token, str) or not token or len(token) > 8192 or any(c in token for c in "\r\n "):
+                if not wa.jeton_utilisable(token):
                     raise wa.ApiError("L'API du manager Wazuh n'a pas renvoyé de token utilisable.", "jeton")
                 self.bearer = {"Authorization": f"Bearer {token}"}
             headers = dict(self.bearer)

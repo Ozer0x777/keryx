@@ -227,7 +227,8 @@ def stamp(tsa_url: str, message: bytes, ca_file: str | None, http: sortie_http.C
     try:
         _verifier(request, roots, inter, policy_oid).verify_message(response, message)
     except (VerificationError, ValueError) as exc:
-        raise TimestampError(f"Réponse de l'autorité de timestamp non valide : {exc}") from exc
+        log.warning("Réponse de l'autorité de timestamp refusée : %s", str(exc)[:300])      # détail au journal seulement
+        raise TimestampError("Réponse de l'autorité de timestamp non valide : signature, certificats, politique ou empreinte refusés.") from exc
     info = response.tst_info
     gen = info.gen_time if info.gen_time.tzinfo else info.gen_time.replace(tzinfo=dt.timezone.utc)
     return {"token": response.as_bytes(), "gen_time": gen, "serial": str(info.serial_number), "policy": str(info.policy)}
@@ -243,6 +244,7 @@ def verify(token: bytes, message: bytes, ca_file: str | None, policy_oid: str | 
     try:
         _verifier(None, roots, inter, policy_oid).verify_message(response, message)
     except (VerificationError, ValueError) as exc:
-        raise TimestampError(f"Token de timestamp non valide : {exc}") from exc
+        log.warning("Token de timestamp refusé : %s", str(exc)[:300])
+        raise TimestampError("Token de timestamp non valide : signature, certificats, politique ou empreinte refusés.") from exc
     t = response.tst_info.gen_time
     return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
